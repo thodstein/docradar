@@ -1,0 +1,420 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:archive/archive_io.dart';
+import 'package:path/path.dart' as p;
+import 'package:uuid/uuid.dart';
+import 'package:webdav_client/webdav_client.dart' as dav;
+
+import '../core/crypto/crypto_service.dart';
+import '../core/utils/safe_log.dart';
+import '../core/sync/sync_auth.dart';
+
+class BackupException implements Exception {
+  const BackupException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+class BackupFileInfo {
+  const BackupFileInfo({required this.name, required this.sizeBytes, required this.modifiedAt});
+  final String name;
+  final int sizeBytes;
+  final DateTime? modifiedAt;
+}
+
+class RestoreResult {
+  const RestoreResult({required this.vaultId, required this.documentsInBackup, required this.restoredAt, this.previousVaultMovedTo});
+  final String vaultId;
+  final int documentsInBackup;
+  final DateTime restoredAt;
+  final String? previousVaultMovedTo;
+}
+
+/// Encrypted local and WebDAV backups of the whole vault (SQLCipher DB,
+/// encrypted blobs and vault_meta.json).
+///
+/// Container format (`.drbackup`):
+///   "DRBK" | u32 BE metaLen | vault_meta.json (plain, contains no secrets) |
+///   DRB1-encrypted ZIP (AES-256-GCM, 64 KiB chunks, key = HKDF(DEK,"backup")).
+class BackupService {
+  BackupService({CryptoService? crypto}) : crypto = crypto ?? DefaultCryptoService();
+
+  final CryptoService crypto;
+  static const _magic = [0x44, 0x52, 0x42, 0x4b]; // DRBK
+
+  String _backupUuid(String vaultId) => 'backup-$vaultId';
+
+  static String timestampName(DateTime now) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return 'docradar-${now.year}${two(now.month)}${two(now.day)}-${two(now.hour)}${two(now.minute)}${two(now.second)}.drbackup';
+  }
+
+  /// Creates an encrypted backup file from an unlocked vault directory.
+  Future<File> createBackup({
+    required Directory vaultDir,
+    required Uint8List dek,
+    required String vaultId,
+    required String dbFileName,
+    List<String> notes = const [],
+    void Function(String stage)? onStage,
+  }) async {
+    final now = DateTime.now();
+    final work = Directory(p.join(vaultDir.path, 'tmp', 'backup_${const Uuid().v4()}'));
+    work.createSync(recursive: true);
+    File? zipFile;
+    try {
+      final stageDir = Directory(p.join(work.path, 'stage'));
+      final blobsOut = Directory(p.join(stageDir.path, 'blobs'))..createSync(recursive: true);
+      onStage?.call('Копирование зашифрованной базы');
+      final db = File(p.join(vaultDir.path, dbFileName));
+      if (!db.existsSync()) throw const BackupException('Файл базы данных хранилища не найден.');
+      for (final suffix in const ['', '-wal', '-shm']) {
+        final f = File('${db.path}$suffix');
+        if (f.existsSync()) await f.copy(p.join(stageDir.path, p.basename(f.path)));
+      }
+      final metaFile = File(p.join(vaultDir.path, 'vault_meta.json'));
+      if (metaFile.existsSync()) await metaFile.copy(p.join(stageDir.path, 'vault_meta.json'));
+
+      onStage?.call('Копирование зашифрованных файлов');
+      final blobsDir = Directory(p.join(vaultDir.path, 'blobs'));
+      var blobCount = 0;
+      if (blobsDir.existsSync()) {
+        for (final entity in blobsDir.listSync()) {
+          if (entity is File && entity.path.endsWith('.enc')) {
+            await entity.copy(p.join(blobsOut.path, p.basename(entity.path)));
+            blobCount++;
+          }
+        }
+      }
+      // Staging files are already encrypted (SQLCipher / DRB1 blobs).
+
+      final manifest = {
+        'format': 1,
+        'vault_id': vaultId,
+        'created_at': now.millisecondsSinceEpoch,
+        'db_file': dbFileName,
+        'blobs': blobCount,
+      };
+      File(p.join(stageDir.path, 'backup_manifest.json')).writeAsStringSync(jsonEncode(manifest));
+
+      onStage?.call('Упаковка архива');
+      zipFile = File(p.join(work.path, 'payload.zip'));
+      final encoder = ZipFileEncoder();
+      encoder.create(zipFile.path);
+      try {
+        for (final e in stageDir.listSync(recursive: true, followLinks: false)) {
+          if (e is File) {
+            final rel = p.relative(e.path, from: stageDir.path).replaceAll('\\', '/');
+            await encoder.addFile(e, rel);
+          }
+        }
+      } finally {
+        await encoder.close();
+      }
+
+      onStage?.call('Шифрование резервной копии');
+      final backupKey = crypto.hkdf(dek, 'backup');
+      final encTmp = File(p.join(work.path, 'payload.enc'));
+      await DefaultCryptoService().encryptFile(zipFile, encTmp, backupKey, _backupUuid(vaultId));
+
+      final metaBytes = metaFile.readAsBytesSync();
+      final header = BytesBuilder()
+        ..add(_magic)
+        ..add([metaBytes.length >> 24 & 0xff, metaBytes.length >> 16 & 0xff, metaBytes.length >> 8 & 0xff, metaBytes.length & 0xff])
+        ..add(metaBytes);
+
+      final outDir = Directory(p.join(vaultDir.path, 'backups'))..createSync(recursive: true);
+      final target = File(p.join(outDir.path, timestampName(now)));
+      final sink = target.openWrite();
+      sink.add(header.takeBytes());
+      await sink.addStream(encTmp.openRead());
+      await sink.flush();
+      await sink.close();
+      SafeLog.info('Encrypted backup created (${target.lengthSync()} bytes)', name: 'backup');
+      return target;
+    } finally {
+      try {
+        if (work.existsSync()) work.deleteSync(recursive: true);
+      } catch (_) {}
+    }
+  }
+
+  /// Inspects the header of a backup without decrypting it.
+  ({Map<String, dynamic> meta, int payloadOffset}) readHeader(Uint8List bytes) {
+    if (bytes.length < 8) throw const BackupException('Файл не является резервной копией DocRadar.');
+    for (var i = 0; i < 4; i++) {
+      if (bytes[i] != _magic[i]) throw const BackupException('Файл не является резервной копией DocRadar.');
+    }
+    final len = (bytes[4] << 24) | (bytes[5] << 16) | (bytes[6] << 8) | bytes[7];
+    if (len <= 0 || 8 + len > bytes.length) throw const BackupException('Повреждён заголовок резервной копии.');
+    final meta = (jsonDecode(utf8.decode(bytes.sublist(8, 8 + len))) as Map).cast<String, dynamic>();
+    return (meta: meta, payloadOffset: 8 + len);
+  }
+
+  /// Verifies [password] against the vault metadata embedded in [backup] and
+  /// returns the unwrapped DEK. Never writes anything to disk.
+  Future<Uint8List> unlockBackup(File backup, String password) async {
+    final bytes = await backup.readAsBytes();
+    final header = readHeader(bytes);
+    final meta = header.meta;
+    final saltB64 = meta['salt_b64'];
+    final kdfJson = meta['kdf'];
+    final wrapped = meta['wrapped_dek'];
+    if (saltB64 is! String || kdfJson is! Map || wrapped is! Map) {
+      throw const BackupException('Заголовок резервной копии неполный.');
+    }
+    final salt = base64Decode(saltB64);
+    final params = KdfParams.fromJson(kdfJson.cast<String, dynamic>());
+    final kek = await crypto.deriveKek(password, Uint8List.fromList(salt), params: params);
+    try {
+      final dek = await crypto.unwrapKey(WrappedKey.fromJson(wrapped.cast<String, dynamic>()), kek);
+      final expectedKcv = meta['vault_kcv'];
+      if (expectedKcv is String && crypto.computeKcv(dek) != expectedKcv) {
+        throw const BackupException('Контрольная сумма ключа не совпадает. Копия повреждена.');
+      }
+      return dek;
+    } on CryptoException {
+      throw const BackupException('Неверный мастер-пароль для этой резервной копии.');
+    } finally {
+      kek.fillRange(0, kek.length, 0);
+    }
+  }
+
+  /// Decrypts [backup] (DEK obtained via [unlockBackup]) and unpacks it into a
+  /// temporary staging directory inside [workDir]. Caller deletes [workDir].
+  Future<Directory> unpackBackup({
+    required File backup,
+    required Uint8List dek,
+    required Directory workDir,
+    void Function(String stage)? onStage,
+  }) async {
+    workDir.createSync(recursive: true);
+    final bytes = await backup.readAsBytes();
+    final header = readHeader(bytes);
+    final vaultId = header.meta['vault_id'].toString();
+    final encTmp = File(p.join(workDir.path, 'payload.enc'));
+    await encTmp.writeAsBytes(bytes.sublist(header.payloadOffset), flush: true);
+    onStage?.call('Расшифровка копии');
+    final zipTmp = File(p.join(workDir.path, 'payload.zip'));
+    final key = crypto.hkdf(dek, 'backup');
+    try {
+      await DefaultCryptoService().decryptFile(encTmp, zipTmp, key, _backupUuid(vaultId));
+    } on CryptoException {
+      throw const BackupException('Не удалось расшифровать резервную копию: файл повреждён или изменён.');
+    } finally {
+      key.fillRange(0, key.length, 0);
+    }
+    onStage?.call('Распаковка архива');
+    final archive = ZipDecoder().decodeBytes(await zipTmp.readAsBytes());
+    final out = Directory(p.join(workDir.path, 'unpacked'));
+    for (final f in archive.files) {
+      if (!f.isFile) continue;
+      final name = f.name.replaceAll('\\', '/');
+      if (name.contains('..') || name.startsWith('/')) continue;
+      final target = File(p.join(out.path, name));
+      target.parent.createSync(recursive: true);
+      await target.writeAsBytes(f.content as List<int>, flush: true);
+    }
+    if (!File(p.join(out.path, 'vault_meta.json')).existsSync()) {
+      throw const BackupException('В архиве отсутствует vault_meta.json.');
+    }
+    return out;
+  }
+
+  /// Restores a backup over [vaultDir] (must be locked / closed). The existing
+  /// vault directory is moved aside to `<vaultDir>.pre-restore-<ts>` rather
+  /// than deleted, so nothing is lost silently.
+  Future<RestoreResult> restoreBackup({
+    required File backup,
+    required Uint8List dek,
+    required Directory vaultDir,
+    void Function(String stage)? onStage,
+  }) async {
+    final workRoot = Directory(p.join(Directory.systemTemp.path, 'docradar_restore_${const Uuid().v4()}'));
+    try {
+      final unpacked = await unpackBackup(backup: backup, dek: dek, workDir: workRoot, onStage: onStage);
+      Directory? movedTo;
+      if (vaultDir.existsSync()) {
+        final stamp = DateTime.now().millisecondsSinceEpoch;
+        movedTo = Directory('${vaultDir.path}.pre-restore-$stamp');
+        await vaultDir.rename(movedTo.path);
+      }
+      await _copyDir(unpacked, vaultDir);
+      final meta = (jsonDecode(File(p.join(vaultDir.path, 'vault_meta.json')).readAsStringSync()) as Map).cast<String, dynamic>();
+      var docs = 0;
+      try {
+        final manifestFile = File(p.join(unpacked.path, 'data_count.txt'));
+        if (manifestFile.existsSync()) docs = int.tryParse(manifestFile.readAsStringSync().trim()) ?? 0;
+      } catch (_) {}
+      SafeLog.info('Vault restored from backup', name: 'backup');
+      return RestoreResult(
+        vaultId: meta['vault_id'].toString(),
+        documentsInBackup: docs,
+        restoredAt: DateTime.now(),
+        previousVaultMovedTo: movedTo?.path,
+      );
+    } finally {
+      try {
+        if (workRoot.existsSync()) workRoot.deleteSync(recursive: true);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _copyDir(Directory from, Directory to) async {
+    await for (final e in from.list(recursive: true, followLinks: false)) {
+      final rel = p.relative(e.path, from: from.path);
+      final target = p.join(to.path, rel);
+      if (e is Directory) {
+        Directory(target).createSync(recursive: true);
+      } else if (e is File) {
+        File(target).parent.createSync(recursive: true);
+        await e.copy(target);
+      }
+    }
+  }
+
+  /// Copies a finished backup into `vault/backups` under a chosen name.
+  Future<File> keepLocalCopy(File backup, Directory vaultDir, {String? name}) async {
+    final outDir = Directory(p.join(vaultDir.path, 'backups'))..createSync(recursive: true);
+    final target = File(p.join(outDir.path, name ?? p.basename(backup.path)));
+    if (target.existsSync() && target.path != backup.path) await target.delete();
+    if (target.path != backup.path) await backup.copy(target.path);
+    return target;
+  }
+
+  List<BackupFileInfo> listLocalBackups(Directory vaultDir) {
+    final dir = Directory(p.join(vaultDir.path, 'backups'));
+    if (!dir.existsSync()) return const [];
+    final items = dir.listSync().whereType<File>().where((f) => f.path.endsWith('.drbackup')).map((f) {
+      final st = f.statSync();
+      return BackupFileInfo(name: p.basename(f.path), sizeBytes: st.size, modifiedAt: st.modified);
+    }).toList()
+      ..sort((a, b) => b.name.compareTo(a.name));
+    return items;
+  }
+
+  Future<void> deleteLocalBackup(Directory vaultDir, String name) async {
+    final f = File(p.join(vaultDir.path, 'backups', p.basename(name)));
+    if (f.existsSync()) await f.delete();
+  }
+
+  // ---------------------------------------------------------------------------
+  // WebDAV (user-provided server, e.g. Nextcloud/Yandex.Disk/self-hosted)
+  // ---------------------------------------------------------------------------
+
+  dav.Client _dav(String url, String user, String password) {
+    final client = dav.newClient(
+      url,
+      user: user,
+      password: password,
+      debug: false,
+    );
+    client.setConnectTimeout(15000);
+    client.setSendTimeout(120000);
+    client.setReceiveTimeout(120000);
+    return client;
+  }
+
+  Future<bool> testWebDav({required String url, required String user, required String password}) async {
+    try {
+      final client = _dav(url, user, password);
+      await client.ping();
+      return true;
+    } catch (e) {
+      SafeLog.warn('WebDAV ping failed: ${e.runtimeType}', name: 'backup');
+      return false;
+    }
+  }
+
+  /// Uploads [backup] into `<folder>/<name>` and prunes old backups beyond
+  /// [retention]. The file is already end-to-end encrypted before upload.
+  Future<void> uploadWebDav({
+    required File backup,
+    required String url,
+    required String user,
+    required String password,
+    String folder = 'docradar-backups',
+    int retention = 7,
+    void Function(String stage)? onStage,
+  }) async {
+    final client = _dav(url, user, password);
+    final cleanFolder = folder.replaceAll(RegExp(r'^/+|/+$'), '');
+    final remoteDir = cleanFolder.isEmpty ? '/' : '/$cleanFolder';
+    try {
+      onStage?.call('Подключение к WebDAV');
+      await client.ping();
+      try {
+        await client.mkdirAll(remoteDir);
+      } catch (_) {}
+      final bytes = await backup.readAsBytes();
+      onStage?.call('Загрузка резервной копии на сервер');
+      await client.write('$remoteDir/${p.basename(backup.path)}', bytes);
+      if (retention > 0) {
+        try {
+          final files = await client.readDir(remoteDir);
+          final backups = files.where((f) => (f.name ?? '').endsWith('.drbackup')).toList()
+            ..sort((a, b) {
+              final an = a.name ?? '';
+              final bn = b.name ?? '';
+              return bn.compareTo(an);
+            });
+          for (final old in backups.skip(retention)) {
+            final name = old.name;
+            if (name == null || name.isEmpty) continue;
+            try {
+              await client.remove('$remoteDir/$name');
+            } catch (_) {}
+          }
+        } catch (_) {}
+      }
+      SafeLog.info('Backup uploaded to WebDAV', name: 'backup');
+    } catch (e) {
+      throw BackupException('WebDAV: не удалось загрузить копию (${e.runtimeType}). Проверьте адрес, логин и пароль приложения.');
+    }
+  }
+
+  Future<List<BackupFileInfo>> listWebDav({
+    required String url,
+    required String user,
+    required String password,
+    String folder = 'docradar-backups',
+  }) async {
+    final client = _dav(url, user, password);
+    final remoteDir = '/${folder.replaceAll(RegExp(r'^/+|/+$'), '')}';
+    try {
+      final files = await client.readDir(remoteDir);
+      return files
+          .where((f) => (f.name ?? '').endsWith('.drbackup'))
+          .map((f) => BackupFileInfo(name: f.name!, sizeBytes: f.size ?? 0, modifiedAt: f.mTime))
+          .toList()
+        ..sort((a, b) => b.name.compareTo(a.name));
+    } catch (e) {
+      throw BackupException('WebDAV: не удалось получить список копий (${e.runtimeType}).');
+    }
+  }
+
+  Future<File> downloadWebDav({
+    required String name,
+    required String url,
+    required String user,
+    required String password,
+    required Directory targetDir,
+    String folder = 'docradar-backups',
+  }) async {
+    final client = _dav(url, user, password);
+    final remoteDir = '/${folder.replaceAll(RegExp(r'^/+|/+$'), '')}';
+    try {
+      final bytes = await client.read('$remoteDir/${p.basename(name)}');
+      targetDir.createSync(recursive: true);
+      final out = File(p.join(targetDir.path, 'webdav_${SyncAuth.sha256Hex(bytes).substring(0, 8)}_${p.basename(name)}'));
+      await out.writeAsBytes(Uint8List.fromList(bytes), flush: true);
+      return out;
+    } catch (e) {
+      throw BackupException('WebDAV: не удалось скачать копию (${e.runtimeType}).');
+    }
+  }
+}

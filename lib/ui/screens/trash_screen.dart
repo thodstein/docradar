@@ -1,0 +1,307 @@
+import 'package:flutter/material.dart';
+
+import '../../app/scope.dart';
+import '../../app/theme.dart';
+import '../../core/utils/dr_date.dart';
+import '../../data/models.dart';
+import '../widgets/common.dart';
+
+class TrashScreen extends StatefulWidget {
+  const TrashScreen({super.key});
+
+  @override
+  State<TrashScreen> createState() => _TrashScreenState();
+}
+
+class _TrashScreenState extends State<TrashScreen> {
+  List<DocumentView> _items = const [];
+  bool _loading = true;
+  bool _working = false;
+  Object? _lastRefViews;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final views = AppScope.of(context).views;
+    if (_lastRefViews != views) {
+      _lastRefViews = views;
+      // ignore: discarded_futures
+      _reload();
+    }
+  }
+
+  Future<void> _reload() async {
+    final controller = AppScope.read(context);
+    try {
+      final list = await controller.repo.loadTrash();
+      if (!mounted) return;
+      setState(() {
+        _items = list;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _run(Future<String?> Function() action) async {
+    if (_working) return;
+    final controller = AppScope.read(context);
+    setState(() => _working = true);
+    try {
+      final msg = await action();
+      await controller.refresh();
+      await _reload();
+      if (mounted && msg != null) showSnack(context, msg);
+    } catch (e) {
+      if (mounted) showSnack(context, 'Не удалось выполнить действие: $e', error: true);
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _restore(DocumentView v) async {
+    final controller = AppScope.read(context);
+    await _run(() async {
+      await controller.repo.restoreDocument(v.id);
+      return 'Документ «${v.title}» восстановлен.';
+    });
+  }
+
+  Future<void> _purge(DocumentView v) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Удалить документ навсегда?',
+      message: '«${v.title}» будет удалён безвозвратно вместе с ${v.attachments.length} ${pluralRu(v.attachments.length, 'файлом', 'файлами', 'файлами')}, пунктами и историей. Восстановить будет невозможно.',
+      confirmLabel: 'Удалить навсегда',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    final controller = AppScope.read(context);
+    await _run(() async {
+      await controller.repo.purgeDocument(v.id);
+      return 'Документ удалён безвозвратно.';
+    });
+  }
+
+  Future<void> _emptyTrash() async {
+    if (_items.isEmpty) return;
+    final ok = await confirmAction(
+      context,
+      title: 'Очистить корзину?',
+      message: 'Все ${_items.length} ${pluralRu(_items.length, 'документ', 'документа', 'документов')} в корзине будут удалены безвозвратно вместе с файлами. Это действие нельзя отменить.',
+      confirmLabel: 'Очистить корзину',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    final controller = AppScope.read(context);
+    await _run(() async {
+      final n = await controller.repo.emptyTrash();
+      return 'Корзина очищена: удалено $n ${pluralRu(n, 'документ', 'документа', 'документов')}.';
+    });
+  }
+
+  Future<void> _purgeExpired() async {
+    final controller = AppScope.read(context);
+    await _run(() async {
+      final n = await controller.repo.purgeExpiredTrash(olderThanDays: 30);
+      return n == 0 ? 'Просроченных документов в корзине нет.' : 'Удалено безвозвратно: $n ${pluralRu(n, 'документ', 'документа', 'документов')} старше 30 дней.';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final today = dateOnly(DateTime.now());
+    final expired = _items.where((v) => _isExpired(v, today)).length;
+
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = constraints.maxWidth >= 900;
+      final pad = wide ? 28.0 : 16.0;
+      return ListView(
+        padding: EdgeInsets.fromLTRB(pad, pad, pad, 36),
+        children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1180),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  PageHeader(
+                    title: 'Корзина',
+                    subtitle: 'Удалённые документы хранятся в зашифрованном виде и автоматически очищаются через 30 дней',
+                    actions: [
+                      OutlinedButton.icon(
+                        onPressed: _working || _items.isEmpty ? null : _emptyTrash,
+                        style: OutlinedButton.styleFrom(foregroundColor: theme.colorScheme.error),
+                        icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                        label: const Text('Очистить корзину'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: _items.isEmpty ? DocRadarColors.trafficOk.withValues(alpha: 0.07) : DocRadarColors.trafficNeutral.withValues(alpha: 0.09),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: (_items.isEmpty ? DocRadarColors.trafficOk : DocRadarColors.trafficNeutral).withValues(alpha: 0.3)),
+                    ),
+                    child: Row(children: [
+                      SoftIcon(icon: _items.isEmpty ? Icons.check_circle_outline_rounded : Icons.delete_outline_rounded, color: _items.isEmpty ? DocRadarColors.trafficOk : DocRadarColors.trafficNeutral, size: 38),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(
+                            _items.isEmpty ? 'Корзина пуста' : 'В корзине: ${_items.length} ${pluralRu(_items.length, 'документ', 'документа', 'документов')}${expired > 0 ? ' · срок хранения истёк: $expired' : ''}',
+                            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _items.isEmpty
+                                ? 'Удалённые документы появятся здесь. Восстановить документ можно, пока он в корзине.'
+                                : 'Восстановление возвращает документ в реестр вместе с файлами, пунктами и историей. Безвозвратное удаление стирает также зашифрованные файлы и уменьшает объём хранилища.',
+                            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.35),
+                          ),
+                        ]),
+                      ),
+                      if (expired > 0) ...[
+                        const SizedBox(width: 8),
+                        FilledButton.tonalIcon(
+                          onPressed: _working ? null : _purgeExpired,
+                          icon: const Icon(Icons.auto_delete_outlined, size: 18),
+                          label: Text('Очистить старые ($expired)'),
+                        ),
+                      ],
+                    ]),
+                  ),
+                  const SizedBox(height: 14),
+                  if (_loading)
+                    const Padding(padding: EdgeInsets.symmetric(vertical: 40), child: Center(child: CircularProgressIndicator()))
+                  else if (_items.isEmpty)
+                    const SectionCard(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: EmptyState(
+                          icon: Icons.delete_outline_rounded,
+                          title: 'Здесь пока пусто',
+                          message: 'Когда вы удалите документ, он сначала попадёт в корзину — его можно будет восстановить в течение 30 дней.',
+                        ),
+                      ),
+                    )
+                  else
+                    SectionCard(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < _items.length; i++) ...[
+                            _TrashRow(
+                              view: _items[i],
+                              today: today,
+                              busy: _working,
+                              onRestore: () => _restore(_items[i]),
+                              onPurge: () => _purge(_items[i]),
+                            ),
+                            if (i < _items.length - 1) const Divider(height: 1),
+                          ],
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    });
+  }
+
+  bool _isExpired(DocumentView v, DateTime today) {
+    final deletedAt = v.doc.deletedAt;
+    if (deletedAt == null) return false;
+    final d = dateOnly(DateTime.fromMillisecondsSinceEpoch(deletedAt));
+    return today.difference(d).inDays >= 30;
+  }
+}
+
+class _TrashRow extends StatelessWidget {
+  const _TrashRow({required this.view, required this.today, required this.busy, required this.onRestore, required this.onPurge});
+
+  final DocumentView view;
+  final DateTime today;
+  final bool busy;
+  final VoidCallback onRestore;
+  final VoidCallback onPurge;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final deletedAt = view.doc.deletedAt == null ? null : DateTime.fromMillisecondsSinceEpoch(view.doc.deletedAt!);
+    final expiresAt = deletedAt == null ? null : dateOnly(deletedAt).add(const Duration(days: 30));
+    final left = expiresAt == null ? null : expiresAt.difference(today).inDays;
+    final expired = left != null && left <= 0;
+    final color = expired ? DocRadarColors.trafficOverdue : (left != null && left <= 7 ? DocRadarColors.trafficWarning : DocRadarColors.trafficNeutral);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SoftIcon(icon: docTypeIconData(view.doc.docType), color: color, size: 40),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(view.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700, fontSize: 14.5)),
+                const SizedBox(height: 3),
+                Text(
+                  [
+                    view.docTypeRu,
+                    if ((view.doc.docNumber ?? '').isNotEmpty) '№ ${view.doc.docNumber}',
+                    if (view.ownerLabel != '-') view.ownerLabel,
+                    'файлов: ${view.attachments.length}',
+                    'пунктов: ${view.actionItems.where((a) => a.isDeleted == 0).length}',
+                  ].join(' · '),
+                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.3),
+                ),
+                const SizedBox(height: 4),
+                Wrap(spacing: 10, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  if (deletedAt != null)
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.delete_outline_rounded, size: 13, color: theme.colorScheme.onSurfaceVariant),
+                      const SizedBox(width: 4),
+                      Text('удалён ${formatDate(deletedAt)}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                    ]),
+                  if (expiresAt != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(6)),
+                      child: Text(
+                        expired ? 'срок хранения истёк — будет удалён при очистке' : 'ещё ${pluralRu(left!, 'день', 'дня', 'дней')} до авт. удаления',
+                        style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                ]),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.end, children: [
+            FilledButton.tonalIcon(
+              onPressed: busy ? null : onRestore,
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 36), padding: const EdgeInsets.symmetric(horizontal: 12), visualDensity: VisualDensity.compact),
+              icon: const Icon(Icons.restore_rounded, size: 17),
+              label: const Text('Восстановить'),
+            ),
+            OutlinedButton.icon(
+              onPressed: busy ? null : onPurge,
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 36), padding: const EdgeInsets.symmetric(horizontal: 12), visualDensity: VisualDensity.compact, foregroundColor: theme.colorScheme.error, side: BorderSide(color: theme.colorScheme.error.withValues(alpha: 0.4))),
+              icon: const Icon(Icons.delete_forever_outlined, size: 17),
+              label: const Text('Навсегда'),
+            ),
+          ]),
+        ],
+      ),
+    );
+  }
+}

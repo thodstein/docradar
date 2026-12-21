@@ -1,0 +1,259 @@
+import 'package:flutter/material.dart';
+
+import '../../app/scope.dart';
+import '../../core/templates/template_defaults.dart';
+import '../../core/utils/dr_date.dart';
+import '../../data/models.dart';
+
+/// Russian-locale date picker helper.
+Future<DateTime?> pickDateRu(BuildContext context, {DateTime? initial, String? helpText, String? cancelText}) async {
+  final now = DateTime.now();
+  final first = DateTime(1990);
+  final last = DateTime(now.year + 40);
+  var start = initial ?? dateOnly(now);
+  if (start.isBefore(first)) start = first;
+  if (start.isAfter(last)) start = last;
+  return showDatePicker(
+    context: context,
+    initialDate: start,
+    firstDate: first,
+    lastDate: last,
+    helpText: helpText ?? 'Выберите дату',
+    cancelText: cancelText ?? 'Отмена',
+    confirmText: 'Выбрать',
+    locale: const Locale('ru'),
+  );
+}
+
+const docTypeOptions = <String, String>{
+  'standard': 'Документ со сроком',
+  'prescription': 'Предписание',
+  'correspondence': 'Письмо / запрос',
+  'recurring': 'Периодический регламент',
+};
+
+/// Compact "new document" dialog used from the dashboard and registry.
+Future<DocumentView?> showNewDocumentDialog(BuildContext context) {
+  return showDialog<DocumentView>(
+    context: context,
+    builder: (ctx) => Dialog(
+      insetPadding: const EdgeInsets.all(20),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 620, maxHeight: 760),
+        child: const _NewDocumentForm(),
+      ),
+    ),
+  );
+}
+
+class _NewDocumentForm extends StatefulWidget {
+  const _NewDocumentForm();
+
+  @override
+  State<_NewDocumentForm> createState() => _NewDocumentFormState();
+}
+
+class _NewDocumentFormState extends State<_NewDocumentForm> {
+  final _title = TextEditingController();
+  final _number = TextEditingController();
+  final _issuer = TextEditingController();
+  final _owner = TextEditingController();
+  final _category = TextEditingController();
+  final _location = TextEditingController();
+  final _cost = TextEditingController();
+  final _notes = TextEditingController();
+  String _docType = 'standard';
+  String? _templateId;
+  String? _recurrenceRule;
+  DateTime? _issueDate;
+  DateTime? _dueDate;
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    for (final c in [_title, _number, _issuer, _owner, _category, _location, _cost, _notes]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _applyTemplate(CardTemplate? tpl) {
+    setState(() {
+      _templateId = tpl?.id;
+      if (tpl == null) return;
+      _docType = tpl.docType;
+      _category.text = tpl.category;
+      _recurrenceRule = tpl.recurrenceRule;
+      if (tpl.estimatedCost != null) _cost.text = tpl.estimatedCost!.round().toString();
+      if (_title.text.trim().isEmpty && tpl.titleHint.isNotEmpty && !tpl.titleHint.startsWith('Например')) {
+        _title.text = tpl.titleHint;
+      }
+    });
+  }
+
+  Future<void> _save() async {
+    final controller = AppScope.read(context);
+    if (_title.text.trim().isEmpty) {
+      setState(() => _error = 'Укажите название документа.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final draft = DocumentDraft(
+        workspaceId: controller.workspaces.isEmpty ? null : controller.workspaces.first.id,
+        docType: _docType,
+        title: _title.text.trim(),
+        docNumber: _number.text.trim(),
+        issuer: _issuer.text.trim(),
+        ownerName: _owner.text.trim(),
+        category: _category.text.trim(),
+        physicalLocation: _location.text.trim(),
+        notes: _notes.text.trim(),
+        issueDate: _issueDate,
+        dueDate: _dueDate,
+        recurrenceRule: _recurrenceRule,
+        estimatedCost: double.tryParse(_cost.text.replaceAll(',', '.').replaceAll(' ', '')),
+      );
+      final view = await controller.repo.createDocument(draft);
+      await controller.refresh();
+      if (mounted) Navigator.of(context).pop(view);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Не удалось создать документ: $e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = AppScope.of(context);
+    final theme = Theme.of(context);
+    final templates = controller.templates;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(22, 20, 12, 10),
+          child: Row(children: [
+            Expanded(child: Text('Новый документ', style: theme.textTheme.titleLarge)),
+            IconButton(tooltip: 'Закрыть', onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close_rounded)),
+          ]),
+        ),
+        const Divider(),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(22, 16, 22, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (templates.isNotEmpty) ...[
+                  DropdownButtonFormField<String?>(
+                    initialValue: _templateId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Шаблон карточки', prefixIcon: Icon(Icons.auto_awesome_outlined, size: 18)),
+                    items: [
+                      const DropdownMenuItem<String?>(value: null, child: Text('Без шаблона')),
+                      for (final t in templates) DropdownMenuItem<String?>(value: t.id, child: Text('${t.name} · ${docTypeTitle(t.docType)}', overflow: TextOverflow.ellipsis)),
+                    ],
+                    onChanged: (v) => _applyTemplate(v == null ? null : templates.where((t) => t.id == v).firstOrNull),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                TextField(
+                  controller: _title,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: 'Название *', prefixIcon: Icon(Icons.title_rounded, size: 18)),
+                ),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _docType,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Тип документа', prefixIcon: Icon(Icons.category_outlined, size: 18)),
+                      items: [for (final e in docTypeOptions.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
+                      onChanged: (v) => setState(() => _docType = v ?? 'standard'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: TextField(controller: _category, decoration: const InputDecoration(labelText: 'Категория', prefixIcon: Icon(Icons.label_outline_rounded, size: 18)))),
+                ]),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(child: TextField(controller: _number, decoration: const InputDecoration(labelText: '№ документа'))),
+                  const SizedBox(width: 10),
+                  Expanded(child: TextField(controller: _owner, decoration: const InputDecoration(labelText: 'Владелец / ответственный'))),
+                ]),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(child: TextField(controller: _issuer, decoration: const InputDecoration(labelText: 'Орган / контрагент'))),
+                  const SizedBox(width: 10),
+                  Expanded(child: TextField(controller: _location, decoration: const InputDecoration(labelText: 'Место хранения оригинала'))),
+                ]),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(child: _DateField(label: 'Дата выдачи', value: _issueDate, onChanged: (d) => setState(() => _issueDate = d))),
+                  const SizedBox(width: 10),
+                  Expanded(child: _DateField(label: 'Срок / до', value: _dueDate, onChanged: (d) => setState(() => _dueDate = d))),
+                ]),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(child: TextField(controller: _cost, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Оценочная стоимость, ₽', prefixIcon: Icon(Icons.payments_outlined, size: 18)))),
+                  if (_recurrenceRule != null) ...[
+                    const SizedBox(width: 10),
+                    Chip(avatar: const Icon(Icons.autorenew_rounded, size: 16), label: const Text('Периодический')),
+                  ],
+                ]),
+                const SizedBox(height: 12),
+                TextField(controller: _notes, maxLines: 2, decoration: const InputDecoration(labelText: 'Примечание')),
+                if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: TextStyle(color: theme.colorScheme.error, fontSize: 13))),
+              ],
+            ),
+          ),
+        ),
+        const Divider(),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(22, 12, 22, 16),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(onPressed: _saving ? null : () => Navigator.of(context).pop(), child: const Text('Отмена')),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: _saving ? null : _save,
+                icon: _saving ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Создать'),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DateField extends StatelessWidget {
+  const _DateField({required this.label, required this.value, required this.onChanged});
+  final String label;
+  final DateTime? value;
+  final ValueChanged<DateTime?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () async {
+        final d = await pickDateRu(context, initial: value, helpText: label);
+        if (d != null) onChanged(d);
+      },
+      child: InputDecorator(
+        decoration: InputDecoration(labelText: label, prefixIcon: const Icon(Icons.event_rounded, size: 18), suffixIcon: value == null ? null : GestureDetector(onTap: () => onChanged(null), child: const Icon(Icons.close_rounded, size: 16))),
+        child: Text(value == null ? 'Не задано' : formatDate(value), style: TextStyle(color: value == null ? Theme.of(context).colorScheme.onSurfaceVariant : null)),
+      ),
+    );
+  }
+}

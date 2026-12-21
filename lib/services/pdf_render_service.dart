@@ -1,0 +1,154 @@
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:image/image.dart' as img;
+import 'package:pdfrx/pdfrx.dart';
+
+import '../core/pdf/bundle_models.dart';
+
+/// Converts stored attachments (PDF / images) into raster pages using the
+/// bundled pdfium (via pdfrx) and package:image.
+///
+/// Rasterization is deliberately done before any bundle export or redaction so
+/// that no hidden text layer can survive into an exported PDF.
+class PdfRenderService {
+  const PdfRenderService._();
+
+  static Future<List<RasterPage>> rasterizePdfBytes(
+    Uint8List bytes, {
+    double dpi = 150,
+    int jpegQuality = 85,
+    int? maxPages,
+    String sourceLabel = 'PDF',
+    void Function(int done, int total)? onPage,
+  }) async {
+    final doc = await PdfDocument.openData(bytes);
+    try {
+      final total = doc.pages.length;
+      final count = maxPages == null ? total : math.min(maxPages, total);
+      final pages = <RasterPage>[];
+      final scale = dpi / 72.0;
+      for (var i = 0; i < count; i++) {
+        final page = doc.pages[i];
+        final targetW = (page.width * scale).clamp(200.0, 4200.0).toDouble();
+        final targetH = (page.height * scale).clamp(200.0, 5800.0).toDouble();
+        final rendered = await page.render(fullWidth: targetW, fullHeight: targetH);
+        if (rendered == null) continue;
+        try {
+          pages.add(encodeRendered(rendered, jpegQuality: jpegQuality, sourceLabel: '$sourceLabel · стр. ${i + 1}'));
+        } finally {
+          rendered.dispose();
+        }
+        onPage?.call(i + 1, count);
+      }
+      return pages;
+    } finally {
+      await doc.dispose();
+    }
+  }
+
+  /// Renders at a lower DPI until the page fits into [maxBytes] (used by the
+  /// heavy-bundle compression loop when pdfium raster access is in-memory).
+  static Future<List<RasterPage>> rasterizePdfBytesCompressed(
+    Uint8List bytes, {
+    double dpi = 150,
+    int jpegQuality = 85,
+    int? maxBytes,
+    String sourceLabel = 'PDF',
+  }) async {
+    var pages = await rasterizePdfBytes(bytes, dpi: dpi, jpegQuality: jpegQuality, sourceLabel: sourceLabel);
+    if (maxBytes == null) return pages;
+    var currentDpi = dpi;
+    var currentQuality = jpegQuality;
+    var guard = 0;
+    while (pages.fold<int>(0, (s, p) => s + p.imageBytes.length) > maxBytes && guard < 4) {
+      guard++;
+      currentDpi = math.max<double>(72, currentDpi * 0.8);
+      currentQuality = math.max(55, currentQuality - 8);
+      pages = await rasterizePdfBytes(bytes, dpi: currentDpi, jpegQuality: currentQuality, sourceLabel: sourceLabel);
+    }
+    return pages;
+  }
+
+  static RasterPage encodeRendered(PdfImage rendered, {int jpegQuality = 85, String sourceLabel = ''}) {
+    final image = img.Image.fromBytes(
+      width: rendered.width,
+      height: rendered.height,
+      bytes: rendered.pixels.buffer,
+      bytesOffset: rendered.pixels.offsetInBytes,
+      order: img.ChannelOrder.bgra,
+    );
+    final jpg = img.encodeJpg(image, quality: jpegQuality);
+    return RasterPage(
+      imageBytes: jpg,
+      width: rendered.width,
+      height: rendered.height,
+      mimeType: 'image/jpeg',
+      sourceLabel: sourceLabel,
+    );
+  }
+
+  static bool isPdfMime(String mime, String filename) =>
+      mime == 'application/pdf' || filename.toLowerCase().endsWith('.pdf');
+
+  static bool isImageMime(String mime, String filename) {
+    final lower = filename.toLowerCase();
+    return mime.startsWith('image/') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.webp') ||
+        lower.endsWith('.bmp') ||
+        lower.endsWith('.heic');
+  }
+
+  /// Converts an image file into a raster page. Images are normalized to JPEG
+  /// (EXIF orientation is applied, unsupported formats are re-encoded).
+  static Future<List<RasterPage>> rasterizeImageFile(File file, {int jpegQuality = 88, String sourceLabel = ''}) async {
+    final bytes = await file.readAsBytes();
+    final decoded = img.decodeImage(bytes);
+    if (decoded == null) {
+      throw FormatException('Не удалось декодировать изображение: ${file.uri.pathSegments.last}');
+    }
+    final oriented = img.bakeOrientation(decoded);
+    final jpg = img.encodeJpg(oriented, quality: jpegQuality);
+    final label = sourceLabel.isEmpty ? file.uri.pathSegments.last : sourceLabel;
+    return [
+      RasterPage(imageBytes: jpg, width: oriented.width, height: oriented.height, mimeType: 'image/jpeg', sourceLabel: label),
+    ];
+  }
+
+  /// Rasterizes any supported attachment file into pages.
+  static Future<List<RasterPage>> rasterizeFile(
+    File file, {
+    required String mimeType,
+    required String filename,
+    double dpi = 150,
+    int jpegQuality = 85,
+    int? maxBytes,
+  }) async {
+    if (isPdfMime(mimeType, filename)) {
+      final bytes = await file.readAsBytes();
+      return rasterizePdfBytesCompressed(bytes, dpi: dpi, jpegQuality: jpegQuality, maxBytes: maxBytes, sourceLabel: filename);
+    }
+    if (isImageMime(mimeType, filename)) {
+      return rasterizeImageFile(file, jpegQuality: jpegQuality, sourceLabel: filename);
+    }
+    throw FormatException('Формат «$filename» не поддерживается для вложения (PDF или изображение).');
+  }
+
+  /// Counts pages of a PDF byte buffer (0 if it cannot be opened).
+  static Future<int> pdfPageCount(Uint8List bytes) async {
+    try {
+      final doc = await PdfDocument.openData(bytes);
+      try {
+        return doc.pages.length;
+      } finally {
+        await doc.dispose();
+      }
+    } catch (_) {
+      return 0;
+    }
+  }
+}

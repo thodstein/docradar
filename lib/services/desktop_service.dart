@@ -1,0 +1,264 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:hotkey_manager/hotkey_manager.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:tray_manager/tray_manager.dart';
+import 'package:window_manager/window_manager.dart';
+import 'package:win32_registry/win32_registry.dart';
+
+import '../core/utils/safe_log.dart';
+
+/// Desktop-only integration for Windows: window sizing, tray icon, global
+/// Panic Lock hotkey (Ctrl+Shift+L) and autostart via HKCU\...\Run.
+/// Every method is a no-op on Android.
+class DesktopService with WindowListener, TrayListener {
+  DesktopService._();
+  static final DesktopService instance = DesktopService._();
+
+  bool _initialized = false;
+  bool _trayReady = false;
+  bool _preventClose = false;
+  bool _hotkeyRegistered = false;
+  Future<void> Function()? onPanicLock;
+  Future<void> Function()? onShowFromTray;
+  Future<void> Function()? onTrayLock;
+  Future<void> Function()? onTraySync;
+  Future<void> Function()? onHidden;
+
+  /// `flutter test` runs on the host OS but without native plugins; platform
+  /// channels are unavailable there, so every desktop integration is disabled.
+  static final bool _isFlutterTest = !kIsWeb && Platform.environment['FLUTTER_TEST'] == 'true';
+
+  bool get isDesktop => !kIsWeb && !_isFlutterTest && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+  bool get trayReady => _trayReady;
+  bool get hotkeyRegistered => _hotkeyRegistered;
+
+  static final panicHotKey = HotKey(
+    identifier: 'docradar-panic-lock',
+    key: PhysicalKeyboardKey.keyL,
+    modifiers: [HotKeyModifier.control, HotKeyModifier.shift],
+    scope: HotKeyScope.system,
+  );
+
+  Future<void> init({
+    Future<void> Function()? onPanic,
+    Future<void> Function()? onShow,
+    Future<void> Function()? onLock,
+    Future<void> Function()? onSync,
+    Future<void> Function()? onHiddenCb,
+  }) async {
+    onPanicLock = onPanic ?? onPanicLock;
+    onShowFromTray = onShow ?? onShowFromTray;
+    onTrayLock = onLock ?? onTrayLock;
+    onTraySync = onSync ?? onTraySync;
+    onHidden = onHiddenCb ?? onHidden;
+    if (!isDesktop || _initialized) return;
+    _initialized = true;
+    final wm = WindowManager.instance;
+    try {
+      await wm.ensureInitialized();
+      if (Platform.isWindows) {
+        await wm.waitUntilReadyToShow(const WindowOptions(title: 'DocRadar', size: Size(1320, 860), minimumSize: Size(900, 640), center: true), () async {
+          await wm.show();
+          await wm.focus();
+        });
+      }
+      wm.addListener(this);
+    } catch (e) {
+      SafeLog.warn('Window init failed: ${e.runtimeType}', name: 'desktop');
+    }
+  }
+
+  Future<void> setPreventClose(bool value) async {
+    if (!isDesktop || !_initialized) return;
+    if (_preventClose == value) return;
+    try {
+      await WindowManager.instance.setPreventClose(value);
+      _preventClose = value;
+    } catch (_) {}
+  }
+
+  Future<void> setTrayEnabled(bool enabled) async {
+    if (!Platform.isWindows || !_initialized) return;
+    if (enabled) {
+      await _setupTray();
+    } else if (_trayReady) {
+      try {
+        TrayManager.instance.removeListener(this);
+        await TrayManager.instance.destroy();
+      } catch (_) {}
+      _trayReady = false;
+    }
+  }
+
+  Future<String?> _trayIconPath() async {
+    try {
+      final dir = await getApplicationSupportDirectory();
+      final cached = File(p.join(dir.path, 'tray_icon.ico'));
+      if (!cached.existsSync() || cached.lengthSync() < 100) {
+        cached.parent.createSync(recursive: true);
+        final data = await rootBundle.load('assets/icon/tray_icon.ico');
+        await cached.writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), flush: true);
+      }
+      return cached.path;
+    } catch (e) {
+      SafeLog.warn('Tray icon resolve failed: ${e.runtimeType}', name: 'desktop');
+      return null;
+    }
+  }
+
+  Future<void> _setupTray() async {
+    if (_trayReady) return;
+    try {
+      final tm = TrayManager.instance;
+      final icon = await _trayIconPath();
+      if (icon != null) await tm.setIcon(icon);
+      await tm.setToolTip('DocRadar — локальное хранилище документов');
+      await tm.setContextMenu(Menu(items: [
+        MenuItem(key: 'show', label: 'Открыть DocRadar'),
+        MenuItem.separator(),
+        MenuItem(key: 'lock', label: 'Заблокировать (Panic Lock)'),
+        MenuItem(key: 'sync', label: 'Синхронизировать сейчас'),
+        MenuItem.separator(),
+        MenuItem(key: 'quit', label: 'Выход'),
+      ]));
+      tm.addListener(this);
+      _trayReady = true;
+    } catch (e) {
+      SafeLog.warn('Tray setup failed: ${e.runtimeType}', name: 'desktop');
+    }
+  }
+
+  Future<void> showWindow() async {
+    if (!isDesktop || !_initialized) return;
+    try {
+      await WindowManager.instance.show();
+      await WindowManager.instance.focus();
+    } catch (_) {}
+  }
+
+  Future<void> hideToTray() async {
+    if (!isDesktop || !_initialized) return;
+    if (!_trayReady) return;
+    try {
+      await WindowManager.instance.hide();
+      await onHidden?.call();
+    } catch (_) {}
+  }
+
+  Future<void> panicHide() async {
+    if (!isDesktop || !_initialized) return;
+    try {
+      await WindowManager.instance.hide();
+    } catch (_) {}
+  }
+
+  Future<void> registerPanicHotkey(bool enabled) async {
+    if (!isDesktop) return;
+    try {
+      if (enabled) {
+        if (_hotkeyRegistered) return;
+        await HotKeyManager.instance.register(
+          panicHotKey,
+          keyDownHandler: (_) => onPanicLock?.call(),
+        );
+        _hotkeyRegistered = true;
+      } else if (_hotkeyRegistered) {
+        await HotKeyManager.instance.unregister(panicHotKey);
+        _hotkeyRegistered = false;
+      }
+    } catch (e) {
+      SafeLog.warn('Panic hotkey registration failed: ${e.runtimeType}', name: 'desktop');
+      _hotkeyRegistered = false;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Autostart (HKCU\Software\Microsoft\Windows\CurrentVersion\Run)
+  // ---------------------------------------------------------------------------
+
+  static const _runKeyPath = r'Software\Microsoft\Windows\CurrentVersion\Run';
+  static const _runValueName = 'DocRadar';
+
+  bool get autostartSupported => Platform.isWindows;
+
+  bool get autostartEnabled {
+    if (!Platform.isWindows) return false;
+    try {
+      final key = RegistryKey.openCurrentUser();
+      try {
+        final sub = key.open(_runKeyPath);
+        try {
+          return sub.getValue(_runValueName) != null;
+        } finally {
+          sub.close();
+        }
+      } finally {
+        key.close();
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> setAutostart(bool enabled) async {
+    if (!Platform.isWindows) return false;
+    try {
+      final key = RegistryKey.openCurrentUser(RegistryAccess.readWrite);
+      try {
+        final sub = key.create(_runKeyPath, config: const RegistryOpenConfig(access: RegistryAccess.readWrite, create: true));
+        try {
+          if (enabled) {
+            final exe = Platform.resolvedExecutable;
+            sub.setValue(_runValueName, RegistryValue.string('"$exe" --autostart'));
+          } else {
+            sub.removeValue(_runValueName);
+          }
+        } finally {
+          sub.close();
+        }
+      } finally {
+        key.close();
+      }
+      return autostartEnabled == enabled;
+    } catch (e) {
+      SafeLog.warn('Autostart registry update failed: ${e.runtimeType}', name: 'desktop');
+      return false;
+    }
+  }
+
+  // WindowListener / TrayListener
+  @override
+  void onWindowClose() {
+    if (_trayReady) {
+      hideToTray();
+    }
+  }
+
+  @override
+  void onTrayIconMouseDown() {
+    onShowFromTray?.call();
+  }
+
+  @override
+  void onTrayIconRightMouseDown() {
+    TrayManager.instance.popUpContextMenu();
+  }
+
+  @override
+  void onTrayMenuItemClick(MenuItem menuItem) {
+    switch (menuItem.key) {
+      case 'show':
+        onShowFromTray?.call();
+      case 'lock':
+        onTrayLock?.call();
+      case 'sync':
+        onTraySync?.call();
+      case 'quit':
+        exit(0);
+    }
+  }
+}
