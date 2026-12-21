@@ -62,14 +62,35 @@ class DesktopService with WindowListener, TrayListener {
       await wm.ensureInitialized();
       if (Platform.isWindows) {
         await wm.waitUntilReadyToShow(const WindowOptions(title: 'DocRadar', size: Size(1320, 860), minimumSize: Size(900, 640), center: true), () async {
-          await wm.show();
-          await wm.focus();
+          if (_launchedAutostart) {
+            // Started by the autostart entry: stay in the tray, do not steal
+            // focus from the user's desktop.
+            await wm.hide();
+          } else {
+            await wm.show();
+            await wm.focus();
+          }
         });
       }
       wm.addListener(this);
     } catch (e) {
       SafeLog.warn('Window init failed: ${e.runtimeType}', name: 'desktop');
     }
+  }
+
+  /// True when the app was started via the `--autostart` HKCU Run entry.
+  bool get launchedAutostart => !kIsWeb && Platform.executableArguments.contains('--autostart');
+  bool get _launchedAutostart => launchedAutostart;
+
+  /// Updates tray tooltip (lock state / sync status) so the user sees the
+  /// vault state without restoring the window.
+  Future<void> updateTrayStatus({required bool unlocked, String? summary}) async {
+    if (!Platform.isWindows || !_trayReady) return;
+    try {
+      final tail = unlocked ? 'разблокировано' : 'заблокировано';
+      final extra = (summary == null || summary.isEmpty) ? '' : ' · $summary';
+      await TrayManager.instance.setToolTip('DocRadar — $tail$extra');
+    } catch (_) {}
   }
 
   Future<void> setPreventClose(bool value) async {

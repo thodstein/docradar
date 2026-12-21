@@ -9,6 +9,20 @@ import '../features/reports/pdf_report_builder.dart';
 import '../features/reports/xlsx_exporter.dart';
 import 'font_service.dart';
 
+/// Flattened audit-log row consumed by the journal XLSX/CSV exporter.
+class AuditReportRow {
+  const AuditReportRow({
+    required this.at,
+    required this.documentTitle,
+    required this.event,
+    required this.details,
+  });
+  final DateTime at;
+  final String documentTitle;
+  final String event;
+  final String details;
+}
+
 /// Builds report rows from enriched document views and exports XLSX / PDF /
 /// ICS (calendar) files.
 class ReportService {
@@ -94,6 +108,34 @@ class ReportService {
       }
     }
     return Uint8List.fromList(utf8.encode(b.toString()));
+  }
+
+  /// Flattened audit-log row for XLSX / CSV export.
+  Uint8List buildAuditXlsx(List<AuditReportRow> rows, {DateTime? generatedAt}) => XlsxExporter.buildTableWorkbook(
+        sheetName: 'Журнал',
+        headers: const ['Дата и время', 'Документ', 'Событие', 'Детали'],
+        rows: [
+          for (final r in rows) [formatDateTime(r.at), r.documentTitle, r.event, r.details],
+        ],
+        columnWidths: const [20, 36, 30, 60],
+        title: 'Журнал действий DocRadar',
+        generatedAt: generatedAt,
+      );
+
+  /// Audit journal as CSV (UTF-8 with BOM, `;` separator for Excel).
+  Uint8List buildAuditCsv(List<AuditReportRow> rows) {
+    final b = StringBuffer('\uFEFF');
+    String esc(String s) => '"${s.replaceAll('"', '""')}"';
+    b.writeln(['Дата и время', 'Документ', 'Событие', 'Детали'].map(esc).join(';'));
+    for (final r in rows) {
+      b.writeln([formatDateTime(r.at), r.documentTitle, r.event, r.details].map(esc).join(';'));
+    }
+    return Uint8List.fromList(utf8.encode(b.toString()));
+  }
+
+  static String formatDateTime(DateTime d) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(d.day)}.${two(d.month)}.${d.year} ${two(d.hour)}:${two(d.minute)}';
   }
 
   static String _fmt(DateTime d) => '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';

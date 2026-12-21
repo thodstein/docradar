@@ -55,6 +55,9 @@ const importTargetFields = <String, String>{
   'notes': 'Примечание',
   'issuer': 'Орган / контрагент',
   'estimated_cost': 'Бюджет',
+  'currency': 'Валюта',
+  'external_number': 'Исходящий №',
+  'workspace': 'Пространство',
 };
 
 /// Parses uploaded registries, auto-maps columns and validates dates.
@@ -303,8 +306,14 @@ class ImportWizardParser {
         field = 'title';
       } else if (h.contains('тип') || h == 'type' || h.contains('вид')) {
         field = 'doc_type';
+      } else if (h.contains('исходящ') || h.contains('исх.') || h.contains('external_number') || h.contains('внешний номер')) {
+        field = 'external_number';
       } else if (h.contains('номер') || h.contains('№') || h.contains('doc_number')) {
         field = 'doc_number';
+      } else if (h.contains('пространств') || h.contains('папк') || h.contains('workspace')) {
+        field = 'workspace';
+      } else if (h.contains('валют') || h.contains('currency')) {
+        field = 'currency';
       } else if (h.contains('владел') || h.contains('сотрудник') || h.contains('фио') || h.contains('owner')) {
         field = 'owner_name';
       } else if (h.contains('категор')) {

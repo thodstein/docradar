@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
 
 import '../../app/scope.dart';
 import '../../app/theme.dart';
@@ -74,6 +75,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final name = 'DocRadar_реестр_${_dateStamp()}.pdf';
       final ok = await saveBytesInteractive(fileName: name, bytes: bytes, mimeType: 'application/pdf', dialogTitle: 'Сохранить отчёт PDF');
       if (mounted) setState(() => _lastMessage = ok ? 'PDF сохранён: $name (строк: ${rows.length}).' : 'Сохранение отменено.');
+    });
+  }
+
+  Future<void> _printPdf(List<ReportDocumentRow> rows) async {
+    final controller = AppScope.read(context);
+    await _export('pdf', () async {
+      final title = _pdfTitle.text.trim().isEmpty ? 'Реестр документов DocRadar' : _pdfTitle.text.trim();
+      final subtitle = 'Сформировано ${formatDateLongRu(DateTime.now())} · документов: ${rows.length} · шрифты Roboto с кириллицей встроены';
+      final bytes = await controller.buildReportPdf(rows, title: title, subtitle: subtitle);
+      await Printing.layoutPdf(onLayout: (_) async => bytes, name: title);
+      if (mounted) setState(() => _lastMessage = 'Реестр отправлен на печать (строк: ${rows.length}).');
     });
   }
 
@@ -216,6 +228,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                   onPressed: busy || rows.isEmpty ? null : () => _exportPdf(rows),
                                   icon: busy && _busyAction == 'pdf' ? const _Spinner() : const Icon(Icons.picture_as_pdf_rounded, size: 18),
                                   label: Text(busy && _busyAction == 'pdf' ? 'Сборка PDF…' : 'Скачать PDF (реестр)'),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                width: double.infinity,
+                                child: OutlinedButton.icon(
+                                  onPressed: busy || rows.isEmpty ? null : () => _printPdf(rows),
+                                  icon: const Icon(Icons.print_rounded, size: 18),
+                                  label: const Text('Печать реестра (PDF)'),
                                 ),
                               ),
                               const SizedBox(height: 14),

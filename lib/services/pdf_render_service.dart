@@ -138,6 +138,72 @@ class PdfRenderService {
     throw FormatException('Формат «$filename» не поддерживается для вложения (PDF или изображение).');
   }
 
+  /// Maximum size of a stored preview thumbnail (spec: up to 30 KB JPEG).
+  static const int maxThumbBytes = 30 * 1024;
+
+  /// Builds a small JPEG preview of the first page / image (<= [maxThumbBytes]).
+  /// Returns null when the file cannot be decoded (caller then stores no thumb).
+  static Future<Uint8List?> thumbnailBytes(File file, {required String mimeType, required String filename}) async {
+    try {
+      Uint8List? source;
+      if (isPdfMime(mimeType, filename)) {
+        final doc = await PdfDocument.openData(await file.readAsBytes());
+        try {
+          if (doc.pages.isEmpty) return null;
+          final page = doc.pages.first;
+          final scale = 300 / page.width;
+          final rendered = await page.render(
+            fullWidth: (page.width * scale).clamp(64.0, 420.0).toDouble(),
+            fullHeight: (page.height * scale).clamp(64.0, 420.0).toDouble(),
+          );
+          if (rendered == null) return null;
+          try {
+            final image = img.Image.fromBytes(
+              width: rendered.width,
+              height: rendered.height,
+              bytes: rendered.pixels.buffer,
+              bytesOffset: rendered.pixels.offsetInBytes,
+              order: img.ChannelOrder.bgra,
+            );
+            source = Uint8List.fromList(img.encodeJpg(image, quality: 68));
+          } finally {
+            rendered.dispose();
+          }
+        } finally {
+          await doc.dispose();
+        }
+      } else if (isImageMime(mimeType, filename)) {
+        final decoded = img.decodeImage(await file.readAsBytes());
+        if (decoded == null) return null;
+        final oriented = img.bakeOrientation(decoded);
+        final resized = oriented.width > 360 || oriented.height > 360
+            ? img.copyResize(oriented,
+                width: oriented.width >= oriented.height ? 360 : null,
+                height: oriented.height > oriented.width ? 360 : null,
+                interpolation: img.Interpolation.average)
+            : oriented;
+        source = Uint8List.fromList(img.encodeJpg(resized, quality: 70));
+      } else {
+        return null;
+      }
+      var bytes = source;
+      var quality = 66;
+      var guard = 0;
+      while (bytes.length > maxThumbBytes && guard < 8) {
+        guard++;
+        final decoded = img.decodeImage(bytes);
+        if (decoded == null) break;
+        final nextWidth = math.max(48, (decoded.width * 0.78).round());
+        final resized = img.copyResize(decoded, width: nextWidth, interpolation: img.Interpolation.average);
+        bytes = Uint8List.fromList(img.encodeJpg(resized, quality: quality));
+        quality = math.max(30, quality - 8);
+      }
+      return bytes.length <= maxThumbBytes ? bytes : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Counts pages of a PDF byte buffer (0 if it cannot be opened).
   static Future<int> pdfPageCount(Uint8List bytes) async {
     try {

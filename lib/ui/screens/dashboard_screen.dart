@@ -4,7 +4,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/scope.dart';
 import '../../app/theme.dart';
+import '../../core/calendar/deadline_calendar.dart';
 import '../../core/calendar/traffic_light_evaluator.dart';
+import '../../core/database/app_database.dart';
 import '../../core/utils/dr_date.dart';
 import '../../data/models.dart';
 import '../widgets/common.dart';
@@ -58,6 +60,7 @@ class DashboardScreen extends StatelessWidget {
                       title: 'Обзор',
                       subtitle: '${formatDateLongRu(today)} · ${controller.device.name}',
                       actions: [
+                        OutlinedButton.icon(onPressed: () => context.go('/scan'), icon: const Icon(Icons.document_scanner_outlined, size: 18), label: const Text('Сканер')),
                         OutlinedButton.icon(onPressed: () => _newDocument(context), icon: const Icon(Icons.add_rounded, size: 18), label: const Text('Новый документ')),
                         FilledButton.icon(onPressed: () => context.go('/inbox'), icon: const Icon(Icons.file_upload_outlined, size: 18), label: const Text('Загрузить файлы')),
                       ],
@@ -101,9 +104,15 @@ class DashboardScreen extends StatelessWidget {
                               children: [
                                 _QuickAction(icon: Icons.inbox_rounded, label: 'Разобрать входящие${controller.inboxViews.isEmpty ? '' : ' (${controller.inboxViews.length})'}', onTap: () => context.go('/inbox')),
                                 _QuickAction(icon: Icons.rule_folder_rounded, label: 'Досье и комплектность', onTap: () => context.go('/dossiers')),
+                                _QuickAction(icon: Icons.document_scanner_outlined, label: 'Сканер документов', onTap: () => context.go('/scan')),
+                                _QuickAction(icon: Icons.calculate_outlined, label: 'Калькулятор сроков', onTap: () => context.go('/calculator')),
+                                _QuickAction(icon: Icons.file_copy_outlined, label: 'Дубликаты', onTap: () => context.go('/duplicates')),
+                                _QuickAction(icon: Icons.bookmarks_outlined, label: 'Шаблоны карточек', onTap: () => context.go('/templates')),
                                 _QuickAction(icon: Icons.insert_chart_rounded, label: 'Отчёты XLSX / PDF / ICS', onTap: () => context.go('/reports')),
+                                _QuickAction(icon: Icons.history_rounded, label: 'Журнал действий', onTap: () => context.go('/audit')),
                                 _QuickAction(icon: Icons.sync_rounded, label: 'Синхронизация с телефоном', onTap: () => context.go('/sync')),
                                 _QuickAction(icon: Icons.settings_backup_restore_rounded, label: 'Резервные копии', onTap: () => context.go('/settings')),
+                                _QuickAction(icon: Icons.help_outline_rounded, label: 'Справка и OCR', onTap: () => context.go('/help')),
                                 _QuickAction(icon: Icons.lock_rounded, label: 'Panic Lock сейчас', onTap: controller.panicLock, danger: true),
                               ],
                             ),
@@ -147,6 +156,40 @@ class DashboardScreen extends StatelessWidget {
                         onView: () => context.go('/registry?filter=overdue'),
                       ),
                     ],
+                    if (controller.lockedPrivateWorkspaces.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      _LockedWorkspacesCard(workspaces: controller.lockedPrivateWorkspaces),
+                    ],
+                    const SizedBox(height: 16),
+                    _AttentionCard(
+                      views: views,
+                      today: today,
+                      custodyOverdue: views.where((v) => v.isCustodyReturnOverdue(today)).toList(),
+                      letters: views.where((v) => v.doc.docType == 'correspondence' && v.status.isActive && v.status != TrafficStatus.overdue && v.doc.isInbox != 1).toList(),
+                      submissionWindow: views.where((v) => v.inSubmissionWindow).toList(),
+                      next14: views
+                          .where((v) {
+                            final d = v.effectiveDueDate;
+                            if (d == null || !v.status.isActive) return false;
+                            final diff = calendarDaysBetween(today, d);
+                            return diff >= 0 && diff <= 14;
+                          })
+                          .toList()
+                        ..sort((a, b) => a.effectiveDueDate!.compareTo(b.effectiveDueDate!)),
+                    ),
+                    const SizedBox(height: 16),
+                    const _DeadlineCalendarCard(),
+                    const SizedBox(height: 16),
+                    const _HorizonCard(),
+                    const SizedBox(height: 16),
+                    _PinnedDossiersCard(dossiers: controller.dossiers.where((d) => d.isPinned == 1).toList()),
+                    const SizedBox(height: 16),
+                    _SystemStatusCard(
+                      lastBackupAt: controller.settings.lastBackupAt,
+                      syncFolderSet: controller.settings.syncFolderPath.trim().isNotEmpty,
+                      onSync: () => context.go('/sync'),
+                      onSettings: () => context.go('/settings'),
+                    ),
                   ],
                 ),
               ),
@@ -155,6 +198,199 @@ class DashboardScreen extends StatelessWidget {
         ),
       );
     });
+  }
+}
+
+class _DeadlineCalendarCard extends StatefulWidget {
+  const _DeadlineCalendarCard();
+
+  @override
+  State<_DeadlineCalendarCard> createState() => _DeadlineCalendarCardState();
+}
+
+class _DeadlineCalendarCardState extends State<_DeadlineCalendarCard> {
+  late DateTime _month;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _month = DateTime(now.year, now.month, 1);
+  }
+
+  static Color _colorFor(TrafficStatus status) => switch (status) {
+        TrafficStatus.overdue => DocRadarColors.trafficOverdue,
+        TrafficStatus.critical => DocRadarColors.trafficCritical,
+        TrafficStatus.warning => DocRadarColors.trafficWarning,
+        TrafficStatus.inProgress => DocRadarColors.trafficInProgress,
+        TrafficStatus.ok => DocRadarColors.trafficOk,
+        TrafficStatus.done || TrafficStatus.archived => DocRadarColors.trafficNeutral,
+      };
+
+  void _shift(int delta) {
+    setState(() => _month = DeadlineCalendar.monthShift(_month, delta));
+  }
+
+  void _showDay(BuildContext context, DeadlineCalendarDay day) {
+    final theme = Theme.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('${formatDateLongRu(day.date)} · ${day.docs.length} ${pluralRu(day.docs.length, 'срок', 'срока', 'сроков')}', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final v in day.docs)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.circle, size: 14, color: _colorFor(v.status)),
+                        title: Text(v.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: Text('${v.docTypeRu} · ${v.status.labelRu}${v.ownerLabel == '—' ? '' : ' · ${v.ownerLabel}'}', style: theme.textTheme.labelSmall),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () {
+                          Navigator.of(ctx).pop();
+                          context.go('/doc/${v.id}');
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = AppScope.of(context);
+    final theme = Theme.of(context);
+    final now = controller.repo.today;
+    final grid = DeadlineCalendar.buildMonth(controller.views, _month);
+    final monthCount = grid.where((d) => d.inMonth && d.hasDeadlines).fold<int>(0, (s, d) => s + d.docs.length);
+    return SectionCard(
+      title: 'Календарь сроков',
+      subtitle: '${DeadlineCalendar.monthTitle(_month)} · дедлайнов в месяце: $monthCount. Нажмите на день, чтобы открыть список документов',
+      icon: Icons.calendar_month_rounded,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(tooltip: 'Предыдущий месяц', visualDensity: VisualDensity.compact, onPressed: () => _shift(-1), icon: const Icon(Icons.chevron_left_rounded)),
+          TextButton(
+            onPressed: () => setState(() => _month = DateTime(now.year, now.month, 1)),
+            child: const Text('Сегодня'),
+          ),
+          IconButton(tooltip: 'Следующий месяц', visualDensity: VisualDensity.compact, onPressed: () => _shift(1), icon: const Icon(Icons.chevron_right_rounded)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              for (final w in const ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'])
+                Expanded(
+                  child: Center(
+                    child: Text(w, style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w800, color: w == 'Сб' || w == 'Вс' ? theme.colorScheme.error : theme.colorScheme.onSurfaceVariant)),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: grid.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 7, childAspectRatio: 1.05, mainAxisSpacing: 4, crossAxisSpacing: 4),
+            itemBuilder: (context, i) {
+              final day = grid[i];
+              final isToday = day.date.year == now.year && day.date.month == now.month && day.date.day == now.day;
+              final color = day.worstStatus == null ? theme.colorScheme.primary : _colorFor(day.worstStatus!);
+              return Material(
+                color: day.inMonth
+                    ? (day.hasDeadlines ? color.withValues(alpha: 0.12) : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.35))
+                    : Colors.transparent,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  side: isToday ? BorderSide(color: theme.colorScheme.primary, width: 1.6) : BorderSide.none,
+                ),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(9),
+                  onTap: day.hasDeadlines ? () => _showDay(context, day) : null,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '${day.date.day}',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: isToday ? FontWeight.w900 : FontWeight.w600,
+                          color: day.inMonth ? (isToday ? theme.colorScheme.primary : theme.colorScheme.onSurface) : theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      if (day.hasDeadlines) ...[
+                        const SizedBox(height: 3),
+                        Wrap(
+                          spacing: 2,
+                          children: [
+                            for (var k = 0; k < (day.docs.length > 3 ? 3 : day.docs.length); k++)
+                              Container(
+                                width: 5,
+                                height: 5,
+                                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            children: const [
+              _LegendDot(label: 'Просрочено', color: DocRadarColors.trafficOverdue),
+              _LegendDot(label: 'Критично', color: DocRadarColors.trafficCritical),
+              _LegendDot(label: 'Скоро', color: DocRadarColors.trafficWarning),
+              _LegendDot(label: 'В работе', color: DocRadarColors.trafficInProgress),
+              _LegendDot(label: 'В норме', color: DocRadarColors.trafficOk),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LegendDot extends StatelessWidget {
+  const _LegendDot({required this.label, required this.color});
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+        const SizedBox(width: 4),
+        Text(label, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      ],
+    );
   }
 }
 
@@ -226,7 +462,18 @@ class _HeroBanner extends StatelessWidget {
           child: const Icon(Icons.radar_rounded, size: 46, color: Colors.white),
         );
         if (narrow) return text;
-        return Row(children: [Expanded(child: text), const SizedBox(width: 16), radar]);
+        return Row(children: [
+          Expanded(child: text),
+          const SizedBox(width: 16),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: base),
+            onPressed: onInbox,
+            icon: const Icon(Icons.inbox_rounded, size: 18),
+            label: const Text('Открыть входящие'),
+          ),
+          const SizedBox(width: 12),
+          radar,
+        ]);
       }),
     );
   }
@@ -392,6 +639,356 @@ class _MiniStat extends StatelessWidget {
         Text(label, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         const SizedBox(width: 10),
         Text(value, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+      ]),
+    );
+  }
+}
+
+class _SystemStatusCard extends StatelessWidget {
+  const _SystemStatusCard({required this.lastBackupAt, required this.syncFolderSet, required this.onSync, required this.onSettings});
+  final int? lastBackupAt;
+  final bool syncFolderSet;
+  final VoidCallback onSync;
+  final VoidCallback onSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = AppScope.of(context);
+    return SectionCard(
+      title: 'Синхронизация и резервные копии',
+      icon: Icons.sync_lock_rounded,
+      child: FutureBuilder<List<PairedDevice>>(
+        future: controller.pairedDevices(),
+        builder: (context, snap) {
+          final devices = snap.data ?? const <PairedDevice>[];
+          final active = devices.where((d) => d.isRevoked == 0).length;
+          final lastSync = devices.fold<int>(0, (m, d) => (d.lastSyncAt ?? 0) > m ? (d.lastSyncAt ?? 0) : m);
+          return Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            _MiniStat(
+              icon: Icons.devices_rounded,
+              label: 'Устройств сопряжено',
+              value: snap.connectionState == ConnectionState.waiting ? '…' : '$active',
+              color: active > 0 ? DocRadarColors.trafficOk : DocRadarColors.trafficNeutral,
+            ),
+            _MiniStat(
+              icon: Icons.sync_rounded,
+              label: 'Последняя синхронизация',
+              value: lastSync > 0 ? formatDateTime(DateTime.fromMillisecondsSinceEpoch(lastSync)) : (syncFolderSet ? 'папка настроена' : 'не выполнялась'),
+              color: lastSync > 0 || syncFolderSet ? DocRadarColors.petrol : DocRadarColors.trafficNeutral,
+            ),
+            _MiniStat(
+              icon: Icons.backup_outlined,
+              label: 'Последняя копия',
+              value: lastBackupAt != null && lastBackupAt! > 0 ? formatDateTime(DateTime.fromMillisecondsSinceEpoch(lastBackupAt!)) : 'не создавалась',
+              color: lastBackupAt != null && lastBackupAt! > 0 ? DocRadarColors.trafficOk : DocRadarColors.trafficWarning,
+            ),
+            OutlinedButton.icon(onPressed: onSync, icon: const Icon(Icons.lan_outlined, size: 17), label: const Text('Синхронизация')),
+            OutlinedButton.icon(onPressed: onSettings, icon: const Icon(Icons.settings_backup_restore_rounded, size: 17), label: const Text('Копии')),
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+class _LockedWorkspacesCard extends StatelessWidget {
+  const _LockedWorkspacesCard({required this.workspaces});
+  final List<Workspace> workspaces;
+
+  Future<void> _unlock(BuildContext context, Workspace w) async {
+    final controller = AppScope.read(context);
+    if (!controller.hasWorkspacePin(w.id)) {
+      final err = await controller.unlockPrivateWorkspace(w.id);
+      if (err != null && context.mounted) showSnack(context, err, error: true);
+      return;
+    }
+    final ctrl = TextEditingController();
+    final pin = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Открыть «${w.name}»'),
+        content: SizedBox(
+          width: 320,
+          child: TextField(
+            controller: ctrl,
+            autofocus: true,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'PIN-код пространства'),
+            onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()), child: const Text('Открыть')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (pin == null || !context.mounted) return;
+    final err = await controller.unlockPrivateWorkspace(w.id, pin: pin);
+    if (err != null && context.mounted) showSnack(context, err, error: true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    if (workspaces.isEmpty) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: DocRadarColors.petrol.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(16), border: Border.all(color: DocRadarColors.petrol.withValues(alpha: 0.3))),
+      child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.lock_rounded, size: 18, color: DocRadarColors.petrol),
+          const SizedBox(width: 6),
+          Text('Приватные пространства', style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700, color: DocRadarColors.petrol)),
+        ]),
+        for (final w in workspaces)
+          OutlinedButton.icon(
+            onPressed: () => _unlock(context, w),
+            icon: const Icon(Icons.lock_open_rounded, size: 16),
+            label: Text(w.name),
+          ),
+        Text('скрыты до разблокировки', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      ]),
+    );
+  }
+}
+
+class _AttentionCard extends StatelessWidget {
+  const _AttentionCard({
+    required this.views,
+    required this.today,
+    required this.custodyOverdue,
+    required this.letters,
+    required this.submissionWindow,
+    required this.next14,
+  });
+
+  final List<DocumentView> views;
+  final DateTime today;
+  final List<DocumentView> custodyOverdue;
+  final List<DocumentView> letters;
+  final List<DocumentView> submissionWindow;
+  final List<DocumentView> next14;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final total = custodyOverdue.length + letters.length + submissionWindow.length + next14.length;
+    if (total == 0) {
+      return SectionCard(
+        title: 'Требует внимания',
+        subtitle: 'Ближайшие 14 дней, письма без ответа, невозвращённые оригиналы',
+        icon: Icons.notifications_active_outlined,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(children: [
+            const Icon(Icons.check_circle_outline_rounded, size: 20, color: DocRadarColors.trafficOk),
+            const SizedBox(width: 10),
+            Expanded(child: Text('Сейчас ничего срочного нет.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))),
+          ]),
+        ),
+      );
+    }
+    Widget tile({required IconData icon, required Color color, required String label, required DocumentView v, String? trailing}) {
+      return InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => context.go('/doc/${v.id}'),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
+          child: Row(children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: 10),
+            Expanded(child: Text(v.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600))),
+            const SizedBox(width: 8),
+            Text(trailing ?? label, style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w700)),
+          ]),
+        ),
+      );
+    }
+
+    String deadlineTime(DocumentView v) {
+      final d = v.effectiveDueDate;
+      if (d == null) return '';
+      final days = calendarDaysBetween(today, d);
+      return days == 0 ? 'сегодня' : (days == 1 ? 'завтра' : 'через $days дн.');
+    }
+
+    return SectionCard(
+      title: 'Требует внимания',
+      subtitle: 'Ближайшие 14 дней, письма без ответа, невозвращённые оригиналы и окна подачи',
+      icon: Icons.notifications_active_outlined,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final v in custodyOverdue.take(4)) tile(icon: Icons.assignment_return_outlined, color: DocRadarColors.trafficOverdue, label: 'оригинал не возвращён', v: v),
+        for (final v in submissionWindow.take(4)) tile(icon: Icons.outbox_outlined, color: DocRadarColors.trafficWarning, label: 'подать не позднее ${v.traffic.submitByDate == null ? '' : formatDate(v.traffic.submitByDate!)}', v: v),
+        for (final v in letters.take(4)) tile(icon: Icons.mail_outline_rounded, color: DocRadarColors.trafficWarning, label: 'письмо без ответа', v: v),
+        for (final v in next14.take(8)) tile(icon: Icons.event_rounded, color: v.status.color, label: deadlineTime(v), v: v),
+      ]),
+    );
+  }
+}
+
+class _HorizonCard extends StatefulWidget {
+  const _HorizonCard();
+
+  @override
+  State<_HorizonCard> createState() => _HorizonCardState();
+}
+
+class _HorizonCardState extends State<_HorizonCard> {
+  int _months = 6;
+
+  static const _monthShort = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final controller = AppScope.of(context);
+    final views = controller.activeViews.where((v) => v.status != TrafficStatus.archived && v.status != TrafficStatus.done).toList();
+    final now = controller.repo.today;
+    final buckets = List.generate(_months, (i) {
+      final m = DateTime(now.year, now.month + i, 1);
+      return (month: m, count: 0, cost: 0.0);
+    });
+    for (final v in views) {
+      final d = v.effectiveDueDate;
+      if (d == null) continue;
+      final idx = (d.year - now.year) * 12 + (d.month - now.month);
+      if (idx < 0 || idx >= _months) continue;
+      buckets[idx] = (month: buckets[idx].month, count: buckets[idx].count + 1, cost: buckets[idx].cost + (v.doc.estimatedCost ?? 0));
+    }
+    final maxCount = buckets.fold<int>(0, (m, b) => b.count > m ? b.count : m);
+    final totalCount = buckets.fold<int>(0, (m, b) => m + b.count);
+    final totalCost = buckets.fold<double>(0, (m, b) => m + b.cost);
+    final primary = theme.colorScheme.primary;
+    return SectionCard(
+      title: 'Горизонт сроков и бюджета',
+      subtitle: 'Документы со сроком в ближайшие $_months мес. · $totalCount шт. · ${formatMoney(totalCost)}',
+      icon: Icons.bar_chart_rounded,
+      trailing: SegmentedButton<int>(
+        showSelectedIcon: false,
+        style: ButtonStyle(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+        segments: const [
+          ButtonSegment(value: 3, label: Text('3 мес.')),
+          ButtonSegment(value: 6, label: Text('6 мес.')),
+          ButtonSegment(value: 12, label: Text('12 мес.')),
+        ],
+        selected: {_months},
+        onSelectionChanged: (s) => setState(() => _months = s.first),
+      ),
+      child: totalCount == 0
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text('В этом горизонте нет документов со сроком.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            )
+          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SizedBox(
+                height: 170,
+                child: BarChart(BarChartData(
+                  alignment: BarChartAlignment.spaceAround,
+                  maxY: (maxCount == 0 ? 1 : maxCount) * 1.2,
+                  barTouchData: BarTouchData(enabled: false),
+                  gridData: const FlGridData(show: false),
+                  borderData: FlBorderData(show: false),
+                  titlesData: FlTitlesData(
+                    leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 24,
+                        getTitlesWidget: (value, meta) {
+                          final i = value.toInt();
+                          if (i < 0 || i >= buckets.length) return const SizedBox.shrink();
+                          final m = buckets[i].month;
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text('${_monthShort[m.month - 1]}${_months > 6 && m.month == 1 ? '\n${m.year}' : ''}', textAlign: TextAlign.center, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontSize: 10)),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  barGroups: [
+                    for (var i = 0; i < buckets.length; i++)
+                      BarChartGroupData(x: i, barRods: [
+                        BarChartRodData(
+                          toY: buckets[i].count.toDouble(),
+                          width: _months > 6 ? 10 : 18,
+                          color: i == 0 ? DocRadarColors.trafficOverdue : primary,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ]),
+                  ],
+                )),
+              ),
+              const SizedBox(height: 8),
+              if (totalCost > 0)
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final b in buckets)
+                    if (b.cost > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(8)),
+                        child: Text('${_monthShort[b.month.month - 1]}: ${formatMoney(b.cost)}', style: theme.textTheme.labelSmall?.copyWith(fontSize: 10)),
+                      ),
+                ]),
+            ]),
+    );
+  }
+}
+
+class _PinnedDossiersCard extends StatelessWidget {
+  const _PinnedDossiersCard({required this.dossiers});
+  final List<Dossier> dossiers;
+
+  @override
+  Widget build(BuildContext context) {
+    if (dossiers.isEmpty) return const SizedBox.shrink();
+    final controller = AppScope.of(context);
+    final theme = Theme.of(context);
+    return SectionCard(
+      title: 'Закреплённые досье',
+      subtitle: 'Комплектность обязательных документов',
+      icon: Icons.rule_folder_outlined,
+      trailing: TextButton(onPressed: () => context.go('/dossiers'), child: const Text('Все досье')),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final d in dossiers)
+          FutureBuilder<DossierMatrix>(
+            future: controller.repo.computeDossierMatrix(d.id, allViews: controller.views),
+            builder: (context, snap) {
+              final m = snap.data;
+              final requiredTotal = m?.requiredTotal ?? 0;
+              final requiredPresent = m?.requiredPresent ?? 0;
+              final ratio = requiredTotal == 0 ? (m != null ? 1.0 : 0.0) : requiredPresent / requiredTotal;
+              final complete = m?.isComplete ?? false;
+              return InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => context.go('/dossiers?open=${d.id}'),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(children: [
+                    SoftIcon(icon: Icons.folder_special_outlined, color: complete ? DocRadarColors.trafficOk : DocRadarColors.trafficWarning, size: 36),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(d.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
+                        const SizedBox(height: 4),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(value: ratio.clamp(0.0, 1.0), minHeight: 6, color: complete ? DocRadarColors.trafficOk : DocRadarColors.trafficWarning, backgroundColor: theme.colorScheme.surfaceContainerHigh),
+                        ),
+                      ]),
+                    ),
+                    const SizedBox(width: 12),
+                    Text(m == null ? '…' : '$requiredPresent / $requiredTotal', style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w800, color: complete ? DocRadarColors.trafficOk : DocRadarColors.trafficWarning)),
+                  ]),
+                ),
+              );
+            },
+          ),
       ]),
     );
   }

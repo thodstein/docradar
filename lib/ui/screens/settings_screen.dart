@@ -2,16 +2,22 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart' show FileType;
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
 
+import '../../app/app_controller.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
+import '../../core/database/app_database.dart';
+import '../../core/utils/clipboard_guard.dart';
 import '../../core/utils/dr_date.dart';
 import '../../services/backup_service.dart';
 import '../../services/desktop_service.dart';
+import '../../services/vault_health_service.dart';
 import '../widgets/common.dart';
 import '../widgets/pickers.dart';
 
@@ -28,11 +34,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _davUser = TextEditingController();
   final _davFolder = TextEditingController();
   final _davPwd = TextEditingController();
+  final _watchFolder = TextEditingController();
   int _davRetention = 7;
   bool _davPwdLoaded = false;
   bool _initializedFromSettings = false;
 
   List<BackupFileInfo> _backups = const [];
+  List<BackupFileInfo> _remoteBackups = const [];
+  List<BackupVerifyResult> _backupVerify = const [];
+  bool _remoteBusy = false;
   bool _working = false;
   String? _message;
   bool _messageIsError = false;
@@ -49,6 +59,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _davUser.text = s.webdavUser;
       _davFolder.text = s.webdavFolder;
       _davRetention = s.webdavRetention.clamp(1, 60);
+      _watchFolder.text = s.watchFolderPath;
       // ignore: discarded_futures
       _loadDavPassword();
       // ignore: discarded_futures
@@ -63,6 +74,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _davUser.dispose();
     _davFolder.dispose();
     _davPwd.dispose();
+    _watchFolder.dispose();
     super.dispose();
   }
 
@@ -77,6 +89,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _loadRemoteBackups() async {
+    final controller = AppScope.read(context);
+    setState(() => _remoteBusy = true);
+    try {
+      final list = await controller.listWebDavBackups(
+        url: _davUrl.text.trim().isEmpty ? null : _davUrl.text.trim(),
+        user: _davUser.text.trim().isEmpty ? null : _davUser.text.trim(),
+        password: _davPwd.text.isEmpty ? null : _davPwd.text,
+        folder: _davFolder.text.trim().isEmpty ? null : _davFolder.text.trim(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _remoteBackups = list;
+        _remoteBusy = false;
+      });
+      _say(list.isEmpty ? 'На WebDAV-сервере пока нет резервных копий.' : 'Найдено копий на сервере: ${list.length}.');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _remoteBusy = false);
+      _say('Не удалось получить список копий с WebDAV: ${e.toString().replaceFirst('Exception: ', '')}', error: true);
+    }
+  }
+
+  Future<void> _restoreRemote(BackupFileInfo info) async {
+    final controller = AppScope.read(context);
+    final ok = await confirmAction(
+      context,
+      title: 'Скачать и восстановить копию с WebDAV?',
+      message: 'Копия «${info.name}» (${formatBytes(info.sizeBytes)}) будет скачана с вашего WebDAV-сервера и развёрнута в текущем хранилище. Текущая версия сохранится рядом в папке .pre-restore.',
+      confirmLabel: 'Скачать и восстановить',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    await _guard(() async {
+      try {
+        final file = await controller.downloadWebDavBackup(
+          info,
+          url: _davUrl.text.trim().isEmpty ? null : _davUrl.text.trim(),
+          user: _davUser.text.trim().isEmpty ? null : _davUser.text.trim(),
+          password: _davPwd.text.isEmpty ? null : _davPwd.text,
+          folder: _davFolder.text.trim().isEmpty ? null : _davFolder.text.trim(),
+        );
+        await _restoreFromFile(file, info.name);
+        await _loadBackups();
+      } catch (e) {
+        _say(e.toString().replaceFirst('Exception: ', ''), error: true);
+      }
+    });
+  }
+
   Future<void> _loadBackups() async {
     final controller = AppScope.read(context);
     try {
@@ -84,6 +146,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) setState(() => _backups = list);
     } catch (_) {
       if (mounted) setState(() => _backups = const []);
+    }
+  }
+
+  Future<void> _verifyBackups() async {
+    if (_working) return;
+    final controller = AppScope.read(context);
+    setState(() {
+      _working = true;
+      _message = null;
+    });
+    try {
+      final results = await controller.verifyLocalBackups();
+      if (!mounted) return;
+      setState(() => _backupVerify = results);
+      if (results.isEmpty) {
+        _say('Локальных резервных копий для проверки нет.', error: true);
+      } else {
+        final bad = results.where((r) => !r.ok).toList();
+        _say(
+          bad.isEmpty
+              ? 'Проверено копий: ${results.length}, все целы (SHA-256 подтверждён).'
+              : 'Проверено: ${results.length}, исправно: ${results.length - bad.length}, с ошибками: ${bad.length}: ${bad.map((b) => b.name).join(', ')}',
+          error: bad.isNotEmpty,
+        );
+      }
+    } catch (e) {
+      _say('Ошибка проверки копий: $e', error: true);
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _runPendingOcr() async {
+    if (_working) return;
+    final controller = AppScope.read(context);
+    setState(() {
+      _working = true;
+      _message = null;
+    });
+    try {
+      final done = await controller.runPendingOcr();
+      if (mounted) _say(done > 0 ? 'Распознавание завершено: обработано вложений — $done.' : 'Ожидающих распознавания вложений нет.');
+    } finally {
+      if (mounted) setState(() => _working = false);
     }
   }
 
@@ -117,6 +223,172 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _setTheme(String mode) async {
     final controller = AppScope.read(context);
     await controller.updateSettings((s) => s.themeMode = mode);
+  }
+
+  Future<void> _pickWatchFolder() async {
+    try {
+      final dir = await FilePicker.getDirectoryPath(
+        dialogTitle: 'Выберите папку для отслеживания сканов',
+        initialDirectory: _watchFolder.text.trim().isEmpty ? null : _watchFolder.text.trim(),
+      );
+      if (dir == null || !mounted) return;
+      _watchFolder.text = dir;
+      await _saveWatchFolder();
+    } catch (e) {
+      _say('Не удалось выбрать папку: $e', error: true);
+    }
+  }
+
+  Future<void> _saveWatchFolder() async {
+    final controller = AppScope.read(context);
+    final path = _watchFolder.text.trim();
+    if (path.isNotEmpty && !Directory(path).existsSync()) {
+      _say('Указанная папка не существует.', error: true);
+      return;
+    }
+    await controller.updateSettings((s) {
+      s.watchFolderPath = path;
+      if (path.isEmpty) s.watchFolderEnabled = false;
+    });
+    _say(path.isEmpty ? 'Папка отслеживания очищена.' : 'Папка отслеживания сохранена.');
+  }
+
+  Future<String?> _textPrompt({required String title, required String label, String initial = '', bool obscure = false, String confirmLabel = 'Сохранить'}) {
+    final ctrl = TextEditingController(text: initial);
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: SizedBox(
+          width: 360,
+          child: TextField(
+            controller: ctrl,
+            autofocus: true,
+            obscureText: obscure,
+            maxLength: obscure ? 12 : 60,
+            decoration: InputDecoration(labelText: label),
+            onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()), child: Text(confirmLabel)),
+        ],
+      ),
+    ).whenComplete(ctrl.dispose);
+  }
+
+  Future<void> _createWorkspace() async {
+    final name = await _textPrompt(title: 'Новая папка (пространство)', label: 'Название', confirmLabel: 'Создать');
+    if (name == null || name.isEmpty) return;
+    await _guard(() async {
+      final controller = AppScope.read(context);
+      await controller.repo.createWorkspace(name);
+      await controller.refresh();
+      _say('Пространство «$name» создано.');
+    });
+  }
+
+  Future<void> _renameWorkspace(Workspace w) async {
+    final name = await _textPrompt(title: 'Переименовать пространство', label: 'Название', initial: w.name);
+    if (name == null || name.isEmpty) return;
+    await _guard(() async {
+      final controller = AppScope.read(context);
+      await controller.repo.updateWorkspace(w.id, name: name);
+      await controller.refresh();
+      _say('Пространство переименовано.');
+    });
+  }
+
+  Future<void> _deleteWorkspace(Workspace w) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Удалить пространство «${w.name}»?',
+      message: 'Пространство удалится, только если в нём нет документов. Документы и их папки останутся в других пространствах.',
+      confirmLabel: 'Удалить',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    await _guard(() async {
+      final controller = AppScope.read(context);
+      try {
+        await controller.repo.softDeleteWorkspace(w.id);
+        await controller.clearWorkspacePin(w.id);
+        await controller.refresh();
+        _say('Пространство «${w.name}» удалено.');
+      } on StateError catch (e) {
+        _say(e.message, error: true);
+      }
+    });
+  }
+
+  Future<void> _configurePrivateWorkspace(Workspace w) async {
+    final controller = AppScope.read(context);
+    if (w.isPrivate == 1) {
+      // Turn privacy off (PIN is cleared).
+      final ok = await confirmAction(
+        context,
+        title: 'Снять приватность с «${w.name}»?',
+        message: 'PIN-код будет удалён, документы пространства снова станут видны в общем списке.',
+        confirmLabel: 'Сделать открытым',
+      );
+      if (!ok || !mounted) return;
+      await _guard(() async {
+        await controller.setWorkspacePrivacy(w, isPrivate: false);
+        _say('Пространство «${w.name}» теперь открытое.');
+      });
+      return;
+    }
+    final pin = await _textPrompt(
+      title: 'Приватное пространство «${w.name}»',
+      label: 'PIN-код (минимум 4 символа)',
+      obscure: true,
+      confirmLabel: 'Сделать приватным',
+    );
+    if (pin == null || !mounted) return;
+    if (pin.isNotEmpty && pin.length < 4) {
+      _say('PIN-код должен содержать не менее 4 символов.', error: true);
+      return;
+    }
+    await _guard(() async {
+      try {
+        await controller.setWorkspacePrivacy(w, isPrivate: true, pin: pin);
+        _say('Пространство «${w.name}» скрыто. Для просмотра потребуется ${pin.isEmpty ? 'биометрия' : 'PIN-код'}.');
+      } on StateError catch (e) {
+        _say(e.message, error: true);
+      }
+    });
+  }
+
+  Future<void> _changeWorkspacePin(Workspace w) async {
+    final pin = await _textPrompt(title: 'PIN-код для «${w.name}»', label: 'Новый PIN-код', obscure: true);
+    if (pin == null) return;
+    if (pin.length < 4) {
+      _say('PIN-код должен содержать не менее 4 символов.', error: true);
+      return;
+    }
+    await _guard(() async {
+      final controller = AppScope.read(context);
+      await controller.setWorkspacePin(w.id, pin);
+      _say('PIN-код обновлён.');
+    });
+  }
+
+  Future<void> _unlockWorkspace(Workspace w) async {
+    final controller = AppScope.read(context);
+    if (!controller.hasWorkspacePin(w.id)) {
+      final err = await controller.unlockPrivateWorkspace(w.id);
+      if (err != null && mounted) _say(err, error: true);
+      return;
+    }
+    final pin = await _textPrompt(title: 'Открыть «${w.name}»', label: 'PIN-код', obscure: true, confirmLabel: 'Открыть');
+    if (pin == null || !mounted) return;
+    final err = await controller.unlockPrivateWorkspace(w.id, pin: pin);
+    if (err != null) {
+      _say(err, error: true);
+    } else {
+      _say('Пространство «${w.name}» открыто до блокировки.');
+    }
   }
 
   Future<void> _saveDeviceName() async {
@@ -341,8 +613,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _saveAndUpload() async {
+    if (_davUrl.text.trim().isEmpty) {
+      _say('Укажите адрес WebDAV перед загрузкой резервной копии.', error: true);
+      return;
+    }
     await _saveWebDav(quiet: true);
     if (!mounted) return;
+    if (_messageIsError) return;
     await _createBackup(upload: true);
   }
 
@@ -476,6 +753,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ]),
                           ),
                         const Divider(height: 1),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Тихие часы'),
+                          subtitle: Text('Не будить ночью: уведомления в этом интервале переносятся на его окончание', style: theme.textTheme.labelSmall),
+                          value: s.quietHoursEnabled,
+                          onChanged: (v) => controller.updateSettings((x) => x.quietHoursEnabled = v, reschedule: true),
+                        ),
+                        if (s.quietHoursEnabled)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Row(children: [
+                              Expanded(child: Text('С ${twoDigits(s.quietStartHour.clamp(0, 23))}:00 до ${twoDigits(s.quietEndHour.clamp(0, 23))}:00', style: theme.textTheme.bodySmall)),
+                              DropdownButton<int>(
+                                value: s.quietStartHour.clamp(0, 23),
+                                items: [for (var h = 0; h < 24; h++) DropdownMenuItem(value: h, child: Text('с ${twoDigits(h)}:00'))],
+                                onChanged: (v) => controller.updateSettings((x) => x.quietStartHour = v ?? 23, reschedule: true),
+                              ),
+                              const SizedBox(width: 8),
+                              DropdownButton<int>(
+                                value: s.quietEndHour.clamp(0, 23),
+                                items: [for (var h = 0; h < 24; h++) DropdownMenuItem(value: h, child: Text('до ${twoDigits(h)}:00'))],
+                                onChanged: (v) => controller.updateSettings((x) => x.quietEndHour = v ?? 8, reschedule: true),
+                              ),
+                            ]),
+                          ),
+                        const Divider(height: 1),
                         Padding(
                           padding: const EdgeInsets.only(top: 10),
                           child: Row(children: [
@@ -562,11 +865,111 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             value: s.lockOnHide,
                             onChanged: (v) => controller.updateSettings((x) => x.lockOnHide = v),
                           ),
+                          const Divider(height: 1),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Папка входящих сканов (наблюдение)'),
+                            subtitle: Text('Новые PDF и изображения из выбранной папки автоматически попадают во «Входящие»', style: theme.textTheme.labelSmall),
+                            value: s.watchFolderEnabled && s.watchFolderPath.isNotEmpty,
+                            onChanged: s.watchFolderPath.isEmpty
+                                ? null
+                                : (v) => controller.updateSettings((x) => x.watchFolderEnabled = v),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Row(children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _watchFolder,
+                                  enabled: !_working,
+                                  decoration: const InputDecoration(labelText: 'Папка отслеживания', prefixIcon: Icon(Icons.folder_outlined, size: 18), isDense: true),
+                                  onSubmitted: (_) => _saveWatchFolder(),
+                                ),
+                              ),
+                              IconButton(tooltip: 'Выбрать папку', onPressed: _working ? null : _pickWatchFolder, icon: const Icon(Icons.drive_folder_upload_outlined)),
+                              IconButton(tooltip: 'Сохранить папку', onPressed: _working ? null : _saveWatchFolder, icon: const Icon(Icons.check_rounded)),
+                            ]),
+                          ),
+                          if (s.watchFolderPath.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Row(children: [
+                                Expanded(child: Text('После импорта файл:', style: theme.textTheme.bodySmall)),
+                                DropdownButton<String>(
+                                  value: const {'move', 'delete', 'keep'}.contains(s.watchFolderAction) ? s.watchFolderAction : 'move',
+                                  items: const [
+                                    DropdownMenuItem(value: 'move', child: Text('Перенести в «Импортированные»')),
+                                    DropdownMenuItem(value: 'delete', child: Text('Удалить из папки')),
+                                    DropdownMenuItem(value: 'keep', child: Text('Оставить на месте')),
+                                  ],
+                                  onChanged: (v) => controller.updateSettings((x) => x.watchFolderAction = v ?? 'move'),
+                                ),
+                              ]),
+                            ),
                         ],
                       ),
                     ),
                     const SizedBox(height: 14),
                   ],
+
+                  // ---------------- Tools & OCR ----------------
+                  SectionCard(
+                    title: 'Инструменты и распознавание',
+                    subtitle: 'Сканер, калькулятор сроков, шаблоны, дубликаты, справка и очередь OCR',
+                    icon: Icons.build_circle_outlined,
+                    child: Column(
+                      children: [
+                        _SettingRow(
+                          icon: Icons.document_scanner_outlined,
+                          title: 'Сканер документов',
+                          subtitle: 'Многостраничный захват с камеры/галереи, фильтр «Ч/Б документ» и сборка в один PDF',
+                          action: OutlinedButton.icon(onPressed: () => context.go('/scan'), icon: const Icon(Icons.arrow_forward_rounded, size: 17), label: const Text('Открыть')),
+                        ),
+                        const Divider(height: 1),
+                        _SettingRow(
+                          icon: Icons.playlist_play_rounded,
+                          title: 'Очередь распознавания (OCR)',
+                          subtitle: controller.pendingOcrAttachments.isEmpty
+                              ? 'Ожидающих и неудавшихся распознаваний нет'
+                              : 'Ожидают распознавания вложений: ${controller.pendingOcrAttachments.length}',
+                          action: OutlinedButton.icon(
+                            onPressed: _working || controller.busy || controller.pendingOcrAttachments.isEmpty ? null : _runPendingOcr,
+                            icon: const Icon(Icons.document_scanner_outlined, size: 17),
+                            label: const Text('Распознать все'),
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        _SettingRow(
+                          icon: Icons.calculate_outlined,
+                          title: 'Калькулятор сроков',
+                          subtitle: 'Календарные и рабочие дни по производственному календарю РФ, окно подачи и предупреждение о выходных',
+                          action: OutlinedButton.icon(onPressed: () => context.go('/calculator'), icon: const Icon(Icons.arrow_forward_rounded, size: 17), label: const Text('Открыть')),
+                        ),
+                        const Divider(height: 1),
+                        _SettingRow(
+                          icon: Icons.bookmarks_outlined,
+                          title: 'Шаблоны карточек',
+                          subtitle: 'Встроенные 12 шаблонов и собственные: тип, категория, окно подачи, буферы и стоимость',
+                          action: OutlinedButton.icon(onPressed: () => context.go('/templates'), icon: const Icon(Icons.arrow_forward_rounded, size: 17), label: const Text('Открыть')),
+                        ),
+                        const Divider(height: 1),
+                        _SettingRow(
+                          icon: Icons.file_copy_outlined,
+                          title: 'Дубликаты',
+                          subtitle: 'Точные копии файлов по SHA-256 и логические дубликаты карточек по номеру и дате',
+                          action: OutlinedButton.icon(onPressed: () => context.go('/duplicates'), icon: const Icon(Icons.arrow_forward_rounded, size: 17), label: const Text('Открыть')),
+                        ),
+                        const Divider(height: 1),
+                        _SettingRow(
+                          icon: Icons.help_outline_rounded,
+                          title: 'Справка и возможности',
+                          subtitle: 'Горячие клавиши, статус движка OCR (Windows.Media.Ocr / Tesseract) и офлайн-безопасность',
+                          action: OutlinedButton.icon(onPressed: () => context.go('/help'), icon: const Icon(Icons.arrow_forward_rounded, size: 17), label: const Text('Открыть')),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
 
                   // ---------------- Security ----------------
                   SectionCard(
@@ -589,6 +992,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           subtitle: 'Позволяет задать новый мастер-пароль, если вы его забыли. Храните код отдельно от устройства.',
                           action: OutlinedButton.icon(onPressed: _working ? null : _regenerateRecoveryKey, icon: const Icon(Icons.autorenew_rounded, size: 17), label: const Text('Новый код')),
                         ),
+                        const Divider(height: 1),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Row(children: [
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                const Text('Автоблокировка по бездействию'),
+                                Text('Через сколько минут без действий закрыть хранилище, если окно открыто', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                              ]),
+                            ),
+                            const SizedBox(width: 12),
+                            DropdownButton<int>(
+                              value: const {0, 1, 5, 15}.contains(s.autoLockMinutes) ? s.autoLockMinutes : 5,
+                              items: const [
+                                DropdownMenuItem(value: 1, child: Text('1 минута')),
+                                DropdownMenuItem(value: 5, child: Text('5 минут')),
+                                DropdownMenuItem(value: 15, child: Text('15 минут')),
+                                DropdownMenuItem(value: 0, child: Text('Никогда')),
+                              ],
+                              onChanged: (v) => controller.updateSettings((x) => x.autoLockMinutes = v ?? 5),
+                            ),
+                          ]),
+                        ),
+                        if (!kIsWeb && Platform.isAndroid) ...[
+                          const Divider(height: 1),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            secondary: const Icon(Icons.visibility_off_outlined, size: 22),
+                            title: const Text('Защита от скриншотов (FLAG_SECURE)'),
+                            subtitle: Text('Запрещает снимки экрана и скрывает содержимое в списке недавних приложений', style: theme.textTheme.labelSmall),
+                            value: s.secureScreen,
+                            onChanged: (v) => controller.updateSettings((x) => x.secureScreen = v),
+                          ),
+                        ],
                         const Divider(height: 1),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
@@ -643,6 +1080,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                         ]),
+                        const SizedBox(height: 4),
+                        const Divider(height: 1),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Автоматические резервные копии'),
+                          subtitle: Text('Локальная зашифрованная копия при запуске, если прошло достаточно дней. Старые копии сверх лимита удаляются.', style: theme.textTheme.labelSmall),
+                          value: s.backupAutoEnabled,
+                          onChanged: (v) => controller.updateSettings((x) => x.backupAutoEnabled = v),
+                        ),
+                        if (s.backupAutoEnabled)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Wrap(spacing: 16, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                              Row(mainAxisSize: MainAxisSize.min, children: [
+                                Text('Каждые', style: theme.textTheme.bodySmall),
+                                const SizedBox(width: 6),
+                                DropdownButton<int>(
+                                  value: const {1, 3, 7, 14, 30}.contains(s.backupIntervalDays) ? s.backupIntervalDays : 1,
+                                  items: const [
+                                    DropdownMenuItem(value: 1, child: Text('1 день')),
+                                    DropdownMenuItem(value: 3, child: Text('3 дня')),
+                                    DropdownMenuItem(value: 7, child: Text('7 дней')),
+                                    DropdownMenuItem(value: 14, child: Text('14 дней')),
+                                    DropdownMenuItem(value: 30, child: Text('30 дней')),
+                                  ],
+                                  onChanged: (v) => controller.updateSettings((x) => x.backupIntervalDays = v ?? 1),
+                                ),
+                              ]),
+                              Row(mainAxisSize: MainAxisSize.min, children: [
+                                Text('Хранить', style: theme.textTheme.bodySmall),
+                                const SizedBox(width: 6),
+                                DropdownButton<int>(
+                                  value: const {3, 5, 10, 20}.contains(s.backupRetention) ? s.backupRetention : 10,
+                                  items: const [
+                                    DropdownMenuItem(value: 3, child: Text('3 копии')),
+                                    DropdownMenuItem(value: 5, child: Text('5 копий')),
+                                    DropdownMenuItem(value: 10, child: Text('10 копий')),
+                                    DropdownMenuItem(value: 20, child: Text('20 копий')),
+                                  ],
+                                  onChanged: (v) => controller.updateSettings((x) => x.backupRetention = v ?? 10),
+                                ),
+                              ]),
+                            ]),
+                          ),
                         const SizedBox(height: 10),
                         if (_backups.isEmpty)
                           Container(
@@ -692,7 +1173,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             icon: const Icon(Icons.add_to_drive_outlined, size: 17),
                             label: const Text('Добавить копию в хранилище…'),
                           ),
+                          OutlinedButton.icon(
+                            onPressed: _working || controller.busy || _backups.isEmpty ? null : _verifyBackups,
+                            icon: const Icon(Icons.verified_user_outlined, size: 17),
+                            label: const Text('Проверить копии (SHA-256)'),
+                          ),
                         ]),
+                        if (_backupVerify.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          for (final r in _backupVerify)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 2),
+                              child: Row(
+                                children: [
+                                  Icon(r.ok ? Icons.check_circle_rounded : Icons.error_rounded, size: 16, color: r.ok ? DocRadarColors.trafficOk : DocRadarColors.trafficOverdue),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      r.ok ? '${r.name}: целостность подтверждена (файлов: ${r.filesVerified}, ${formatBytes(r.sizeBytes)})' : '${r.name}: ${r.error ?? 'ошибка проверки'}',
+                                      style: theme.textTheme.labelSmall?.copyWith(color: r.ok ? theme.colorScheme.onSurfaceVariant : theme.colorScheme.error),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
                         const SizedBox(height: 10),
                         Text(
                           'Восстановление заменяет текущие данные содержимым копии. Перед заменой текущее хранилище автоматически перемещается в папку «vault.pre-restore-…» рядом — данные не удаляются молча. Перенесите .drbackup на другое устройство (Android) через кабель или локальную сеть и восстановите тем же паролем.',
@@ -758,7 +1263,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             icon: const Icon(Icons.cloud_upload_rounded, size: 17),
                             label: const Text('Копия + загрузка в WebDAV'),
                           ),
+                          OutlinedButton.icon(
+                            onPressed: _working || controller.busy || _remoteBusy ? null : _loadRemoteBackups,
+                            icon: _remoteBusy
+                                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                                : const Icon(Icons.cloud_download_outlined, size: 17),
+                            label: const Text('Копии на сервере'),
+                          ),
                         ]),
+                        if (_remoteBackups.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          const Divider(height: 1),
+                          for (var i = 0; i < _remoteBackups.length; i++) ...[
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              child: Row(children: [
+                                const Icon(Icons.cloud_outlined, size: 18),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                    Text(_remoteBackups[i].name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700)),
+                                    Text('${formatBytes(_remoteBackups[i].sizeBytes)}${_remoteBackups[i].modifiedAt != null ? ' · ${formatDateTime(_remoteBackups[i].modifiedAt!)}' : ''}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                                  ]),
+                                ),
+                                IconButton(
+                                  tooltip: 'Скачать и восстановить с WebDAV',
+                                  onPressed: _working || controller.busy ? null : () => _restoreRemote(_remoteBackups[i]),
+                                  icon: const Icon(Icons.settings_backup_restore_rounded, size: 20),
+                                ),
+                              ]),
+                            ),
+                            if (i < _remoteBackups.length - 1) const Divider(height: 1),
+                          ],
+                        ],
                         const SizedBox(height: 8),
                         Text('Пароль WebDAV не сохраняется в файлах настроек: он записывается в системное защищённое хранилище ключей. Старые копии сверх лимита удаляются из папки автоматически.', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.45)),
                       ],
@@ -766,7 +1303,123 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   const SizedBox(height: 14),
 
+                  // ---------------- Workspaces ----------------
+                  SectionCard(
+                    title: 'Пространства и папки · ${controller.workspaces.length}',
+                    subtitle: 'Личные, рабочие и семейные пространства. Приватные скрыты за PIN-кодом или биометрией до разблокировки',
+                    icon: Icons.folder_copy_outlined,
+                    trailing: OutlinedButton.icon(
+                      onPressed: _working ? null : _createWorkspace,
+                      icon: const Icon(Icons.create_new_folder_outlined, size: 17),
+                      label: const Text('Новое'),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < controller.workspaces.length; i++) ...[
+                          Builder(builder: (context) {
+                            final w = controller.workspaces[i];
+                            final isPrivate = w.isPrivate == 1;
+                            final locked = controller.isWorkspaceLocked(w);
+                            final count = controller.visibleViews.where((v) => v.workspace == w.id).length;
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              child: Row(children: [
+                                Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(color: (isPrivate ? DocRadarColors.petrol : theme.colorScheme.primary).withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
+                                  child: Icon(isPrivate ? (locked ? Icons.lock_rounded : Icons.lock_open_rounded) : Icons.folder_outlined, size: 18, color: isPrivate ? DocRadarColors.petrol : theme.colorScheme.primary),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                    Row(children: [
+                                      Flexible(child: Text(w.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700))),
+                                      if (isPrivate) ...[
+                                        const SizedBox(width: 6),
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                          child: Container(
+                                            decoration: BoxDecoration(color: DocRadarColors.petrol.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(6)),
+                                            child: Text('приватное', style: theme.textTheme.labelSmall?.copyWith(fontSize: 10, color: DocRadarColors.petrol, fontWeight: FontWeight.w700)),
+                                          ),
+                                        ),
+                                      ],
+                                    ]),
+                                    Text(
+                                      locked ? 'Скрыто · требуется ${controller.hasWorkspacePin(w.id) ? 'PIN-код' : 'биометрия'}' : 'Документов: $count${isPrivate ? ' · открыто до блокировки' : ''}',
+                                      style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                                    ),
+                                  ]),
+                                ),
+                                if (isPrivate && locked)
+                                  IconButton(tooltip: 'Открыть пространство', onPressed: _working ? null : () => _unlockWorkspace(w), icon: const Icon(Icons.lock_open_rounded, size: 20))
+                                else if (isPrivate)
+                                  IconButton(tooltip: 'Закрыть пространство', onPressed: () { controller.lockPrivateWorkspace(w.id); _say('Пространство «${w.name}» закрыто.'); }, icon: const Icon(Icons.lock_outline_rounded, size: 20)),
+                                PopupMenuButton<String>(
+                                  tooltip: 'Действия с пространством',
+                                  enabled: !_working,
+                                  onSelected: (action) {
+                                    switch (action) {
+                                      case 'rename':
+                                        _renameWorkspace(w);
+                                      case 'privacy':
+                                        _configurePrivateWorkspace(w);
+                                      case 'pin':
+                                        _changeWorkspacePin(w);
+                                      case 'delete':
+                                        _deleteWorkspace(w);
+                                    }
+                                  },
+                                  itemBuilder: (_) => [
+                                    const PopupMenuItem(value: 'rename', child: Text('Переименовать')),
+                                    PopupMenuItem(value: 'privacy', child: Text(isPrivate ? 'Снять приватность' : 'Сделать приватным…')),
+                                    if (isPrivate) const PopupMenuItem(value: 'pin', child: Text('Задать / сменить PIN-код…')),
+                                    PopupMenuItem(value: 'delete', child: const Text('Удалить пространство')),
+                                  ],
+                                ),
+                              ]),
+                            );
+                          }),
+                          if (i < controller.workspaces.length - 1) const Divider(height: 1),
+                        ],
+                        if (controller.lockedPrivateWorkspaces.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              onPressed: () { controller.lockAllPrivateWorkspaces(); _say('Все приватные пространства закрыты.'); },
+                              icon: const Icon(Icons.lock_rounded, size: 17),
+                              label: const Text('Закрыть все приватные пространства'),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 4),
+                        Text(
+                          'PIN-код хранится только на этом устройстве в виде хеша и не синхронизируется. Приватность скрывает документы пространства из реестра, поиска, дашборда и отчётов; файлы при этом остаются зашифрованными на диске.',
+                          style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.45),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
                   // ---------------- Device & vault ----------------
+                  SectionCard(
+                    title: 'Целостность хранилища',
+                    subtitle: 'Офлайн-проверка: каждый зашифрованный файл расшифровывается и сверяется по SHA-256, миниатюры, осиротевшие файлы и корзина',
+                    icon: Icons.health_and_safety_outlined,
+                    trailing: FilledButton.tonalIcon(
+                      onPressed: controller.healthBusy || controller.busy ? null : _runHealthCheck,
+                      icon: controller.healthBusy
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.fact_check_outlined, size: 17),
+                      label: Text(controller.healthBusy ? 'Проверка…' : 'Проверить хранилище'),
+                    ),
+                    child: _healthBody(theme, controller, controller.healthReport),
+                  ),
+                  const SizedBox(height: 16),
                   SectionCard(
                     title: 'Устройство и хранилище',
                     icon: Icons.memory_rounded,
@@ -818,6 +1471,103 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   String _hotkeyLabel() => 'Ctrl+Shift+L';
+
+  Future<void> _runHealthCheck() async {
+    final controller = AppScope.read(context);
+    final report = await controller.runVaultHealthCheck();
+    if (!mounted) return;
+    if (report == null) {
+      _say(controller.errorMessage ?? 'Не удалось выполнить проверку.', error: true);
+    } else if (report.isHealthy) {
+      _say('Проверка завершена: повреждений не обнаружено.');
+    }
+  }
+
+  Future<void> _cleanOrphans() async {
+    final controller = AppScope.read(context);
+    final report = controller.healthReport;
+    if (report == null) return;
+    final ok = await confirmAction(
+      context,
+      title: 'Удалить осиротевшие файлы?',
+      message: 'Будет удалено файлов: ${report.orphanBlobs.length + report.staleParts.length}. Они не привязаны ни к одной карточке вложения.',
+      confirmLabel: 'Удалить',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    final removed = await controller.cleanVaultOrphans();
+    if (mounted) _say('Удалено файлов: $removed.');
+  }
+
+  Widget _healthBody(ThemeData theme, AppController controller, VaultHealthReport? report) {
+    if (controller.healthBusy) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(children: [
+          const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(width: 10),
+          Expanded(child: Text(controller.healthStage.isNotEmpty ? controller.healthStage : 'Проверка…', style: theme.textTheme.bodySmall)),
+        ]),
+      );
+    }
+    if (report == null) {
+      return Text(
+        'Проверка запускается вручную и занимает немного времени. Данные никуда не отправляются.',
+        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+      );
+    }
+    final healthy = report.isHealthy;
+    final color = healthy ? DocRadarColors.trafficOk : DocRadarColors.trafficWarning;
+    final ratio = report.originalBytes <= 0 ? '—' : '${(report.storageRatio * 100).toStringAsFixed(0)}%';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(color: color.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(10), border: Border.all(color: color.withValues(alpha: 0.35))),
+          child: Row(children: [
+            Icon(healthy ? Icons.verified_user_outlined : Icons.report_problem_outlined, size: 18, color: color),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                healthy ? 'Хранилище в порядке · проверено ${formatDateTime(report.checkedAt)}' : 'Обнаружены замечания · проверено ${formatDateTime(report.checkedAt)}',
+                style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        InfoRow(label: 'База данных', value: formatBytes(report.dbSizeBytes), icon: Icons.storage_rounded),
+        InfoRow(label: 'Вложения', value: '${report.attachmentsAvailable} из ${report.attachmentsTotal} доступны локально${report.attachmentsMissing > 0 ? ' · ${report.attachmentsMissing} только на синхронизируемых устройствах' : ''}', icon: Icons.attachment_rounded),
+        InfoRow(label: 'Зашифрованные файлы', value: '${report.blobFiles} · ${formatBytes(report.encryptedBlobBytes)} (от исходных $ratio)', icon: Icons.lock_outline_rounded),
+        InfoRow(label: 'Корзина', value: 'документов: ${report.trashDocuments}, пунктов: ${report.trashActionItems}${report.expiredTombstones > 0 ? ' · просрочено к очистке: ${report.expiredTombstones}' : ''}', icon: Icons.delete_outline_rounded),
+        InfoRow(label: 'Записей в журнале', value: '${report.auditRecords}', icon: Icons.history_rounded),
+        if (!healthy) ...[
+          const SizedBox(height: 6),
+          for (final issue in report.issues)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(children: [
+                const Icon(Icons.warning_amber_rounded, size: 16, color: DocRadarColors.trafficWarning),
+                const SizedBox(width: 6),
+                Expanded(child: Text(issue, style: theme.textTheme.bodySmall)),
+              ]),
+            ),
+          if (report.orphanBlobs.isNotEmpty || report.staleParts.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: _cleanOrphans,
+                icon: const Icon(Icons.cleaning_services_outlined, size: 17),
+                label: Text('Очистить лишние файлы (${report.orphanBlobs.length + report.staleParts.length})'),
+              ),
+            ),
+          ],
+        ],
+      ],
+    );
+  }
 }
 
 class _SettingsMessage extends StatelessWidget {
@@ -1030,7 +1780,7 @@ class _RecoveryKeyDialogState extends State<_RecoveryKeyDialog> {
               Wrap(spacing: 8, runSpacing: 8, children: [
                 OutlinedButton.icon(
                   onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: widget.keyValue));
+                    await ClipboardGuard.copy(widget.keyValue);
                     if (mounted) setState(() => _copied = true);
                   },
                   icon: Icon(_copied ? Icons.check_rounded : Icons.copy_rounded, size: 17),

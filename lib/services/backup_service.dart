@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 import 'package:webdav_client/webdav_client.dart' as dav;
@@ -34,6 +36,33 @@ class RestoreResult {
   final String? previousVaultMovedTo;
 }
 
+/// Result of verifying an encrypted local `.drbackup` container.
+class BackupVerifyResult {
+  const BackupVerifyResult({
+    required this.name,
+    required this.ok,
+    required this.sizeBytes,
+    this.error,
+    this.filesVerified = 0,
+  });
+  final String name;
+  final bool ok;
+  final int sizeBytes;
+  final String? error;
+  final int filesVerified;
+}
+
+/// Computes SHA-256 checksums for backup manifest entries (runs in an isolate
+/// for real vaults).
+Map<String, String> _hashFiles(Map<String, String> relToPath) {
+  final out = <String, String>{};
+  relToPath.forEach((rel, path) {
+    final file = File(path);
+    if (file.existsSync()) out[rel] = sha256.convert(file.readAsBytesSync()).toString();
+  });
+  return out;
+}
+
 /// Encrypted local and WebDAV backups of the whole vault (SQLCipher DB,
 /// encrypted blobs and vault_meta.json).
 ///
@@ -60,6 +89,7 @@ class BackupService {
     required String vaultId,
     required String dbFileName,
     List<String> notes = const [],
+    int documentsCount = 0,
     void Function(String stage)? onStage,
   }) async {
     final now = DateTime.now();
@@ -91,15 +121,27 @@ class BackupService {
         }
       }
       // Staging files are already encrypted (SQLCipher / DRB1 blobs).
+      final manifestPath = p.join(stageDir.path, 'backup_manifest.json');
+      final relToPath = <String, String>{};
+      for (final e in stageDir.listSync(recursive: true, followLinks: false)) {
+        if (e is File) {
+          final rel = p.relative(e.path, from: stageDir.path).replaceAll('\\', '/');
+          if (rel != 'backup_manifest.json') relToPath[rel] = e.path;
+        }
+      }
+      onStage?.call('Расчёт контрольных сумм SHA-256');
+      final checksums = relToPath.length > 16 ? await Isolate.run(() => _hashFiles(relToPath)) : _hashFiles(relToPath);
 
       final manifest = {
-        'format': 1,
+        'format': 2,
         'vault_id': vaultId,
         'created_at': now.millisecondsSinceEpoch,
         'db_file': dbFileName,
         'blobs': blobCount,
+        'documents': documentsCount,
+        'files_sha256': checksums,
       };
-      File(p.join(stageDir.path, 'backup_manifest.json')).writeAsStringSync(jsonEncode(manifest));
+      File(manifestPath).writeAsStringSync(jsonEncode(manifest));
 
       onStage?.call('Упаковка архива');
       zipFile = File(p.join(work.path, 'payload.zip'));
@@ -184,6 +226,48 @@ class BackupService {
     }
   }
 
+  /// Verifies a local backup created by this vault: checks the header, that
+  /// the embedded vault KCV matches [dek], decrypts/unpacks into [workDir]
+  /// and validates every manifest SHA-256 checksum. The caller deletes
+  /// [workDir]; this method never touches the original backup.
+  Future<BackupVerifyResult> verifyLocalBackup({
+    required File backup,
+    required Uint8List dek,
+    required Directory workDir,
+  }) async {
+    final size = backup.existsSync() ? backup.lengthSync() : 0;
+    final name = p.basename(backup.path);
+    if (!backup.existsSync()) {
+      return BackupVerifyResult(name: name, ok: false, sizeBytes: 0, error: 'Файл резервной копии не найден.');
+    }
+    try {
+      final header = readHeader(await backup.readAsBytes());
+      final expectedKcv = header.meta['vault_kcv'];
+      if (expectedKcv is String && expectedKcv != crypto.computeKcv(dek)) {
+        return BackupVerifyResult(
+          name: name,
+          ok: false,
+          sizeBytes: size,
+          error: 'Копия создана другим хранилищем (не совпадает контрольная сумма ключа).',
+        );
+      }
+      final tree = await unpackBackup(backup: backup, dek: dek, workDir: workDir);
+      var files = 0;
+      final manifestFile = File(p.join(tree.path, 'backup_manifest.json'));
+      if (manifestFile.existsSync()) {
+        try {
+          final manifest = (jsonDecode(await manifestFile.readAsString()) as Map).cast<String, dynamic>();
+          files = ((manifest['files_sha256'] as Map?) ?? const {}).length;
+        } catch (_) {}
+      }
+      return BackupVerifyResult(name: name, ok: true, sizeBytes: size, filesVerified: files);
+    } on BackupException catch (e) {
+      return BackupVerifyResult(name: name, ok: false, sizeBytes: size, error: e.message);
+    } catch (e) {
+      return BackupVerifyResult(name: name, ok: false, sizeBytes: size, error: 'Ошибка проверки: ${e.runtimeType}');
+    }
+  }
+
   /// Decrypts [backup] (DEK obtained via [unlockBackup]) and unpacks it into a
   /// temporary staging directory inside [workDir]. Caller deletes [workDir].
   Future<Directory> unpackBackup({
@@ -222,6 +306,29 @@ class BackupService {
     if (!File(p.join(out.path, 'vault_meta.json')).existsSync()) {
       throw const BackupException('В архиве отсутствует vault_meta.json.');
     }
+    // Verify the manifest checksums (SHA-256) so tampered or truncated
+    // backups are rejected before they can replace the live vault.
+    final manifestFile = File(p.join(out.path, 'backup_manifest.json'));
+    if (manifestFile.existsSync()) {
+      try {
+        final man = (jsonDecode(manifestFile.readAsStringSync()) as Map).cast<String, dynamic>();
+        final sums = man['files_sha256'];
+        if (sums is Map) {
+          for (final entry in sums.entries) {
+            final target = File(p.join(out.path, entry.key.toString()));
+            if (!target.existsSync()) {
+              throw const BackupException('Резервная копия неполная: отсутствует файл из манифеста.');
+            }
+            final actual = sha256.convert(await target.readAsBytes()).toString();
+            if (actual != entry.value.toString()) {
+              throw const BackupException('Контрольная сумма SHA-256 файла копии не совпадает. Копия повреждена.');
+            }
+          }
+        }
+      } on BackupException {
+        rethrow;
+      } catch (_) {}
+    }
     return out;
   }
 
@@ -247,8 +354,11 @@ class BackupService {
       final meta = (jsonDecode(File(p.join(vaultDir.path, 'vault_meta.json')).readAsStringSync()) as Map).cast<String, dynamic>();
       var docs = 0;
       try {
-        final manifestFile = File(p.join(unpacked.path, 'data_count.txt'));
-        if (manifestFile.existsSync()) docs = int.tryParse(manifestFile.readAsStringSync().trim()) ?? 0;
+        final manifestFile = File(p.join(unpacked.path, 'backup_manifest.json'));
+        if (manifestFile.existsSync()) {
+          final man = (jsonDecode(manifestFile.readAsStringSync()) as Map).cast<String, dynamic>();
+          docs = (man['documents'] as num?)?.toInt() ?? 0;
+        }
       } catch (_) {}
       SafeLog.info('Vault restored from backup', name: 'backup');
       return RestoreResult(
@@ -300,6 +410,24 @@ class BackupService {
   Future<void> deleteLocalBackup(Directory vaultDir, String name) async {
     final f = File(p.join(vaultDir.path, 'backups', p.basename(name)));
     if (f.existsSync()) await f.delete();
+  }
+
+  /// Keeps only the newest [keep] backups in `vault/backups` (local rotation)
+  /// and returns the number of pruned files.
+  int rotateLocalBackups(Directory vaultDir, {int keep = 10}) {
+    if (keep < 1) return 0;
+    final items = listLocalBackups(vaultDir);
+    var removed = 0;
+    for (final old in items.skip(keep)) {
+      try {
+        final f = File(p.join(vaultDir.path, 'backups', old.name));
+        if (f.existsSync()) {
+          f.deleteSync();
+          removed++;
+        }
+      } catch (_) {}
+    }
+    return removed;
   }
 
   // ---------------------------------------------------------------------------

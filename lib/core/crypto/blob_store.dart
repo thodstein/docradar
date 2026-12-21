@@ -104,6 +104,20 @@ class BlobStore {
     }
   }
 
+  /// Encrypts an in-memory byte buffer (e.g. a preview thumbnail) into a blob.
+  Future<StoredBlob> encryptBytes(Uint8List bytes, Uint8List dek, {String? blobUuid}) async {
+    tempDir.createSync(recursive: true);
+    final tmp = File(p.join(tempDir.path, 'mem_${_uuid.v4()}.bin'));
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
+      return await encryptFile(tmp, dek, blobUuid: blobUuid);
+    } finally {
+      try {
+        if (tmp.existsSync()) tmp.deleteSync();
+      } catch (_) {}
+    }
+  }
+
   /// Decrypts a blob into an isolated temp folder. Caller MUST delete the
   /// returned file in `finally` (or call [cleanupTemp]).
   Future<File> decryptToTemp(

@@ -1,13 +1,20 @@
 import 'package:go_router/go_router.dart';
 
+import '../ui/screens/audit_screen.dart';
+import '../ui/screens/control_matrix_screen.dart';
 import '../ui/screens/dashboard_screen.dart';
+import '../ui/screens/deadline_calculator_screen.dart';
 import '../ui/screens/document_screen.dart';
 import '../ui/screens/dossiers_screen.dart';
+import '../ui/screens/duplicates_screen.dart';
+import '../ui/screens/help_screen.dart';
 import '../ui/screens/inbox_screen.dart';
 import '../ui/screens/registry_screen.dart';
 import '../ui/screens/reports_screen.dart';
+import '../ui/screens/scanner_screen.dart';
 import '../ui/screens/settings_screen.dart';
 import '../ui/screens/sync_screen.dart';
+import '../ui/screens/templates_screen.dart';
 import '../ui/screens/trash_screen.dart';
 import '../ui/shell.dart';
 import 'app_controller.dart';
@@ -34,7 +41,8 @@ GoRouter createAppRouter(AppController controller, {String initialLocation = '/'
             builder: (context, state) {
               final docId = state.pathParameters['id'] ?? '';
               final attId = state.uri.queryParameters['att'];
-              return DocumentScreen(docId: docId, initialAttachmentId: attId);
+              final tab = state.uri.queryParameters['tab'];
+              return DocumentScreen(docId: docId, initialAttachmentId: attId, initialTab: tab);
             },
           ),
           GoRoute(
@@ -42,6 +50,16 @@ GoRouter createAppRouter(AppController controller, {String initialLocation = '/'
             builder: (context, state) => DossiersScreen(initialDossierId: state.uri.queryParameters['open']),
           ),
           GoRoute(path: '/reports', builder: (context, state) => const ReportsScreen()),
+          GoRoute(path: '/matrix', builder: (context, state) => const ControlMatrixScreen()),
+          GoRoute(path: '/audit', builder: (context, state) => const AuditScreen()),
+          GoRoute(
+            path: '/scan',
+            builder: (context, state) => ScannerScreen(attachToDocId: state.uri.queryParameters['doc']),
+          ),
+          GoRoute(path: '/calculator', builder: (context, state) => const DeadlineCalculatorScreen()),
+          GoRoute(path: '/templates', builder: (context, state) => const TemplatesScreen()),
+          GoRoute(path: '/duplicates', builder: (context, state) => const DuplicatesScreen()),
+          GoRoute(path: '/help', builder: (context, state) => const HelpScreen()),
           GoRoute(path: '/sync', builder: (context, state) => const SyncScreen()),
           GoRoute(path: '/trash', builder: (context, state) => const TrashScreen()),
           GoRoute(path: '/settings', builder: (context, state) => const SettingsScreen()),

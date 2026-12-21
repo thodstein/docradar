@@ -32,22 +32,27 @@ const docTypeOptions = <String, String>{
   'recurring': 'Периодический регламент',
 };
 
-/// Compact "new document" dialog used from the dashboard and registry.
-Future<DocumentView?> showNewDocumentDialog(BuildContext context) {
+/// Compact "new document" dialog used from the dashboard and registry. Optionally
+/// pre-fills the owner and document type (used when creating a document from an
+/// empty Control Matrix cell).
+Future<DocumentView?> showNewDocumentDialog(BuildContext context, {String? initialOwner, String? initialDocType}) {
   return showDialog<DocumentView>(
     context: context,
     builder: (ctx) => Dialog(
       insetPadding: const EdgeInsets.all(20),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 620, maxHeight: 760),
-        child: const _NewDocumentForm(),
+        child: _NewDocumentForm(initialOwner: initialOwner, initialDocType: initialDocType),
       ),
     ),
   );
 }
 
 class _NewDocumentForm extends StatefulWidget {
-  const _NewDocumentForm();
+  const _NewDocumentForm({this.initialOwner, this.initialDocType});
+
+  final String? initialOwner;
+  final String? initialDocType;
 
   @override
   State<_NewDocumentForm> createState() => _NewDocumentFormState();
@@ -69,6 +74,15 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
   DateTime? _dueDate;
   String? _error;
   bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final owner = widget.initialOwner?.trim() ?? '';
+    if (owner.isNotEmpty) _owner.text = owner;
+    final type = widget.initialDocType?.trim() ?? '';
+    if (type.isNotEmpty) _docType = type;
+  }
 
   @override
   void dispose() {

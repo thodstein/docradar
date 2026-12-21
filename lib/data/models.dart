@@ -77,6 +77,49 @@ class DocumentDraft {
     if (calendar > 0) return addCalendarDays(issueDate!, calendar);
     return dueDate;
   }
+
+  DocumentDraft copyWith({
+    String? workspaceId,
+    String? category,
+    String? ownerName,
+    List<int>? bufferDays,
+    String? statusOverride,
+    String? custodyStatus,
+    String? custodyHolder,
+    DateTime? custodyGivenAt,
+    DateTime? custodyReturnDue,
+    bool clearCustody = false,
+  }) =>
+      DocumentDraft(
+        workspaceId: workspaceId ?? this.workspaceId,
+        docType: docType,
+        title: title,
+        docNumber: docNumber,
+        externalNumber: externalNumber,
+        issuer: issuer,
+        ownerName: ownerName ?? this.ownerName,
+        category: category ?? this.category,
+        issueDate: issueDate,
+        dueDate: dueDate,
+        leadTimeDays: leadTimeDays,
+        isPerpetual: isPerpetual,
+        deadlineMode: deadlineMode,
+        workdaysCount: workdaysCount,
+        bufferDays: bufferDays ?? this.bufferDays,
+        statusOverride: statusOverride ?? this.statusOverride,
+        recurrenceRule: recurrenceRule,
+        estimatedCost: estimatedCost,
+        currency: currency,
+        physicalLocation: physicalLocation,
+        custodyStatus: clearCustody ? 'in_storage' : (custodyStatus ?? this.custodyStatus),
+        custodyHolder: clearCustody ? '' : (custodyHolder ?? this.custodyHolder),
+        custodyGivenAt: clearCustody ? null : (custodyGivenAt ?? this.custodyGivenAt),
+        custodyReturnDue: clearCustody ? null : (custodyReturnDue ?? this.custodyReturnDue),
+        customFields: customFields,
+        notes: notes,
+        isInbox: isInbox,
+        tags: tags,
+      );
 }
 
 /// A document enriched with its traffic-light result, attachments, tags, etc.
@@ -137,6 +180,27 @@ class DocumentView {
   int get openActionItems => actionItems.where((a) => a.status != 'done').length;
   int get doneActionItems => actionItems.where((a) => a.status == 'done').length;
 
+  /// Attachments with the `proof` role (acts, letters, photo reports).
+  List<Attachment> get proofAttachments =>
+      attachments.where((a) => a.role == 'proof' && a.isDeleted == 0).toList();
+
+  List<Attachment> attachmentsForItem(String itemId) =>
+      attachments.where((a) => a.actionItemId == itemId && a.isDeleted == 0).toList();
+
+  bool get isHandedOut => doc.custodyStatus == 'handed_out';
+  DateTime? get custodyReturnDate => msToDate(doc.custodyReturnDue);
+
+  /// Whether the paper original is handed out and its return date has passed.
+  bool isCustodyReturnOverdue(DateTime today) {
+    if (!isHandedOut) return false;
+    final due = custodyReturnDate;
+    if (due == null) return false;
+    return calendarDaysBetween(today, due) < 0;
+  }
+
+  /// Whether the submission window (lead-time) is active for an active card.
+  bool get inSubmissionWindow => traffic.submissionWindowTriggered;
+
   DocumentView copyWith({
     Document? doc,
     Workspace? workspace,
@@ -165,8 +229,16 @@ String docTypeTitle(String type) => switch (type) {
       _ => 'Документ',
     };
 
+/// Retention policy for soft-deleted documents (tombstones + orphan blobs)
+/// in the Trash, per section 9.3 of the specification.
+class TrashPolicy {
+  TrashPolicy._();
+  static const int retentionDays = 90;
+}
+
 String custodyStatusTitle(String status) => switch (status) {
-      'in_storage' => 'В архиве / на хранении',
+      'in_storage' => 'На месте (в архиве)',
+      'handed_out' => 'Выдан',
       'on_hand' => 'На руках',
       'submitted' => 'Передан в орган',
       'returned' => 'Возвращён',
@@ -228,6 +300,7 @@ class DocumentFilter {
       (owner != null ? 1 : 0) +
       (includeDone ? 1 : 0) +
       (includeArchived ? 1 : 0) +
+      (onlyInbox ? 1 : 0) +
       (onlyWithDeadline ? 1 : 0);
 
   DocumentFilter copyWith({
@@ -290,6 +363,32 @@ class DossierMatrix {
   int get present => rows.where((r) => r.isPresent).length;
   double get completeness => requiredTotal == 0 ? 0 : requiredPresent / requiredTotal;
   bool get isComplete => requiredTotal > 0 && requiredPresent == requiredTotal;
+}
+
+/// One action item parsed from a multi-line bulk paste.
+class ParsedActionItem {
+  const ParsedActionItem({this.itemNumber, required this.description});
+  final String? itemNumber;
+  final String description;
+}
+
+/// Parses a multi-line prescription text into action items. Recognises
+/// numbering such as `1.`, `1.2.`, `п. 3`, `№ 4` and keeps unnumbered lines
+/// as separate items (empty lines are ignored).
+List<ParsedActionItem> parseBulkActionItems(String raw) {
+  final out = <ParsedActionItem>[];
+  final numberPattern = RegExp(r'^\s*(?:п\.?\s*|пункт\s*|№\s*)?(\d+(?:\.\d+)*)[.)]?\s+(.+)$', caseSensitive: false);
+  for (final line in raw.split(RegExp(r'\r?\n'))) {
+    final text = line.trim();
+    if (text.isEmpty) continue;
+    final m = numberPattern.firstMatch(text);
+    if (m != null) {
+      out.add(ParsedActionItem(itemNumber: m.group(1), description: m.group(2)!.trim()));
+    } else {
+      out.add(ParsedActionItem(description: text.replaceFirst(RegExp(r'^[-–—•*]\s*'), '').trim()));
+    }
+  }
+  return out.where((e) => e.description.isNotEmpty).toList();
 }
 
 /// A parsed auto-match rule for dossier requirements.

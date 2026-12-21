@@ -51,12 +51,14 @@ String deadlineSummary(DocumentView v) {
   if (due == null) return v.traffic.perpetual ? 'Бессрочный' : 'Срок не указан';
   final t = v.traffic;
   if (v.status == TrafficStatus.overdue) {
-    return 'Просрочено на ${pluralRu(t.daysLeft.abs(), 'день', 'дня', 'дней')} · ${formatDate(due)}';
+    final overdue = t.daysLeft.abs();
+    return 'Просрочено на $overdue ${pluralRu(overdue, 'день', 'дня', 'дней')} · ${formatDate(due)}';
   }
   if (v.status == TrafficStatus.inProgress) {
     return t.isInProgressOverdue ? 'Работа просрочена · срок ${formatDate(due)}' : 'В работе · до ${formatDate(due)}';
   }
-  return 'Осталось ${pluralRu(t.daysLeft, 'день', 'дня', 'дней')} · до ${formatDate(due)}';
+  final left = t.daysLeft < 0 ? 0 : t.daysLeft;
+  return 'Осталось $left ${pluralRu(left, 'день', 'дня', 'дней')} · до ${formatDate(due)}';
 }
 
 class SectionCard extends StatelessWidget {
@@ -316,6 +318,31 @@ void showSnack(BuildContext context, String message, {bool error = false}) {
           const SizedBox(width: 8),
           Expanded(child: Text(message, style: TextStyle(color: error ? scheme.onErrorContainer : scheme.onInverseSurface))),
         ],
+      ),
+    ),
+  );
+}
+
+/// SnackBar with an «Отменить» action shown for 5 seconds (spec §6.1).
+void showUndoSnack(BuildContext context, String message, Future<void> Function() onUndo, {String actionLabel = 'Отменить'}) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+  messenger.hideCurrentSnackBar();
+  messenger.showSnackBar(
+    SnackBar(
+      duration: const Duration(seconds: 5),
+      content: Row(
+        children: [
+          const Icon(Icons.info_outline_rounded, size: 18),
+          const SizedBox(width: 8),
+          Expanded(child: Text(message)),
+        ],
+      ),
+      action: SnackBarAction(
+        label: actionLabel,
+        onPressed: () {
+          onUndo();
+        },
       ),
     ),
   );

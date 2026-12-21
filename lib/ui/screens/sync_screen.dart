@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -8,9 +10,14 @@ import '../../app/app_controller.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
 import '../../core/database/app_database.dart';
+import '../../core/utils/clipboard_guard.dart';
 import '../../core/utils/dr_date.dart';
 import '../../services/sync/sync_client.dart';
+import '../../services/sync/sync_discovery.dart';
+import '../../services/sync/sync_folder_transport.dart' show SyncFolderResult;
+import '../../services/sync/sync_log.dart';
 import '../widgets/common.dart';
+import '../widgets/pickers.dart';
 
 class SyncScreen extends StatefulWidget {
   const SyncScreen({super.key});
@@ -22,17 +29,27 @@ class SyncScreen extends StatefulWidget {
 class _SyncScreenState extends State<SyncScreen> {
   List<PairedDevice> _devices = const [];
   List<SyncConflictRow> _conflicts = const [];
+  List<SyncLogEntry> _log = const [];
   int _pending = 0;
   bool _loading = true;
   bool _working = false;
   String? _message;
+  bool _messageIsError = false;
   String? _lastRunSummary;
   bool _showAllConflicts = false;
+  List<SyncDiscoveredDevice> _nearby = const [];
+  bool _scanningNearby = false;
+  bool _scannedNearby = false;
+  late final TextEditingController _folderCtrl;
+  late final TextEditingController _webdavFolderCtrl;
   Timer? _tick;
 
   @override
   void initState() {
     super.initState();
+    final controller = AppScope.read(context);
+    _folderCtrl = TextEditingController(text: _safeSyncFolder(controller));
+    _webdavFolderCtrl = TextEditingController(text: _safeWebDavFolder(controller));
     // ignore: discarded_futures
     _reload();
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -40,9 +57,28 @@ class _SyncScreenState extends State<SyncScreen> {
     });
   }
 
+  static String _safeSyncFolder(AppController controller) {
+    try {
+      return controller.settings.syncFolderPath;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static String _safeWebDavFolder(AppController controller) {
+    try {
+      final f = controller.settings.webdavSyncFolder.trim();
+      return f.isEmpty ? 'docradar-sync' : f;
+    } catch (_) {
+      return 'docradar-sync';
+    }
+  }
+
   @override
   void dispose() {
     _tick?.cancel();
+    _folderCtrl.dispose();
+    _webdavFolderCtrl.dispose();
     super.dispose();
   }
 
@@ -52,16 +88,177 @@ class _SyncScreenState extends State<SyncScreen> {
       final devices = await controller.pairedDevices();
       final conflicts = await controller.recentConflicts();
       final pending = await controller.pendingChangelogCount();
+      final log = await controller.syncLogEntries();
       if (!mounted) return;
       setState(() {
         _devices = devices;
         _conflicts = conflicts;
         _pending = pending;
+        _log = log;
         _loading = false;
       });
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  void _say(String? text, {bool error = false}) {
+    if (!mounted) return;
+    setState(() {
+      _message = text;
+      _messageIsError = error;
+    });
+  }
+
+  Future<void> _pickSyncFolder() async {
+    final controller = AppScope.read(context);
+    try {
+      final dir = await FilePicker.getDirectoryPath(dialogTitle: 'Выберите папку синхронизации (Syncthing, NAS, облако)', initialDirectory: _folderCtrl.text.trim().isEmpty ? null : _folderCtrl.text.trim());
+      if (dir == null || !mounted) return;
+      _folderCtrl.text = dir;
+      await controller.updateSettings((s) => s.syncFolderPath = dir);
+      _say('Папка синхронизации сохранена.');
+    } catch (e) {
+      _say('Не удалось выбрать папку: $e', error: true);
+    }
+  }
+
+  Future<void> _saveSyncFolder() async {
+    final controller = AppScope.read(context);
+    await controller.updateSettings((s) => s.syncFolderPath = _folderCtrl.text.trim());
+    _say('Папка синхронизации сохранена.');
+  }
+
+  String _formatFolderSummary(SyncFolderResult res, String label) {
+    final parts = <String>[
+      'отправлено изменений: ${res.pushedEntries}',
+      'получено: ${res.pulledEntries}',
+      'применено: ${res.appliedEntries}',
+      if (res.blobsUploaded > 0) 'файлов отправлено: ${res.blobsUploaded}',
+      if (res.blobsDownloaded > 0) 'файлов получено: ${res.blobsDownloaded}',
+      if (res.blobsFailed > 0) 'ожидают файлы: ${res.blobsFailed}',
+      if (res.conflicts > 0) 'конфликтов: ${res.conflicts}',
+    ];
+    return '$label завершена: ${parts.join(' · ')}';
+  }
+
+  Future<void> _syncFolder() async {
+    final controller = AppScope.read(context);
+    setState(() {
+      _lastRunSummary = null;
+      _message = null;
+    });
+    await controller.updateSettings((s) => s.syncFolderPath = _folderCtrl.text.trim());
+    final res = await controller.syncWithFolder();
+    if (!mounted) return;
+    if (res == null) {
+      _say(controller.errorMessage ?? 'Синхронизация через папку не удалась.', error: true);
+    } else {
+      setState(() {
+        _message = null;
+        _lastRunSummary = _formatFolderSummary(res, 'Синхронизация через папку');
+      });
+    }
+    await _reload();
+  }
+
+  Future<void> _saveWebDavFolder() async {
+    final controller = AppScope.read(context);
+    final folder = _webdavFolderCtrl.text.trim().isEmpty ? 'docradar-sync' : _webdavFolderCtrl.text.trim();
+    _webdavFolderCtrl.text = folder;
+    await controller.updateSettings((s) => s.webdavSyncFolder = folder);
+    _say('Папка WebDAV-синхронизации сохранена: $folder');
+  }
+
+  Future<void> _syncWebDav() async {
+    final controller = AppScope.read(context);
+    setState(() {
+      _lastRunSummary = null;
+      _message = null;
+    });
+    final folder = _webdavFolderCtrl.text.trim().isEmpty ? 'docradar-sync' : _webdavFolderCtrl.text.trim();
+    _webdavFolderCtrl.text = folder;
+    await controller.updateSettings((s) => s.webdavSyncFolder = folder);
+    final res = await controller.syncWithWebDav();
+    if (!mounted) return;
+    if (res == null) {
+      _say(controller.errorMessage ?? 'Синхронизация через WebDAV не удалась.', error: true);
+    } else {
+      setState(() {
+        _message = null;
+        _lastRunSummary = _formatFolderSummary(res, 'Синхронизация через WebDAV');
+      });
+    }
+    await _reload();
+  }
+
+  Future<void> _exportDelta() async {
+    final controller = AppScope.read(context);
+    File? scratch;
+    try {
+      final stamp = formatIsoDate(DateTime.now()).replaceAll('-', '');
+      // Export to an isolated scratch file first, then hand the bytes to the
+      // system save dialog (works on desktop and mobile).
+      final scratchDir = Directory('${controller.vaultDir.path}${Platform.pathSeparator}tmp${Platform.pathSeparator}drsync_export');
+      scratch = File('${scratchDir.path}${Platform.pathSeparator}docradar_$stamp.drsync');
+      final out = await controller.exportDeltaArchive(scratch);
+      if (!mounted) return;
+      if (out == null) {
+        _say(controller.errorMessage ?? 'Не удалось экспортировать дельта-архив.', error: true);
+        return;
+      }
+      final bytes = await out.readAsBytes();
+      final saved = await saveBytesInteractive(
+        fileName: 'docradar_$stamp.drsync',
+        bytes: bytes,
+        dialogTitle: 'Сохранить зашифрованный дельта-архив',
+      );
+      if (!mounted) return;
+      if (!saved) {
+        _say('Экспорт отменён.');
+      } else {
+        _say('Дельта-архив .drsync сохранён. Перенесите его на другое устройство любым способом и импортируйте там.');
+      }
+    } catch (e) {
+      _say('Не удалось экспортировать дельта-архив: $e', error: true);
+    } finally {
+      try {
+        if (scratch != null && scratch.parent.existsSync()) await scratch.parent.delete(recursive: true);
+      } catch (_) {}
+    }
+    await _reload();
+  }
+
+  Future<void> _importDelta() async {
+    final controller = AppScope.read(context);
+    File? scratch;
+    try {
+      final picked = await pickAndReadFile(dialogTitle: 'Выберите файл .drsync');
+      if (picked == null || !mounted) return;
+      scratch = await writeScratchFile(picked.$1.endsWith('.drsync') ? picked.$1 : '${picked.$1}.drsync', picked.$2);
+      final res = await controller.importDeltaArchive(scratch);
+      if (!mounted) return;
+      if (res == null) {
+        _say(controller.errorMessage ?? 'Не удалось импортировать дельта-архив.', error: true);
+      } else {
+        _say('Импорт завершён: записей ${res.total}, применено ${res.applied}${res.conflicts > 0 ? ', конфликтов ${res.conflicts}' : ''}.');
+      }
+    } catch (e) {
+      _say('Не удалось импортировать дельта-архив: $e', error: true);
+    } finally {
+      try {
+        if (scratch != null && scratch.existsSync()) await scratch.delete();
+      } catch (_) {}
+    }
+    await _reload();
+  }
+
+  Future<void> _clearLog() async {
+    final controller = AppScope.read(context);
+    final ok = await confirmAction(context, title: 'Очистить журнал синхронизации?', message: 'История запусков синхронизации на этом устройстве будет удалена.', confirmLabel: 'Очистить');
+    if (!ok || !mounted) return;
+    await controller.clearSyncLog();
+    await _reload();
   }
 
   Future<void> _startServer() async {
@@ -165,7 +362,7 @@ class _SyncScreenState extends State<SyncScreen> {
       );
       if (!ok || !mounted) return;
     }
-    await controller.revokeDevice(device.deviceId, !revoke);
+    await controller.revokeDevice(device.deviceId, revoke);
     await _reload();
   }
 
@@ -181,6 +378,41 @@ class _SyncScreenState extends State<SyncScreen> {
     if (!ok || !mounted) return;
     await controller.removePairedDevice(device.deviceId);
     await _reload();
+  }
+
+  Future<void> _scanNearby() async {
+    final controller = AppScope.read(context);
+    if (_scanningNearby) return;
+    setState(() {
+      _scanningNearby = true;
+      _scannedNearby = false;
+    });
+    final found = await controller.discoverSyncDevices(timeout: const Duration(seconds: 4));
+    if (!mounted) return;
+    setState(() {
+      _nearby = found;
+      _scanningNearby = false;
+      _scannedNearby = true;
+    });
+    if (found.isEmpty) {
+      _say('Устройства DocRadar в локальной сети не найдены. Проверьте Wi-Fi и запущенный сервер на другом устройстве или укажите IP-адрес вручную.', error: true);
+    } else {
+      _say('Найдено устройств: ${found.length}.');
+    }
+  }
+
+  Future<void> _applyNearbyAddress(PairedDevice device, SyncDiscoveredDevice found) async {
+    final controller = AppScope.read(context);
+    await controller.updatePairedDeviceAddress(device, host: found.host, port: found.port);
+    await _reload();
+    _say('Адрес устройства «${device.deviceName}» обновлён: ${found.host}:${found.port}');
+  }
+
+  PairedDevice? _pairedForNearby(SyncDiscoveredDevice found) {
+    for (final d in _devices) {
+      if (found.deviceId != null && d.deviceId == found.deviceId) return d;
+    }
+    return null;
   }
 
   Future<void> _editAddress(PairedDevice device) async {
@@ -247,7 +479,7 @@ class _SyncScreenState extends State<SyncScreen> {
                   ),
                   if (_message != null) ...[
                     const SizedBox(height: 10),
-                    _MessageBar(text: _message!, isError: _message!.toLowerCase().contains('не удал') || _message!.toLowerCase().contains('нет доступного') || _message!.toLowerCase().contains('ошиб') || _message!.toLowerCase().contains('запуск') && _message!.toLowerCase().contains('не')),
+                    _MessageBar(text: _message!, isError: _messageIsError),
                   ],
                   if (_lastRunSummary != null) ...[
                     const SizedBox(height: 10),
@@ -307,7 +539,7 @@ class _SyncScreenState extends State<SyncScreen> {
                               ]),
                               const SizedBox(height: 10),
                               Text(
-                                'Сопряжение: на Android-устройстве откройте DocRadar → «Присоединиться к хранилищу» → сканирование QR и введите пароль хранилища. Код действует 5 минут. Обмен идёт только по локальной сети.',
+                                'Сопряжение: на Android-устройстве откройте DocRadar → «Присоединиться к хранилищу» → сканирование QR и введите пароль хранилища. Код действует 2 минуты. Обмен идёт только по локальной сети.',
                                 style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.45),
                               ),
                             ],
@@ -331,7 +563,7 @@ class _SyncScreenState extends State<SyncScreen> {
                                     padding: const EdgeInsets.all(12),
                                     decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
                                     child: QrImageView(
-                                      data: session.uri,
+                                      data: session.payloadJson,
                                       version: QrVersions.auto,
                                       size: 236,
                                       backgroundColor: Colors.white,
@@ -350,7 +582,7 @@ class _SyncScreenState extends State<SyncScreen> {
                                   Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
                                     OutlinedButton.icon(
                                       onPressed: () async {
-                                        await Clipboard.setData(ClipboardData(text: session.uri));
+                                        await ClipboardGuard.copy(session.payloadJson);
                                         if (context.mounted) showSnack(context, 'Ссылка сопряжения скопирована в буфер обмена.');
                                       },
                                       icon: const Icon(Icons.copy_rounded, size: 16),
@@ -364,7 +596,7 @@ class _SyncScreenState extends State<SyncScreen> {
                         else if (session != null)
                           SectionCard(
                             title: 'Код сопряжения истёк',
-                            subtitle: 'Создайте новый QR-код — он действует 5 минут',
+                            subtitle: 'Создайте новый QR-код — он действует 2 минуты',
                             icon: Icons.timer_off_outlined,
                             child: Align(
                               alignment: Alignment.centerLeft,
@@ -400,11 +632,180 @@ class _SyncScreenState extends State<SyncScreen> {
                             ],
                           ),
                         ),
+                        const SizedBox(height: 14),
+                        SectionCard(
+                          title: 'Папка синхронизации (Syncthing / NAS / облако)',
+                          subtitle: 'Только зашифрованные файлы: deltas/*.drdelta, blobs/*.enc и vault_manifest.json без имён документов',
+                          icon: Icons.folder_shared_outlined,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _folderCtrl,
+                                    enabled: !busy,
+                                    decoration: const InputDecoration(labelText: 'Локальная папка', prefixIcon: Icon(Icons.folder_outlined, size: 19)),
+                                    onSubmitted: (_) => _saveSyncFolder(),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                IconButton(tooltip: 'Выбрать папку', onPressed: busy ? null : _pickSyncFolder, icon: const Icon(Icons.drive_folder_upload_outlined)),
+                              ]),
+                              const SizedBox(height: 10),
+                              Wrap(spacing: 8, runSpacing: 8, children: [
+                                FilledButton.icon(
+                                  onPressed: busy ? null : _syncFolder,
+                                  icon: controller.syncing && controller.syncProgress != null
+                                      ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
+                                      : const Icon(Icons.sync_rounded, size: 18),
+                                  label: const Text('Синхронизировать через папку'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: busy ? null : _exportDelta,
+                                  icon: const Icon(Icons.file_upload_outlined, size: 18),
+                                  label: const Text('Экспорт .drsync'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: busy ? null : _importDelta,
+                                  icon: const Icon(Icons.file_download_outlined, size: 18),
+                                  label: const Text('Импорт .drsync'),
+                                ),
+                              ]),
+                              const SizedBox(height: 8),
+                              Text(
+                                'Папка может синхронизироваться через Syncthing, NAS или облачный диск. Обмен по USB/без сети — через зашифрованный дельта-архив .drsync (только изменения с последнего экспорта).',
+                                style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4),
+                              ),
+                              const SizedBox(height: 10),
+                              Row(children: [
+                                Expanded(
+                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                    const Text('Политика загрузки файлов'),
+                                    Text('Какие оригиналы скачивать автоматически при синхронизации', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                                  ]),
+                                ),
+                                const SizedBox(width: 10),
+                                DropdownButton<String>(
+                                  value: const {'full', 'hybrid', 'on_demand'}.contains(controller.settings.syncDownloadPolicy) ? controller.settings.syncDownloadPolicy : 'hybrid',
+                                  items: const [
+                                    DropdownMenuItem(value: 'full', child: Text('Полная офлайн-копия')),
+                                    DropdownMenuItem(value: 'hybrid', child: Text('Гибридная')),
+                                    DropdownMenuItem(value: 'on_demand', child: Text('По требованию')),
+                                  ],
+                                  onChanged: busy ? null : (v) => controller.updateSettings((s) => s.syncDownloadPolicy = v ?? 'hybrid'),
+                                ),
+                              ]),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Гибридная: оригиналы срочных и активных документов скачиваются сразу, остальные — при открытии. По требованию: только при открытии документа.',
+                                style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        SectionCard(
+                          title: 'WebDAV-синхронизация (Nextcloud / NAS / облако)',
+                          subtitle: 'Тот же зашифрованный формат, что и в папке: сервер видит только deltas/*.drdelta, blobs/*.enc и vault_manifest.json',
+                          icon: Icons.cloud_sync_outlined,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _webdavFolderCtrl,
+                                    enabled: !busy,
+                                    decoration: const InputDecoration(labelText: 'Папка на WebDAV-сервере', prefixIcon: Icon(Icons.folder_outlined, size: 19)),
+                                    onSubmitted: (_) => _saveWebDavFolder(),
+                                  ),
+                                ),
+                              ]),
+                              const SizedBox(height: 10),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: FilledButton.icon(
+                                  onPressed: busy ? null : _syncWebDav,
+                                  icon: controller.syncing && controller.syncProgress != null
+                                      ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
+                                      : const Icon(Icons.cloud_sync_outlined, size: 18),
+                                  label: const Text('Синхронизировать через WebDAV'),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                controller.settings.webdavUrl.trim().isEmpty
+                                    ? 'Адрес WebDAV, логин и пароль задаются в разделе «Настройки → Резервные копии». Там же эти данные используются для резервных копий.'
+                                    : 'Сервер: ${controller.settings.webdavUrl.trim()}${controller.settings.webdavUser.trim().isEmpty ? '' : ' · логин: ${controller.settings.webdavUser.trim()}'}. Зашифрованные данные хранятся в папке «${controller.settings.webdavSyncFolder}».',
+                                style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4),
+                              ),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                     right: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        SectionCard(
+                          title: 'Поиск устройств в локальной сети',
+                          subtitle: 'Автоматическое обнаружение серверов DocRadar по mDNS (_docradar._tcp)',
+                          icon: Icons.radar_rounded,
+                          trailing: TextButton.icon(
+                            onPressed: busy || _scanningNearby ? null : _scanNearby,
+                            icon: _scanningNearby
+                                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                                : const Icon(Icons.wifi_find_rounded, size: 18),
+                            label: Text(_scanningNearby ? 'Поиск…' : 'Найти устройства'),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (_nearby.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 8),
+                                  child: Text(
+                                    _scanningNearby
+                                        ? 'Идёт поиск устройств в сети…'
+                                        : _scannedNearby
+                                            ? 'Устройства не найдены. Если сервер запущен, укажите IP-адрес и порт устройства вручную в списке сопряжённых устройств.'
+                                            : 'Нажмите «Найти устройства», чтобы обнаружить серверы DocRadar в той же сети. Ручной ввод IP-адреса и сопряжение по QR-коду остаются доступны всегда.',
+                                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4),
+                                  ),
+                                )
+                              else
+                                for (var i = 0; i < _nearby.length; i++) ...[
+                                  Builder(builder: (context) {
+                                    final found = _nearby[i];
+                                    final paired = _pairedForNearby(found);
+                                    return ListTile(
+                                      contentPadding: EdgeInsets.zero,
+                                      leading: SoftIcon(icon: Icons.laptop_rounded, color: paired != null ? DocRadarColors.trafficOk : DocRadarColors.petrol, size: 36),
+                                      title: Text(found.name, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                                      subtitle: Text(
+                                        '${found.host}:${found.port}${paired != null ? (paired.isRevoked == 0 ? ' · сопряжено' : ' · доступ отозван') : ' · не сопряжено'}',
+                                        style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                                      ),
+                                      trailing: paired != null
+                                          ? (paired.isRevoked == 0
+                                              ? OutlinedButton(
+                                                  onPressed: busy ? null : () => _applyNearbyAddress(paired, found),
+                                                  child: const Text('Обновить адрес'),
+                                                )
+                                              : null)
+                                          : Tooltip(
+                                              message: 'Чтобы подключить это устройство, отсканируйте его QR-код при присоединении к хранилищу',
+                                              child: Icon(Icons.qr_code_scanner_rounded, size: 20, color: theme.colorScheme.onSurfaceVariant),
+                                            ),
+                                    );
+                                  }),
+                                  if (i < _nearby.length - 1) const Divider(height: 1),
+                                ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
                         SectionCard(
                           title: 'Сопряжённые устройства · ${_devices.length}',
                           subtitle: 'Каждое устройство имеет свой ключ; отозванные не могут обмениваться данными',
@@ -463,6 +864,26 @@ class _SyncScreenState extends State<SyncScreen> {
                                           Padding(padding: const EdgeInsets.only(top: 6), child: Text('Показаны первые 5 из ${conflicts.length} открытых.', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))),
                                       ],
                                     ),
+                        ),
+                        const SizedBox(height: 14),
+                        SectionCard(
+                          title: 'Журнал синхронизации',
+                          subtitle: 'Последние запуски на этом устройстве (без названий документов)',
+                          icon: Icons.history_rounded,
+                          trailing: _log.isEmpty ? null : TextButton(onPressed: busy ? null : _clearLog, child: const Text('Очистить')),
+                          child: _log.isEmpty
+                              ? Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                  child: Text('Запусков синхронизации ещё не было.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                                )
+                              : Column(
+                                  children: [
+                                    for (var i = 0; i < _log.length && i < 20; i++) ...[
+                                      _SyncLogTile(entry: _log[i]),
+                                      if (i < _log.length - 1 && i < 19) const Divider(height: 1),
+                                    ],
+                                  ],
+                                ),
                         ),
                       ],
                     ),
@@ -622,7 +1043,7 @@ class _DeviceTile extends StatelessWidget {
                   style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 3),
-                Text('Отпечаток ключа: ${shortText(device.certFingerprintSha256, max: 24)}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontFamily: 'monospace', fontSize: 10.5)),
+                Text('Отпечаток сертификата: ${shortText(device.certFingerprintSha256, max: 24)}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontFamily: 'monospace', fontSize: 10.5)),
               ]),
             ),
             PopupMenuButton<String>(
@@ -767,6 +1188,38 @@ class _ConflictTile extends StatelessWidget {
         ]),
       ),
     ]);
+  }
+}
+
+class _SyncLogTile extends StatelessWidget {
+  const _SyncLogTile({required this.entry});
+  final SyncLogEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = entry.ok ? DocRadarColors.trafficOk : DocRadarColors.trafficOverdue;
+    final t = entry.time;
+    final stamp = '${formatDate(t)} ${twoDigits(t.hour)}:${twoDigits(t.minute)}';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(entry.ok ? Icons.check_circle_outline_rounded : Icons.error_outline_rounded, size: 18, color: color),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(spacing: 6, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(entry.transportLabelRu, style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w800, color: DocRadarColors.petrol)),
+              Text(stamp, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              if (entry.deviceName.isNotEmpty)
+                Text('· ${entry.deviceName}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            ]),
+            const SizedBox(height: 2),
+            Text(entry.summary, style: theme.textTheme.bodySmall?.copyWith(height: 1.35)),
+          ]),
+        ),
+      ]),
+    );
   }
 }
 

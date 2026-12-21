@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart' as d;
 import 'package:flutter/material.dart';
@@ -6,9 +8,11 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/scope.dart';
 import '../../app/theme.dart';
+import '../../core/calendar/recurrence_rule.dart';
 import '../../core/calendar/traffic_light_evaluator.dart';
 import '../../core/database/app_database.dart';
 import '../../core/pdf/bundle_models.dart';
+import '../../core/utils/clipboard_guard.dart';
 import '../../core/utils/dr_date.dart';
 import '../../data/document_repository.dart';
 import '../../data/models.dart';
@@ -16,6 +20,7 @@ import '../widgets/common.dart';
 import '../widgets/document_card_editor.dart';
 import '../widgets/document_files.dart';
 import '../widgets/new_document_dialog.dart';
+import '../widgets/pickers.dart';
 
 const linkTypeLabels = <String, String>{
   'related': 'Связанный документ',
@@ -154,14 +159,25 @@ class _DocumentScreenState extends State<DocumentScreen> {
     _persistRedactions();
   }
 
-  Future<void> _run(Future<void> Function() action, {String? okMessage}) async {
+  Future<void> _run(Future<void> Function() action, {String? okMessage, Future<void> Function()? undoAction, String undoLabel = 'Отменить'}) async {
     if (_busy) return;
     final controller = AppScope.read(context);
     setState(() => _busy = true);
     try {
       await action();
       await controller.refresh();
-      if (mounted && okMessage != null) showSnack(context, okMessage);
+      if (mounted && okMessage != null) {
+        if (undoAction != null) {
+          showUndoSnack(context, okMessage, () async {
+            try {
+              await undoAction();
+              await controller.refresh();
+            } catch (_) {}
+          }, actionLabel: undoLabel);
+        } else {
+          showSnack(context, okMessage);
+        }
+      }
     } catch (e) {
       if (mounted) showSnack(context, 'Не удалось выполнить действие: $e', error: true);
     } finally {
@@ -184,7 +200,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
     final ok = await confirmAction(
       context,
       title: 'Удалить документ?',
-      message: '«${view.title}» будет перемещён в корзину. Его можно восстановить в течение 30 дней — вложения и история сохранятся.',
+      message: '«${view.title}» будет перемещён в корзину. Его можно восстановить в течение ${TrashPolicy.retentionDays} дней — вложения и история сохранятся.',
       confirmLabel: 'В корзину',
       destructive: true,
     );
@@ -193,7 +209,23 @@ class _DocumentScreenState extends State<DocumentScreen> {
     await controller.repo.softDeleteDocument(view.id);
     await controller.refresh();
     if (mounted) {
-      showSnack(context, 'Документ перемещён в корзину.');
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 5),
+          content: const Row(children: [Icon(Icons.info_outline_rounded, size: 18), SizedBox(width: 8), Expanded(child: Text('Документ перемещён в корзину.'))]),
+          action: SnackBarAction(
+            label: 'Отменить',
+            onPressed: () async {
+              try {
+                await controller.repo.restoreDocument(view.id);
+                await controller.refresh();
+              } catch (_) {}
+            },
+          ),
+        ),
+      );
       context.go('/registry');
     }
   }
@@ -237,6 +269,208 @@ class _DocumentScreenState extends State<DocumentScreen> {
       showSnack(context, 'Новая версия создана. Предыдущая версия перемещена в архив.');
       context.go('/doc/${created.id}');
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Quick copy: details line and reminder template
+  // ---------------------------------------------------------------------------
+
+  String _docRef(DocumentView view) {
+    final num = (view.doc.docNumber ?? '').trim();
+    final issue = view.issueDate;
+    if (num.isNotEmpty && issue != null) return '№$num от ${formatDate(issue)}';
+    if (num.isNotEmpty) return '№$num';
+    return '«${view.title}»';
+  }
+
+  String _detailsLine(DocumentView view) {
+    final b = StringBuffer()..write(docTypeTitle(view.doc.docType));
+    final num = (view.doc.docNumber ?? '').trim();
+    if (num.isNotEmpty) b.write(' №$num');
+    final issue = view.issueDate;
+    if (issue != null) b.write(' от ${formatDate(issue)}');
+    final due = view.effectiveDueDate;
+    if (due != null) b.write(', срок до ${formatDate(due)}');
+    return b.toString();
+  }
+
+  Future<void> _copyDetails(DocumentView view) async {
+    final line = _detailsLine(view);
+    await ClipboardGuard.copy(line);
+    if (mounted) showSnack(context, 'Реквизиты скопированы: $line');
+  }
+
+  Future<void> _copyReminder(DocumentView view) async {
+    final controller = AppScope.read(context);
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (_) => _ReminderTargetDialog(view: view),
+    );
+    if (picked == null || !mounted) return;
+    final today = controller.repo.today;
+    final cal = controller.calendar;
+    final item = picked < 0 ? null : view.actionItems.where((a) => a.isDeleted == 0).toList()[picked];
+    final b = StringBuffer()..writeln('Здравствуйте!');
+    b.writeln();
+    if (item != null) {
+      final num = (item.itemNumber ?? '').trim();
+      b.writeln('Напоминаю о необходимости исполнить пункт${num.isEmpty ? '' : ' $num'} предписания ${_docRef(view)}: «${item.description}».');
+      final due = msToDate(item.dueDate);
+      if (due != null) {
+        final wd = cal.workdaysBetween(today, due);
+        final left = wd >= 0 ? 'осталось рабочих дней: $wd' : 'срок просрочен ${-wd} раб. дн.';
+        b.writeln('Срок исполнения: ${formatDate(due)} ($left).');
+      }
+      final assignee = (item.assignee ?? view.doc.ownerName ?? '').trim();
+      if (assignee.isNotEmpty) b.writeln('Ответственный: $assignee.');
+    } else {
+      b.writeln('Напоминаю о документе ${_docRef(view)}: «${view.title}».');
+      final due = view.effectiveDueDate;
+      if (due != null) {
+        final wd = cal.workdaysBetween(today, due);
+        final left = wd >= 0 ? 'осталось рабочих дней: $wd' : 'срок просрочен ${-wd} раб. дн.';
+        b.writeln('Срок исполнения: ${formatDate(due)} ($left).');
+      }
+      final owner = (view.doc.ownerName ?? '').trim();
+      if (owner.isNotEmpty) b.writeln('Ответственный: $owner.');
+    }
+    b.writeln();
+    b.write('Прошу сообщить о статусе исполнения. Спасибо!');
+    final text = b.toString();
+    await ClipboardGuard.copy(text);
+    if (mounted) showSnack(context, 'Напоминание скопировано — вставьте его в мессенджер или письмо.');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Paper original custody
+  // ---------------------------------------------------------------------------
+
+  Future<void> _custodyOut(DocumentView view) async {
+    final holderCtrl = TextEditingController(text: view.doc.custodyHolder ?? view.doc.ownerName ?? '');
+    final holder = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Выдать оригинал'),
+        content: SizedBox(
+          width: 360,
+          child: TextField(
+            controller: holderCtrl,
+            autofocus: true,
+            decoration: const InputDecoration(labelText: 'Кому передан оригинал *', hintText: 'ФИО, отдел, орган'),
+            onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, holderCtrl.text.trim()), child: const Text('Далее')),
+        ],
+      ),
+    );
+    holderCtrl.dispose();
+    if (holder == null || holder.trim().isEmpty || !mounted) return;
+    final controller = AppScope.read(context);
+    final today = controller.repo.today;
+    final returnDue = await pickDateRu(context, initial: today.add(const Duration(days: 7)), helpText: 'Контрольный срок возврата оригинала');
+    if (returnDue == null || !mounted) return;
+    await _run(() async {
+      final latest = await controller.repo.loadView(view.id) ?? view;
+      await controller.repo.updateDocument(
+        view.id,
+        controller.repo.draftFromView(latest).copyWith(
+          custodyStatus: 'handed_out',
+          custodyHolder: holder.trim(),
+          custodyGivenAt: today,
+          custodyReturnDue: returnDue,
+        ),
+      );
+    }, okMessage: 'Оригинал выдан: ${holder.trim()} · возврат до ${formatDate(returnDue)}.');
+  }
+
+  Future<void> _custodyBack(DocumentView view) async {
+    final controller = AppScope.read(context);
+    await _run(() async {
+      final latest = await controller.repo.loadView(view.id) ?? view;
+      await controller.repo.updateDocument(view.id, controller.repo.draftFromView(latest).copyWith(clearCustody: true));
+    }, okMessage: 'Оригинал возвращён на место.');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Correspondence: close with response
+  // ---------------------------------------------------------------------------
+
+  Future<void> _closeCorrespondence(DocumentView view) async {
+    final result = await showDialog<_CloseCorrespondenceInput>(
+      context: context,
+      builder: (_) => _CloseCorrespondenceDialog(view: view),
+    );
+    if (result == null || !mounted) return;
+    final controller = AppScope.read(context);
+    await _run(() async {
+      File? responseFile;
+      File? receiptFile;
+      try {
+        if (result.responseBytes != null && result.responseName != null) {
+          responseFile = await writeScratchFile(result.responseName!, result.responseBytes!);
+        }
+        if (result.receiptBytes != null && result.receiptName != null) {
+          receiptFile = await writeScratchFile(result.receiptName!, result.receiptBytes!);
+        }
+        await controller.repo.closeCorrespondence(
+          view.id,
+          outgoingNumber: result.outgoingNumber,
+          sentDate: result.sentDate,
+          method: result.method,
+          trackNumber: result.trackNumber,
+          responseFile: responseFile,
+          receiptFile: receiptFile,
+          comment: result.comment,
+        );
+      } finally {
+        for (final f in [responseFile, receiptFile]) {
+          if (f == null) continue;
+          try {
+            if (f.existsSync()) await f.delete();
+          } catch (_) {}
+        }
+      }
+    }, okMessage: 'Письмо закрыто ответом №${result.outgoingNumber}.');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Recurring: done in this period
+  // ---------------------------------------------------------------------------
+
+  Future<void> _completeRecurring(DocumentView view) async {
+    final result = await showDialog<_RecurringDoneInput>(
+      context: context,
+      builder: (_) => _RecurringDoneDialog(view: view),
+    );
+    if (result == null || !mounted) return;
+    final controller = AppScope.read(context);
+    await _run(() async {
+      File? proofFile;
+      try {
+        if (result.proofBytes != null && result.proofName != null) {
+          proofFile = await writeScratchFile(result.proofName!, result.proofBytes!);
+        }
+        final updated = await controller.repo.completeRecurring(
+          view.id,
+          completedOn: result.completedOn,
+          note: result.note.isEmpty ? null : result.note,
+          proofFile: proofFile,
+        );
+        final nextDue = updated.effectiveDueDate;
+        if (mounted) {
+          showSnack(context, nextDue == null ? 'Периодический регламент закрыт: следующий срок не задан.' : 'Период закрыт. Следующий срок: ${formatDate(nextDue)}.');
+        }
+      } finally {
+        if (proofFile != null) {
+          try {
+            if (proofFile.existsSync()) await proofFile.delete();
+          } catch (_) {}
+        }
+      }
+    }, okMessage: null);
   }
 
   @override
@@ -365,6 +599,18 @@ class _DocumentScreenState extends State<DocumentScreen> {
                         icon: const Icon(Icons.qr_code_2_rounded, size: 18),
                         label: const Text('QR-этикетка'),
                       ),
+                      if (view.doc.docType == 'correspondence' && view.status != TrafficStatus.done)
+                        FilledButton.tonalIcon(
+                          onPressed: _busy ? null : () => _closeCorrespondence(view),
+                          icon: const Icon(Icons.mark_email_read_outlined, size: 18),
+                          label: const Text('Закрыть ответом'),
+                        ),
+                      if (view.doc.docType == 'recurring' && (view.doc.recurrenceRule ?? '').trim().isNotEmpty && view.status.isActive)
+                        FilledButton.tonalIcon(
+                          onPressed: _busy ? null : () => _completeRecurring(view),
+                          icon: const Icon(Icons.event_repeat_rounded, size: 18),
+                          label: const Text('Выполнено в этом периоде'),
+                        ),
                       PopupMenuButton<String>(
                         tooltip: 'Ещё',
                         enabled: !_busy,
@@ -376,16 +622,36 @@ class _DocumentScreenState extends State<DocumentScreen> {
                               await _newVersion(view);
                             case 'snooze':
                               await _snooze(view);
+                            case 'copy_details':
+                              await _copyDetails(view);
+                            case 'reminder':
+                              await _copyReminder(view);
+                            case 'custody_out':
+                              await _custodyOut(view);
+                            case 'custody_back':
+                              await _custodyBack(view);
+                            case 'bundle_zip':
+                              if (mounted && view.attachments.isNotEmpty) {
+                                await showDialog<void>(context: context, barrierDismissible: false, builder: (_) => BundleExportDialog(view: view, redactions: _redactions, initialMode: 'zip'));
+                              }
                             case 'delete':
                               await _delete(view);
                           }
                         },
-                        itemBuilder: (ctx) => const [
-                          PopupMenuItem(value: 'clone', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.content_copy_rounded, size: 18), title: Text('Дублировать документ'))),
-                          PopupMenuItem(value: 'version', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.history_rounded, size: 18), title: Text('Новая версия (периодический)'))),
-                          PopupMenuItem(value: 'snooze', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.snooze_rounded, size: 18), title: Text('Перенести срок…'))),
-                          PopupMenuDivider(),
-                          PopupMenuItem(value: 'delete', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.delete_outline_rounded, size: 18, color: DocRadarColors.trafficOverdue), title: Text('Удалить в корзину', style: TextStyle(color: DocRadarColors.trafficOverdue)))),
+                        itemBuilder: (ctx) => [
+                          const PopupMenuItem(value: 'copy_details', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.content_copy_outlined, size: 18), title: Text('Копировать реквизиты'))),
+                          const PopupMenuItem(value: 'reminder', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.notifications_active_outlined, size: 18), title: Text('Напоминание исполнителю (копировать)'))),
+                          const PopupMenuItem(value: 'clone', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.copy_all_rounded, size: 18), title: Text('Дублировать документ'))),
+                          const PopupMenuItem(value: 'version', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.history_rounded, size: 18), title: Text('Новая версия (продление)'))),
+                          const PopupMenuItem(value: 'snooze', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.snooze_rounded, size: 18), title: Text('Перенести срок…'))),
+                          if (!view.isHandedOut)
+                            const PopupMenuItem(value: 'custody_out', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.logout_rounded, size: 18), title: Text('Выдать оригинал под контроль…'))),
+                          if (view.isHandedOut)
+                            const PopupMenuItem(value: 'custody_back', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.assignment_return_outlined, size: 18), title: Text('Вернуть оригинал на место'))),
+                          if (view.attachments.isNotEmpty)
+                            const PopupMenuItem(value: 'bundle_zip', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.folder_zip_outlined, size: 18), title: Text('Структурированный ZIP-пакет…'))),
+                          const PopupMenuDivider(),
+                          const PopupMenuItem(value: 'delete', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.delete_outline_rounded, size: 18, color: DocRadarColors.trafficOverdue), title: Text('Удалить в корзину', style: TextStyle(color: DocRadarColors.trafficOverdue)))),
                         ],
                         child: Container(
                           height: 40,
@@ -410,9 +676,9 @@ class _DocumentScreenState extends State<DocumentScreen> {
                       if (view.status != TrafficStatus.done && view.status != TrafficStatus.archived)
                         _QuickStatus(icon: Icons.hourglass_top_rounded, label: 'В работе', active: view.status == TrafficStatus.inProgress, color: DocRadarColors.trafficInProgress, onTap: _busy ? null : () => _run(() => controller.repo.markinWork(view.id), okMessage: 'Статус: в работе.')),
                       if (view.status != TrafficStatus.done)
-                        _QuickStatus(icon: Icons.task_alt_rounded, label: 'Исполнено', active: false, color: DocRadarColors.trafficOk, onTap: _busy ? null : () => _run(() => controller.repo.markDone(view.id), okMessage: 'Отмечено как исполненное.')),
+                        _QuickStatus(icon: Icons.task_alt_rounded, label: 'Исполнено', active: false, color: DocRadarColors.trafficOk, onTap: _busy ? null : () => _run(() => controller.repo.markDone(view.id), okMessage: 'Отмечено как исполненное.', undoAction: () => controller.repo.returnToWork(view.id))),
                       if (view.status != TrafficStatus.archived)
-                        _QuickStatus(icon: Icons.archive_outlined, label: 'В архив', active: false, color: DocRadarColors.trafficNeutral, onTap: _busy ? null : () => _run(() => controller.repo.archiveDocument(view.id), okMessage: 'Документ перемещён в архив.')),
+                        _QuickStatus(icon: Icons.archive_outlined, label: 'В архив', active: false, color: DocRadarColors.trafficNeutral, onTap: _busy ? null : () => _run(() => controller.repo.archiveDocument(view.id), okMessage: 'Документ перемещён в архив.', undoAction: () => controller.repo.returnToWork(view.id))),
                       if (view.doc.statusOverride != null && view.doc.statusOverride != 'in_progress')
                         _QuickStatus(icon: Icons.restart_alt_rounded, label: 'Вернуть в работу', active: false, color: DocRadarColors.petrol, onTap: _busy ? null : () => _run(() => controller.repo.returnToWork(view.id), okMessage: 'Документ снова в работе.')),
                     ],
@@ -486,10 +752,24 @@ class _TrafficStrip extends StatelessWidget {
                 Text('Светофор: ${view.status.labelRu}', style: theme.textTheme.titleSmall?.copyWith(color: color, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 2),
                 Text(detail, style: theme.textTheme.bodySmall?.copyWith(height: 1.35)),
-                if (t.submissionWindowTriggered && t.submitByDate != null && t.isActive)
+                if (t.submitByDate != null && t.isActive && view.doc.leadTimeDays > 0)
                   Padding(
                     padding: const EdgeInsets.only(top: 3),
-                    child: Text('Окно подачи: до ${formatDateLongRu(t.submitByDate!)} (за вычетом запаса времени)', style: theme.textTheme.labelSmall?.copyWith(color: DocRadarColors.trafficWarning, fontWeight: FontWeight.w700)),
+                    child: Text(
+                      'Подать не позднее ${formatDateLongRu(t.submitByDate!)} (запас ${view.doc.leadTimeDays} ${pluralRu(view.doc.leadTimeDays, 'день', 'дня', 'дней')})${t.submissionWindowTriggered ? ' · окно подачи открыто' : ''}',
+                      style: theme.textTheme.labelSmall?.copyWith(color: t.submissionWindowTriggered ? DocRadarColors.trafficWarning : DocRadarColors.petrol, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                if (view.isHandedOut)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(
+                      'Оригинал выдан${(view.doc.custodyHolder ?? '').trim().isEmpty ? '' : ': ${view.doc.custodyHolder!.trim()}'}${view.custodyReturnDate == null ? '' : ' · вернуть до ${formatDate(view.custodyReturnDate!)}'}${view.isCustodyReturnOverdue(DateTime.now()) ? ' · возврат просрочен' : ''}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: view.isCustodyReturnOverdue(DateTime.now()) ? DocRadarColors.trafficOverdue : DocRadarColors.petrol,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
               ],
             ),
@@ -557,10 +837,40 @@ class _ActionItemsTab extends StatelessWidget {
     }
   }
 
+  Future<void> _pasteItems(BuildContext context) async {
+    final controller = AppScope.read(context);
+    final result = await showDialog<_BulkPasteInput>(
+      context: context,
+      builder: (_) => _BulkPasteDialog(defaultDue: view.effectiveDueDate ?? dateOnly(DateTime.now()).add(const Duration(days: 30))),
+    );
+    if (result == null || !context.mounted) return;
+    try {
+      final added = await controller.repo.addActionItemsBulk(
+        view.id,
+        result.raw,
+        defaultDue: result.dueDate,
+        assignee: result.assignee.isEmpty ? null : result.assignee,
+      );
+      await controller.refresh();
+      if (context.mounted) showSnack(context, added.isEmpty ? 'Не удалось распознать пункты — вставьте текст построчно.' : 'Добавлено пунктов: ${added.length}.', error: added.isEmpty);
+    } catch (e) {
+      if (context.mounted) showSnack(context, 'Не удалось добавить пункты: $e', error: true);
+    }
+  }
+
   Future<void> _toggle(BuildContext context, ActionItem item) async {
     final controller = AppScope.read(context);
+    final turningDone = item.status != 'done';
     await controller.repo.setActionItemStatus(item.id, item.status == 'done' ? 'pending' : 'done');
     await controller.refresh();
+    if (turningDone && context.mounted) {
+      showUndoSnack(context, 'Пункт отмечен исполненным.', () async {
+        try {
+          await controller.repo.setActionItemStatus(item.id, 'pending');
+          await controller.refresh();
+        } catch (_) {}
+      });
+    }
   }
 
   Future<void> _delete(BuildContext context, ActionItem item) async {
@@ -569,6 +879,63 @@ class _ActionItemsTab extends StatelessWidget {
     final controller = AppScope.read(context);
     await controller.repo.deleteActionItem(item.id);
     await controller.refresh();
+    if (context.mounted) {
+      showUndoSnack(context, 'Пункт удалён.', () async {
+        try {
+          await controller.repo.restoreActionItem(item.id);
+          await controller.refresh();
+        } catch (_) {}
+      });
+    }
+  }
+
+  Future<void> _extend(BuildContext context, ActionItem item) async {
+    final controller = AppScope.read(context);
+    final currentDue = msToDate(item.dueDate) ?? dateOnly(DateTime.now());
+    final result = await showDialog<_ExtendDeadlineInput>(
+      context: context,
+      builder: (_) => _ExtendDeadlineDialog(currentDue: currentDue),
+    );
+    if (result == null || !context.mounted) return;
+    File? proofFile;
+    try {
+      if (result.proofBytes != null && result.proofName != null) {
+        proofFile = await writeScratchFile(result.proofName!, result.proofBytes!);
+      }
+      await controller.repo.extendActionItemDeadline(
+        item.id,
+        result.newDue,
+        reason: result.reason.isEmpty ? null : result.reason,
+        proofFile: proofFile,
+      );
+      await controller.refresh();
+      if (context.mounted) showSnack(context, 'Срок пункта продлён до ${formatDate(result.newDue)}.');
+    } catch (e) {
+      if (context.mounted) showSnack(context, 'Не удалось продлить срок: $e', error: true);
+    } finally {
+      if (proofFile != null) {
+        try {
+          if (proofFile.existsSync()) await proofFile.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<void> _attachProof(BuildContext context, ActionItem item) async {
+    final picked = await pickFilesInteractive(dialogTitle: 'Доказательство исполнения пункта');
+    if (picked.files.isEmpty || !context.mounted) return;
+    final controller = AppScope.read(context);
+    try {
+      for (final f in picked.files) {
+        await controller.repo.addProofToActionItem(view.id, item.id, f);
+      }
+      await controller.refresh();
+      if (context.mounted) showSnack(context, 'Доказательство прикреплено к пункту.');
+    } catch (e) {
+      if (context.mounted) showSnack(context, 'Не удалось прикрепить файл: $e', error: true);
+    } finally {
+      await picked.disposeTemporary();
+    }
   }
 
   Future<void> _submitAll(BuildContext context) async {
@@ -603,8 +970,9 @@ class _ActionItemsTab extends StatelessWidget {
           title: 'Пункты предписания · ${items.length}',
           subtitle: items.isEmpty ? 'Добавьте пункты с отдельными сроками — ближайший открытый срок станет сроком предписания' : 'Исполнено ${items.length - open} из ${items.length}${open > 0 ? ' · открытых: $open' : ' · все пункты выполнены'}',
           icon: Icons.checklist_rounded,
-          trailing: Wrap(spacing: 8, children: [
+          trailing: Wrap(spacing: 8, runSpacing: 8, children: [
             if (open > 0) OutlinedButton.icon(onPressed: () => _submitAll(context), icon: const Icon(Icons.done_all_rounded, size: 17), label: const Text('Исполнить всё')),
+            OutlinedButton.icon(onPressed: () => _pasteItems(context), icon: const Icon(Icons.content_paste_go_rounded, size: 17), label: const Text('Вставить списком')),
             FilledButton.tonalIcon(onPressed: () => _editItem(context), icon: const Icon(Icons.add_rounded, size: 17), label: const Text('Добавить пункт')),
           ]),
           child: items.isEmpty
@@ -618,8 +986,11 @@ class _ActionItemsTab extends StatelessWidget {
                       _ActionItemRow(
                         item: items[i],
                         today: today,
+                        proofs: view.attachmentsForItem(items[i].id).where((a) => a.isDeleted == 0).toList(),
                         onToggle: () => _toggle(context, items[i]),
                         onEdit: () => _editItem(context, item: items[i]),
+                        onExtend: () => _extend(context, items[i]),
+                        onAttachProof: () => _attachProof(context, items[i]),
                         onDelete: () => _delete(context, items[i]),
                       ),
                       if (i < items.length - 1) const Divider(height: 1),
@@ -641,11 +1012,23 @@ class _ActionItemsTab extends StatelessWidget {
 }
 
 class _ActionItemRow extends StatelessWidget {
-  const _ActionItemRow({required this.item, required this.today, required this.onToggle, required this.onEdit, required this.onDelete});
+  const _ActionItemRow({
+    required this.item,
+    required this.today,
+    required this.onToggle,
+    required this.onEdit,
+    required this.onExtend,
+    required this.onAttachProof,
+    required this.onDelete,
+    this.proofs = const [],
+  });
   final ActionItem item;
   final DateTime today;
+  final List<Attachment> proofs;
   final VoidCallback onToggle;
   final VoidCallback onEdit;
+  final VoidCallback onExtend;
+  final VoidCallback onAttachProof;
   final VoidCallback onDelete;
 
   @override
@@ -688,6 +1071,12 @@ class _ActionItemRow extends StatelessWidget {
                           style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w700),
                         ),
                       ]),
+                    if (item.originalDueDate != null && item.originalDueDate != item.dueDate)
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.redo_rounded, size: 13, color: DocRadarColors.petrol),
+                        const SizedBox(width: 3),
+                        Text('продлён с ${formatDate(msToDate(item.originalDueDate))}', style: theme.textTheme.labelSmall?.copyWith(color: DocRadarColors.petrol, fontWeight: FontWeight.w600)),
+                      ]),
                     if ((item.assignee ?? '').trim().isNotEmpty)
                       Row(mainAxisSize: MainAxisSize.min, children: [
                         Icon(Icons.person_outline_rounded, size: 13, color: theme.colorScheme.onSurfaceVariant),
@@ -696,16 +1085,211 @@ class _ActionItemRow extends StatelessWidget {
                       ]),
                     if ((item.notes ?? '').trim().isNotEmpty)
                       Text(item.notes!.trim(), style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontStyle: FontStyle.italic)),
+                    if (proofs.isNotEmpty)
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.fact_check_outlined, size: 13, color: DocRadarColors.petrol),
+                        const SizedBox(width: 3),
+                        Text('доказательств: ${proofs.length}', style: theme.textTheme.labelSmall?.copyWith(color: DocRadarColors.petrol, fontWeight: FontWeight.w700)),
+                      ]),
                   ]),
                 ],
               ),
             ),
+            IconButton(tooltip: 'Прикрепить доказательство', visualDensity: VisualDensity.compact, onPressed: onAttachProof, icon: const Icon(Icons.attach_file_rounded, size: 18)),
+            IconButton(tooltip: 'Продлить срок', visualDensity: VisualDensity.compact, onPressed: onExtend, icon: const Icon(Icons.more_time_rounded, size: 19)),
             IconButton(tooltip: done ? 'Вернуть в работу' : 'Отметить исполненным', visualDensity: VisualDensity.compact, onPressed: onToggle, icon: Icon(done ? Icons.undo_rounded : Icons.check_circle_outline_rounded, size: 20, color: done ? theme.colorScheme.onSurfaceVariant : DocRadarColors.trafficOk)),
             IconButton(tooltip: 'Изменить пункт', visualDensity: VisualDensity.compact, onPressed: onEdit, icon: const Icon(Icons.edit_outlined, size: 18)),
             IconButton(tooltip: 'Удалить пункт', visualDensity: VisualDensity.compact, onPressed: onDelete, icon: Icon(Icons.delete_outline_rounded, size: 19, color: theme.colorScheme.error)),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _BulkPasteInput {
+  const _BulkPasteInput({required this.raw, required this.dueDate, required this.assignee});
+  final String raw;
+  final DateTime dueDate;
+  final String assignee;
+}
+
+class _BulkPasteDialog extends StatefulWidget {
+  const _BulkPasteDialog({required this.defaultDue});
+  final DateTime defaultDue;
+
+  @override
+  State<_BulkPasteDialog> createState() => _BulkPasteDialogState();
+}
+
+class _BulkPasteDialogState extends State<_BulkPasteDialog> {
+  final _raw = TextEditingController();
+  final _assignee = TextEditingController();
+  late DateTime _due;
+
+  @override
+  void initState() {
+    super.initState();
+    _due = widget.defaultDue;
+  }
+
+  @override
+  void dispose() {
+    _raw.dispose();
+    _assignee.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: const Text('Вставить пункты списком'),
+      content: SizedBox(
+        width: 500,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Вставьте текст из буфера — каждая строка станет отдельным пунктом. Номер в начале строки («1.» / «1)» / «п. 1») и дата в конце («до 25.12.2026» или «25.12.2026») распознаются автоматически.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4)),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _raw,
+              autofocus: true,
+              maxLines: 8,
+              minLines: 5,
+              decoration: const InputDecoration(labelText: 'Пункты предписания', alignLabelWithHint: true, hintText: '1. Устранить нарушение — до 25.12.2026\n2. Представить акт проверки'),
+            ),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () async {
+                    final picked = await pickDateRu(context, initial: _due, helpText: 'Срок по умолчанию для пунктов без даты');
+                    if (picked != null && mounted) setState(() => _due = picked);
+                  },
+                  child: InputDecorator(
+                    decoration: const InputDecoration(labelText: 'Срок по умолчанию', prefixIcon: Icon(Icons.event_rounded, size: 18)),
+                    child: Text(formatDate(_due)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: TextField(controller: _assignee, decoration: const InputDecoration(labelText: 'Ответственный', prefixIcon: Icon(Icons.person_outline_rounded, size: 18)))),
+            ]),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Отмена')),
+        FilledButton.icon(
+          onPressed: () {
+            if (_raw.text.trim().isEmpty) return;
+            Navigator.of(context).pop(_BulkPasteInput(raw: _raw.text, dueDate: _due, assignee: _assignee.text.trim()));
+          },
+          icon: const Icon(Icons.playlist_add_check_rounded, size: 18),
+          label: const Text('Добавить'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ExtendDeadlineInput {
+  const _ExtendDeadlineInput({required this.newDue, required this.reason, this.proofName, this.proofBytes});
+  final DateTime newDue;
+  final String reason;
+  final String? proofName;
+  final Uint8List? proofBytes;
+}
+
+class _ExtendDeadlineDialog extends StatefulWidget {
+  const _ExtendDeadlineDialog({required this.currentDue});
+  final DateTime currentDue;
+
+  @override
+  State<_ExtendDeadlineDialog> createState() => _ExtendDeadlineDialogState();
+}
+
+class _ExtendDeadlineDialogState extends State<_ExtendDeadlineDialog> {
+  final _reason = TextEditingController();
+  late DateTime _newDue;
+  String? _proofName;
+  Uint8List? _proofBytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _newDue = widget.currentDue.add(const Duration(days: 14));
+  }
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickProof() async {
+    final res = await pickAndReadFile(dialogTitle: 'Файл ходатайства о продлении (необязательно)');
+    if (res == null || !mounted) return;
+    setState(() {
+      _proofName = res.$1;
+      _proofBytes = res.$2;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: const Text('Продлить срок пункта'),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Текущий срок: ${formatDateLongRu(widget.currentDue)}. Исходный срок сохранится в истории пункта.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            const SizedBox(height: 12),
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () async {
+                final picked = await pickDateRu(context, initial: _newDue, helpText: 'Новый срок исполнения пункта');
+                if (picked != null && mounted) setState(() => _newDue = picked);
+              },
+              child: InputDecorator(
+                decoration: const InputDecoration(labelText: 'Новый срок *', prefixIcon: Icon(Icons.event_available_rounded, size: 18)),
+                child: Text(formatDateLongRu(_newDue)),
+              ),
+            ),
+            if (!_newDue.isAfter(widget.currentDue))
+              Padding(padding: const EdgeInsets.only(top: 8), child: Text('Новый срок должен быть позже текущего.', style: TextStyle(color: theme.colorScheme.error, fontSize: 12.5))),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _reason,
+              maxLines: 2,
+              decoration: const InputDecoration(labelText: 'Причина / реквизиты ходатайства', hintText: 'например, ходатайство № 12 от 01.12.2026'),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _pickProof,
+              icon: const Icon(Icons.attach_file_rounded, size: 17),
+              label: Text(_proofName == null ? 'Приложить ходатайство (необязательно)' : 'Ходатайство: $_proofName'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Отмена')),
+        FilledButton.icon(
+          onPressed: _newDue.isAfter(widget.currentDue)
+              ? () => Navigator.of(context).pop(_ExtendDeadlineInput(newDue: _newDue, reason: _reason.text.trim(), proofName: _proofName, proofBytes: _proofBytes))
+              : null,
+          icon: const Icon(Icons.more_time_rounded, size: 18),
+          label: const Text('Продлить'),
+        ),
+      ],
     );
   }
 }
@@ -954,8 +1538,13 @@ class _LinksAndHistoryTab extends StatelessWidget {
       ),
       right: SectionCard(
         title: 'История и журнал аудита · ${audit.length}',
-        subtitle: 'Каждое изменение хранится локально с отметкой времени и устройства',
+        subtitle: 'Каждое изменение хранится локально с отметкой времени и устройства; комментарии добавляются в конец журнала',
         icon: Icons.timeline_rounded,
+        trailing: TextButton.icon(
+          onPressed: () => _addComment(context),
+          icon: const Icon(Icons.add_comment_outlined, size: 17),
+          label: const Text('Комментарий'),
+        ),
         child: audit.isEmpty
             ? const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: EmptyState(icon: Icons.timeline_rounded, title: 'Событий пока нет', message: 'Здесь появятся создания, изменения статусов, загрузки файлов и экспорт.'))
             : Column(
@@ -997,6 +1586,44 @@ class _LinksAndHistoryTab extends StatelessWidget {
     );
   }
 
+  Future<void> _addComment(BuildContext context) async {
+    final ctrl = TextEditingController();
+    final controller = AppScope.read(context);
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Добавить комментарий'),
+        content: SizedBox(
+          width: 420,
+          child: TextField(
+            controller: ctrl,
+            autofocus: true,
+            maxLines: 4,
+            minLines: 2,
+            maxLength: 2000,
+            decoration: const InputDecoration(labelText: 'Комментарий к документу', hintText: 'Например: оригинал передан в бухгалтерию, ожидается ответ до пятницы'),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (text == null || text.isEmpty || !context.mounted) return;
+    try {
+      await controller.addDocumentComment(view.id, text);
+      onChanged();
+      if (context.mounted) showSnack(context, 'Комментарий добавлен в журнал.');
+    } catch (e) {
+      if (context.mounted) showSnack(context, 'Не удалось добавить комментарий: $e', error: true);
+    }
+  }
+
   static IconData _auditIcon(String type) => switch (type) {
         'created' || 'received' => Icons.add_circle_outline_rounded,
         'updated' => Icons.edit_outlined,
@@ -1011,6 +1638,7 @@ class _LinksAndHistoryTab extends StatelessWidget {
         'linked' => Icons.hub_outlined,
         'exported' => Icons.picture_as_pdf_rounded,
         'redactions_changed' => Icons.visibility_off_rounded,
+        'comment' => Icons.chat_bubble_outline_rounded,
         _ => Icons.circle_outlined,
       };
 
@@ -1041,6 +1669,7 @@ class _LinksAndHistoryTab extends StatelessWidget {
           'size' => 'байт',
           'link_type' => 'тип связи',
           'attachments' => 'вложений с зонами',
+          'text' => 'комментарий',
           _ => k.toString(),
         };
         parts.add('$key: $value');
@@ -1249,6 +1878,340 @@ class _NewVersionDialogState extends State<_NewVersionDialog> {
           onPressed: _due.isBefore(_issue) ? null : () => Navigator.of(context).pop((issue: _issue, due: _due)),
           icon: const Icon(Icons.library_add_check_outlined, size: 18),
           label: const Text('Создать версию'),
+        ),
+      ],
+    );
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Reminder target / close correspondence / recurring done dialogs
+// -----------------------------------------------------------------------------
+
+class _ReminderTargetDialog extends StatelessWidget {
+  const _ReminderTargetDialog({required this.view});
+  final DocumentView view;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final items = view.actionItems.where((a) => a.isDeleted == 0).toList()
+      ..sort((a, b) {
+        final c = a.sortOrder.compareTo(b.sortOrder);
+        return c != 0 ? c : a.dueDate.compareTo(b.dueDate);
+      });
+    return SimpleDialog(
+      title: const Text('Напоминание исполнителю'),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+          child: Text('Выберите, по какому сроку подготовить текст напоминания — он будет скопирован в буфер обмена.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        ),
+        SimpleDialogOption(
+          onPressed: () => Navigator.pop(context, -1),
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(docTypeIconData(view.doc.docType), size: 20),
+            title: Text('Документ целиком: ${view.title}', maxLines: 2, overflow: TextOverflow.ellipsis),
+            subtitle: Text('Срок: ${formatDate(view.effectiveDueDate)}'),
+          ),
+        ),
+        for (var i = 0; i < items.length; i++)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, i),
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.checklist_rounded, size: 20),
+              title: Text('${(items[i].itemNumber ?? '').trim().isEmpty ? 'Пункт' : 'Пункт ${items[i].itemNumber}'}: ${items[i].description}', maxLines: 2, overflow: TextOverflow.ellipsis),
+              subtitle: Text('Срок: ${formatDate(msToDate(items[i].dueDate))}${(items[i].assignee ?? '').trim().isEmpty ? '' : ' · ${items[i].assignee!.trim()}'}'),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+          child: Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена'))),
+        ),
+      ],
+    );
+  }
+}
+
+class _CloseCorrespondenceInput {
+  const _CloseCorrespondenceInput({
+    required this.outgoingNumber,
+    required this.sentDate,
+    required this.method,
+    required this.trackNumber,
+    required this.comment,
+    this.responseName,
+    this.responseBytes,
+    this.receiptName,
+    this.receiptBytes,
+  });
+  final String outgoingNumber;
+  final DateTime sentDate;
+  final String method;
+  final String trackNumber;
+  final String comment;
+  final String? responseName;
+  final Uint8List? responseBytes;
+  final String? receiptName;
+  final Uint8List? receiptBytes;
+}
+
+class _CloseCorrespondenceDialog extends StatefulWidget {
+  const _CloseCorrespondenceDialog({required this.view});
+  final DocumentView view;
+
+  @override
+  State<_CloseCorrespondenceDialog> createState() => _CloseCorrespondenceDialogState();
+}
+
+class _CloseCorrespondenceDialogState extends State<_CloseCorrespondenceDialog> {
+  final _outgoing = TextEditingController();
+  final _track = TextEditingController();
+  final _comment = TextEditingController();
+  late DateTime _sent;
+  String _method = 'email';
+  String? _responseName;
+  Uint8List? _responseBytes;
+  String? _receiptName;
+  Uint8List? _receiptBytes;
+  String? _error;
+
+  static const _methods = <String, String>{
+    'email': 'Электронная почта',
+    'post': 'Почта России (заказное)',
+    'hand': 'Нарочно под подпись',
+    'courier': 'Курьерская служба',
+    'edo': 'ЭДО / СЭД',
+    'other': 'Иной способ',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _sent = dateOnly(DateTime.now());
+  }
+
+  @override
+  void dispose() {
+    _outgoing.dispose();
+    _track.dispose();
+    _comment.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickResponse() async {
+    final res = await pickAndReadFile(dialogTitle: 'Файл ответа (PDF или скан)');
+    if (res == null || !mounted) return;
+    setState(() {
+      _responseName = res.$1;
+      _responseBytes = res.$2;
+    });
+  }
+
+  Future<void> _pickReceipt() async {
+    final res = await pickAndReadFile(dialogTitle: 'Подтверждение отправки (квитанция, опись)');
+    if (res == null || !mounted) return;
+    setState(() {
+      _receiptName = res.$1;
+      _receiptBytes = res.$2;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: const Text('Закрыть ответом'),
+      content: SizedBox(
+        width: 480,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Укажите исходящие реквизиты ответа — документ будет отмечен исполненным, а сведения попадут в историю.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _outgoing,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Исходящий номер ответа *', hintText: 'например, 05-14/1234'),
+                onChanged: (_) => setState(() => _error = null),
+              ),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () async {
+                      final picked = await pickDateRu(context, initial: _sent, helpText: 'Дата отправки ответа');
+                      if (picked != null && mounted) setState(() => _sent = picked);
+                    },
+                    child: InputDecorator(
+                      decoration: const InputDecoration(labelText: 'Дата отправки', prefixIcon: Icon(Icons.event_rounded, size: 18)),
+                      child: Text(formatDate(_sent)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: InputDecorator(
+                    decoration: const InputDecoration(labelText: 'Способ отправки'),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _method,
+                        isExpanded: true,
+                        isDense: true,
+                        items: _methods.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))).toList(),
+                        onChanged: (v) => setState(() => _method = v ?? 'email'),
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 12),
+              TextField(controller: _track, decoration: const InputDecoration(labelText: 'Трек-номер / номер квитанции', prefixIcon: Icon(Icons.local_shipping_outlined, size: 18))),
+              const SizedBox(height: 12),
+              TextField(controller: _comment, maxLines: 2, decoration: const InputDecoration(labelText: 'Комментарий')),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _pickResponse,
+                icon: const Icon(Icons.attach_file_rounded, size: 17),
+                label: Text(_responseName == null ? 'Приложить файл ответа' : 'Ответ: $_responseName'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _pickReceipt,
+                icon: const Icon(Icons.receipt_long_outlined, size: 17),
+                label: Text(_receiptName == null ? 'Приложить подтверждение отправки' : 'Подтверждение: $_receiptName'),
+              ),
+              if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: TextStyle(color: theme.colorScheme.error, fontSize: 13))),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Отмена')),
+        FilledButton.icon(
+          onPressed: () {
+            if (_outgoing.text.trim().isEmpty) {
+              setState(() => _error = 'Укажите исходящий номер ответа.');
+              return;
+            }
+            Navigator.of(context).pop(_CloseCorrespondenceInput(
+              outgoingNumber: _outgoing.text.trim(),
+              sentDate: _sent,
+              method: _method,
+              trackNumber: _track.text.trim(),
+              comment: _comment.text.trim(),
+              responseName: _responseName,
+              responseBytes: _responseBytes,
+              receiptName: _receiptName,
+              receiptBytes: _receiptBytes,
+            ));
+          },
+          icon: const Icon(Icons.mark_email_read_outlined, size: 18),
+          label: const Text('Закрыть ответом'),
+        ),
+      ],
+    );
+  }
+}
+
+class _RecurringDoneInput {
+  const _RecurringDoneInput({required this.completedOn, required this.note, this.proofName, this.proofBytes});
+  final DateTime completedOn;
+  final String note;
+  final String? proofName;
+  final Uint8List? proofBytes;
+}
+
+class _RecurringDoneDialog extends StatefulWidget {
+  const _RecurringDoneDialog({required this.view});
+  final DocumentView view;
+
+  @override
+  State<_RecurringDoneDialog> createState() => _RecurringDoneDialogState();
+}
+
+class _RecurringDoneDialogState extends State<_RecurringDoneDialog> {
+  final _note = TextEditingController();
+  late DateTime _completedOn;
+  String? _proofName;
+  Uint8List? _proofBytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _completedOn = dateOnly(DateTime.now());
+  }
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickProof() async {
+    final res = await pickAndReadFile(dialogTitle: 'Подтверждение выполнения за период');
+    if (res == null || !mounted) return;
+    setState(() {
+      _proofName = res.$1;
+      _proofBytes = res.$2;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final next = RecurrenceRule.parse(widget.view.doc.recurrenceRule).nextOccurrence(
+      msToDate(widget.view.doc.dueDate) ?? _completedOn,
+      completedAt: _completedOn,
+    );
+    return AlertDialog(
+      title: const Text('Выполнено в этом периоде'),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              next == null
+                  ? 'Следующий срок по правилу периодичности не задан — документ будет отмечен исполненным.'
+                  : 'Период будет закрыт, а срок перенесён на следующую дату: ${formatDateLongRu(next)}.',
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () async {
+                final picked = await pickDateRu(context, initial: _completedOn, helpText: 'Дата фактического выполнения');
+                if (picked != null && mounted) setState(() => _completedOn = picked);
+              },
+              child: InputDecorator(
+                decoration: const InputDecoration(labelText: 'Дата выполнения', prefixIcon: Icon(Icons.event_available_rounded, size: 18)),
+                child: Text(formatDateLongRu(_completedOn)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(controller: _note, maxLines: 2, decoration: const InputDecoration(labelText: 'Комментарий к выполнению')),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _pickProof,
+              icon: const Icon(Icons.attach_file_rounded, size: 17),
+              label: Text(_proofName == null ? 'Приложить доказательство (необязательно)' : 'Доказательство: $_proofName'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Отмена')),
+        FilledButton.icon(
+          onPressed: () => Navigator.of(context).pop(_RecurringDoneInput(completedOn: _completedOn, note: _note.text.trim(), proofName: _proofName, proofBytes: _proofBytes)),
+          icon: const Icon(Icons.event_repeat_rounded, size: 18),
+          label: const Text('Закрыть период'),
         ),
       ],
     );

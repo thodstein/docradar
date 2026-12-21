@@ -57,6 +57,16 @@ class ReportDocumentRow {
       };
 }
 
+/// One cell of the Control Matrix (Pivot): owner × document type.
+class ReportMatrixCell {
+  const ReportMatrixCell({required this.status, this.dueDate, this.title = '', this.daysLeft});
+
+  final TrafficStatus status;
+  final DateTime? dueDate;
+  final String title;
+  final int? daysLeft;
+}
+
 /// Generates a real OOXML `.xlsx` workbook: styled traffic-light cells, frozen
 /// header, auto-filter, auto-width columns and a separate «Сводка» sheet with
 /// statuses, categories and renewal budget.
@@ -156,6 +166,129 @@ class XlsxExporter {
       ('Сводка', summarySheet),
     ]);
   }
+
+  /// Generates an OOXML workbook for the Control Matrix (Pivot): rows are
+  /// owners, columns are document types, cells carry the due date with the
+  /// traffic-light fill; absent combinations are marked «отсутствует».
+  static Uint8List buildMatrixWorkbook({
+    required List<String> rowLabels,
+    required List<String> columnLabels,
+    required List<List<ReportMatrixCell?>> cells,
+    String title = 'Матрица контроля',
+    DateTime? generatedAt,
+  }) {
+    final now = generatedAt ?? DateTime.now();
+    final headerRow = <_XCell>[
+      _header('Владелец / Вид документа'),
+      for (final c in columnLabels) _header(c),
+    ];
+    final rows = <List<_XCell>>[headerRow];
+    final statusCounts = <TrafficStatus, int>{};
+    var absent = 0;
+    for (var r = 0; r < rowLabels.length; r++) {
+      final row = <_XCell>[_styled(rowLabels[r], _S.text)];
+      for (var c = 0; c < columnLabels.length; c++) {
+        final cell = r < cells.length && c < cells[r].length ? cells[r][c] : null;
+        if (cell == null) {
+          absent++;
+          row.add(_styled('отсутствует', _S.statusNeutral));
+        } else {
+          statusCounts[cell.status] = (statusCounts[cell.status] ?? 0) + 1;
+          final style = statusStyle(cell.status);
+          row.add(_styled(cell.dueDate == null ? 'бессрочно' : _fmtDate(cell.dueDate!), style));
+        }
+      }
+      rows.add(row);
+    }
+    final sheet = _sheet(
+      rows: rows,
+      columnWidths: [28, for (final _ in columnLabels) 18],
+      freezeHeader: true,
+      autoFilter: true,
+    );
+
+    final summaryRows = <List<_XCell>>[
+      [_text(title), _text(''), _text('')],
+      [_text('Сформировано'), _date(now), _text('')],
+      [_text(''), _text(''), _text('')],
+      [_header('Статус'), _header('Ячеек'), _header('Доля')],
+    ];
+    final total = rowLabels.length * columnLabels.length;
+    for (final s in TrafficStatus.values) {
+      final count = statusCounts[s] ?? 0;
+      if (count == 0) continue;
+      final share = total == 0 ? 0.0 : count / total;
+      summaryRows.add([
+        _styled(s.labelRu, statusStyle(s)),
+        _number(count, style: _S.textCenter),
+        _styled('${(share * 100).toStringAsFixed(1)}%', _S.textCenter),
+      ]);
+    }
+    if (absent > 0) {
+      final share = total == 0 ? 0.0 : absent / total;
+      summaryRows.add([
+        _styled('отсутствует', _S.statusNeutral),
+        _number(absent, style: _S.textCenter),
+        _styled('${(share * 100).toStringAsFixed(1)}%', _S.textCenter),
+      ]);
+    }
+    summaryRows.add([_text(''), _text(''), _text('')]);
+    summaryRows.add([_styled('Всего ячеек', _S.section), _number(total, style: _S.sectionCenter), _text('')]);
+
+    final summarySheet = _sheet(
+      rows: summaryRows,
+      columnWidths: const [32, 14, 14],
+      freezeHeader: false,
+      autoFilter: false,
+    );
+    return _workbook([
+      ('Матрица', sheet),
+      ('Сводка', summarySheet),
+    ]);
+  }
+
+  /// Generic tabular workbook (used for the audit journal and other exports):
+  /// first row is a bold header with auto-filter, followed by plain rows and
+  /// a «Сводка» sheet with generation date and row count.
+  static Uint8List buildTableWorkbook({
+    required String sheetName,
+    required List<String> headers,
+    required List<List<String>> rows,
+    List<double>? columnWidths,
+    String title = 'Отчёт',
+    DateTime? generatedAt,
+  }) {
+    final widths = columnWidths ??
+        [
+          for (final h in headers)
+            (h.length * 1.5 + 6).clamp(12.0, 48.0).toDouble(),
+        ];
+    final data = <List<_XCell>>[
+      [for (final h in headers) _header(h)],
+      for (final r in rows)
+        [
+          for (var i = 0; i < headers.length; i++) _text(i < r.length ? r[i] : ''),
+        ],
+    ];
+    final sheet = _sheet(rows: data, columnWidths: widths, freezeHeader: true, autoFilter: true);
+    final meta = _sheet(
+      rows: [
+        [_text(title), _text('')],
+        [_text('Сформировано'), _date(generatedAt ?? DateTime.now())],
+        [_text('Строк'), _number(rows.length, style: _S.textCenter)],
+      ],
+      columnWidths: const [32, 20],
+      freezeHeader: false,
+      autoFilter: false,
+    );
+    return _workbook([
+      (sheetName, sheet),
+      ('Сводка', meta),
+    ]);
+  }
+
+  static String _fmtDate(DateTime d) => '${_d2(d.day)}.${_d2(d.month)}.${d.year}';
+  static String _d2(int n) => n < 10 ? '0$n' : '$n';
 
   static int statusStyle(TrafficStatus s) => switch (s) {
         TrafficStatus.overdue => _S.statusOverdue,

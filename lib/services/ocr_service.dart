@@ -11,8 +11,9 @@ import 'package:pdfrx/pdfrx.dart';
 import '../core/ocr/ocr_quality.dart';
 import '../core/utils/safe_log.dart';
 import 'pdf_render_service.dart';
+import 'winrt_ocr_bridge.dart';
 
-enum OcrStatus { done, lowQuality, empty, engineUnavailable, failed }
+enum OcrStatus { done, lowQuality, empty, engineUnavailable, failed, cancelled }
 
 class OcrOutcome {
   const OcrOutcome({
@@ -41,6 +42,7 @@ class OcrOutcome {
         OcrStatus.empty => 'empty',
         OcrStatus.engineUnavailable => 'unavailable',
         OcrStatus.failed => 'failed',
+        OcrStatus.cancelled => 'cancelled',
       };
 }
 
@@ -56,27 +58,49 @@ class OcrProgress {
 ///   (no OCR needed, highest fidelity).
 /// * Scanned PDF pages and images go through Tesseract:
 ///     - Android/iOS: bundled `flutter_tesseract_ocr` with rus+eng traineddata;
-///     - Windows/Linux: a local `tesseract` executable (PATH or the
-///       DOCRADAR_TESSERACT environment variable) using the bundled
-///       rus.traineddata/eng.traineddata.
+///     - Windows: built-in offline `Windows.Media.Ocr` (WinRT, rus+eng) with
+///       automatic fallback to a local `tesseract` executable (PATH or
+///       DOCRADAR_TESSERACT) using the bundled traineddata;
+///     - Linux: a local `tesseract` executable (PATH or DOCRADAR_TESSERACT)
+///       using the bundled rus.traineddata/eng.traineddata.
 /// * Temporary raster files live only in the vault's isolated `tmp` directory
 ///   and are deleted in `finally`.
 class OcrService {
-  OcrService({required this.tempDirProvider, this.tessDataDirProvider});
+  OcrService({required this.tempDirProvider, this.tessDataDirProvider, WindowsOcrBridge? winOcrBridge})
+      : _winOcr = winOcrBridge;
 
   final Future<Directory> Function() tempDirProvider;
   final Future<Directory> Function()? tessDataDirProvider;
+  WindowsOcrBridge? _winOcr;
 
   static const _minCharsPerPage = 40;
   static const _maxRasterPages = 40;
-  static const _rasterDpi = 200.0;
+  static const _rasterDpi = 250.0;
+  static const _winRasterDpi = 200.0;
+  static const _winMaxImageDimension = 2400;
 
   bool get _isMobile => !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
+
+  WindowsOcrBridge? get _windowsBridge => Platform.isWindows ? (_winOcr ??= WindowsOcrBridge()) : null;
 
   /// Whether an image-based OCR engine is reachable on this platform.
   Future<bool> get imageEngineAvailable async {
     if (_isMobile) return true;
+    if (Platform.isWindows && (_windowsBridge?.isSupported ?? false)) return true;
     return await _findTesseractExecutable() != null;
+  }
+
+  /// Human-readable description of the active recognition backend (used by
+  /// the Help screen and diagnostics).
+  Future<String> describeEngine() async {
+    if (_isMobile) return 'Android/iOS: Tesseract 5 (rus+eng, офлайн, встроенный)';
+    final tesseract = await _findTesseractExecutable();
+    if (Platform.isWindows) {
+      return tesseract == null
+          ? 'Windows: Windows.Media.Ocr (rus+eng, встроенный офлайн)'
+          : 'Windows: Windows.Media.Ocr + Tesseract ($tesseract)';
+    }
+    return tesseract == null ? 'OCR сканов недоступен: установите Tesseract' : 'Linux: Tesseract ($tesseract)';
   }
 
   Future<String?> _findTesseractExecutable() async {
@@ -115,15 +139,15 @@ class OcrService {
     required String filename,
     required String mimeType,
     void Function(OcrProgress progress)? onProgress,
-    bool cancelled = false,
+    bool Function()? isCancelled,
   }) async {
     try {
       if (PdfRenderService.isPdfMime(mimeType, filename)) {
-        return await _recognizePdf(file, filename: filename, onProgress: onProgress);
+        return await _recognizePdf(file, filename: filename, onProgress: onProgress, isCancelled: isCancelled);
       }
       if (PdfRenderService.isImageMime(mimeType, filename)) {
         onProgress?.call(const OcrProgress(0.1, 'Подготовка изображения'));
-        return await _recognizeImageFile(file, filename: filename, onProgress: onProgress);
+        return await _recognizeImageFile(file, filename: filename, onProgress: onProgress, isCancelled: isCancelled);
       }
       return const OcrOutcome(
         text: '',
@@ -146,6 +170,7 @@ class OcrService {
     File file, {
     required String filename,
     void Function(OcrProgress progress)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     onProgress?.call(const OcrProgress(0.05, 'Открытие PDF'));
     final bytes = await file.readAsBytes();
@@ -166,6 +191,9 @@ class OcrService {
       final pageTexts = <String>[];
       final pagesWithoutText = <int>[];
       for (var i = 0; i < total; i++) {
+        if (isCancelled?.call() ?? false) {
+          return const OcrOutcome(text: '', status: OcrStatus.cancelled, qualityScore: 0, engineMessage: 'Распознавание отменено.');
+        }
         final raw = await doc.pages[i].loadText();
         final text = (raw?.fullText ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
         pageTexts.add(raw?.fullText ?? '');
@@ -213,9 +241,13 @@ class OcrService {
       final tmp = await tempDirProvider();
       if (!tmp.existsSync()) tmp.createSync(recursive: true);
       for (var k = 0; k < targets.length; k++) {
+        if (isCancelled?.call() ?? false) {
+          return OcrOutcome(text: '', status: OcrStatus.cancelled, qualityScore: 0, engineMessage: 'Распознавание отменено.', pageCount: total);
+        }
         final index = targets[k];
         final page = doc.pages[index];
-        final scale = _rasterDpi / 72.0;
+        final dpi = Platform.isWindows ? _winRasterDpi : _rasterDpi;
+        final scale = dpi / 72.0;
         final rendered = await page.render(
           fullWidth: (page.width * scale).clamp(200.0, 4200.0).toDouble(),
           fullHeight: (page.height * scale).clamp(200.0, 5800.0).toDouble(),
@@ -261,6 +293,7 @@ class OcrService {
     File file, {
     required String filename,
     void Function(OcrProgress progress)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     if (!await imageEngineAvailable) {
       return OcrOutcome(
@@ -271,9 +304,11 @@ class OcrService {
         pageCount: 1,
       );
     }
-    File? normalized;
     File? tmpImage;
     try {
+      if (isCancelled?.call() ?? false) {
+        return const OcrOutcome(text: '', status: OcrStatus.cancelled, qualityScore: 0, engineMessage: 'Распознавание отменено.');
+      }
       // Normalize the image (EXIF orientation, RGB) before recognition.
       final decoded = img.decodeImage(await file.readAsBytes());
       if (decoded == null) {
@@ -316,7 +351,7 @@ class OcrService {
         pagesProcessed: 1,
       );
     } finally {
-      for (final f in [normalized, tmpImage]) {
+      for (final f in [tmpImage]) {
         if (f != null) {
           try {
             if (f.existsSync()) f.deleteSync();
@@ -327,8 +362,39 @@ class OcrService {
   }
 
   String get _unavailableMessage =>
-      'Движок OCR недоступен на этом устройстве. Установите Tesseract в PATH (или укажите DOCRADAR_TESSERACT) '
-      'либо выполняйте распознавание сканов на Android. Текстовые PDF распознаются всегда.';
+      'Движок OCR недоступен на этом устройстве. На Windows используется встроенный Windows.Media.Ocr; '
+      'на Linux установите Tesseract в PATH (или укажите DOCRADAR_TESSERACT). Текстовые PDF распознаются всегда.';
+
+  Future<String?> _runWinRtOcr(String imagePath) async {
+    final bridge = _windowsBridge;
+    if (bridge == null) return null;
+    File? scaled;
+    try {
+      var input = File(imagePath);
+      final decoded = img.decodeImage(await input.readAsBytes());
+      if (decoded == null) return null;
+      final oriented = img.bakeOrientation(decoded);
+      if (oriented.width > _winMaxImageDimension || oriented.height > _winMaxImageDimension) {
+        final ratio = _winMaxImageDimension / (oriented.width > oriented.height ? oriented.width : oriented.height);
+        final resized = img.copyResize(oriented, width: (oriented.width * ratio).round().clamp(1, _winMaxImageDimension), interpolation: img.Interpolation.average);
+        final tmp = await tempDirProvider();
+        if (!tmp.existsSync()) tmp.createSync(recursive: true);
+        scaled = File(p.join(tmp.path, 'winrt_${DateTime.now().microsecondsSinceEpoch}.jpg'));
+        await scaled.writeAsBytes(img.encodeJpg(resized, quality: 92), flush: true);
+        input = scaled;
+      }
+      return await bridge.recognizeFile(input);
+    } catch (e) {
+      SafeLog.warn('Windows.Media.Ocr bridge failed: ${e.runtimeType}', name: 'ocr');
+      return null;
+    } finally {
+      if (scaled != null) {
+        try {
+          if (scaled.existsSync()) scaled.deleteSync();
+        } catch (_) {}
+      }
+    }
+  }
 
   Future<String?> _runTesseractOnImage(String imagePath) async {
     if (_isMobile) {
@@ -336,12 +402,16 @@ class OcrService {
         return await FlutterTesseractOcr.extractText(
           imagePath,
           language: 'rus+eng',
-          args: {'preserve_interword_spaces': '1'},
+          args: {'preserve_interword_spaces': '1', 'psm': '6'},
         );
       } catch (e) {
         SafeLog.warn('Tesseract plugin failed: ${e.runtimeType}', name: 'ocr');
         return null;
       }
+    }
+    if (Platform.isWindows) {
+      final winRt = await _runWinRtOcr(imagePath);
+      if (winRt != null) return winRt;
     }
     final exe = await _findTesseractExecutable();
     if (exe == null) return null;

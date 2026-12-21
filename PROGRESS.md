@@ -13,20 +13,25 @@ the app.
 | 2 | Data layer: VaultRepository (documents, attachments, OCR, workspaces, dossiers, tags, action items, audit, trash), models, deduplication | Done |
 | 3 | Services: settings, secure keystore, PDF rendering (pdfrx/pdfium), OCR (text layer via pdfrx; images via Tesseract on Android/iOS or external `tesseract` on desktop), field parser, import/export (CSV, built-in XLSX reader/writer, PDF reports, ICS), notifications, desktop tray/hotkey/panic lock, sharing intent | Done |
 | 4 | UI (Russian, adaptive desktop/mobile): onboarding + recovery key, lock screen (password, recovery reset, `.drbackup` restore), dashboard, registry + import wizard, inbox, document card + files/OCR/redaction/preview, dossiers, reports, sync, trash, settings | Done |
-| 5 | Sync & backup: LAN shelf server/client with HMAC-SHA256 request signing, X25519+HKDF+AES-256-GCM QR pairing, HLC + merge engine with conflicts, live WebSocket updates, `.drbackup` containers, scheduled local backups | Done |
+| 5 | Sync & backup: LAN HTTPS+WSS server/client with self-signed ECDSA P-256 certificate and strict SHA-256 certificate pinning, HMAC-SHA256 request signing, X25519+HKDF+AES-256-GCM QR pairing (JSON payload with `cert_sha256`, 120 s TTL), encrypted sync folder (`.drsync`) and `.drbak` exchange, HLC + merge engine with conflicts, live WebSocket updates, `.drbackup` containers with manifest v2 + checksums/rotation, WebDAV, local backups | Done |
 | 6 | Verification: `build_runner`, `flutter analyze`, `flutter test`; documentation & repository setup | Done (with build limits below) |
+| 7 | Feature completion pass per TZ v3.0: registry modes «Документы»/«Пункты предписаний» with configurable columns, facets, grouping, saved views, bulk actions, Split View; Control Matrix pivot; audit screen; document card extras (copy requisites, reminders, custody, correspondence closure, recurring completion, proof files, sharing); bundle ZIP AES-256 with `Опись_пакета.xlsx`; PDF thumbnails; report/PDF printing; dashboard `fl_chart` horizon; `Ctrl+K` command palette; undo toasts; watch folder; `Ctrl+V`/drag-drop import; QR labels; `.drsync` import/export; download policies + on-demand attachment fetch; 1 MB chunked resumable sync; WebDAV delta sync (shared store abstraction with the local sync folder); mDNS discovery `_docradar._tcp` with manual `IP:port` fallback; auto-lock, `FLAG_SECURE`, Android home widget, deep links `docradar://`, alert quiet hours, backups rotation, Vault Health, private workspaces, per-field HLCs, schema v2 migrations/indexes | Done |
+| 8 | Completion & new-features pass (22.12.2026): multi-page offline document scanner (camera/gallery/files → Ч/Б filter in isolate → A4 PDF → Inbox/card); deadline calculator (calendar/workdays, backwards lead time, weekend warning); custom card templates constructor (saved_presets, synced); duplicate finder (SHA-256 file duplicates + logical number/date card duplicates, cleanup actions); monthly interactive deadline calendar on dashboard; built-in Help & hotkeys screen with OCR diagnostics/queue; append-only document comments; audit journal XLSX/CSV export; batch QR-label PDF for registry selection; backup SHA-256 verification UI; sequential pending-OCR runner with cancel; Windows.Media.Ocr (WinRT via PowerShell, rus+eng) with Tesseract fallback; Android deep-link bridge (`docradar://` warm/cold intents) and corrected UTF-8 widget/layout with nearest deadlines + «+ Скан»; Android Tesseract plugin psm/rus+eng tuning; GitHub Actions CI + one-click Windows/Android build workflows (APK universal/split + AAB + Windows zip, optional release signing via secrets, tag releases) | Done |
 
 ## Verification results
 
 - `dart run build_runner build --delete-conflicting-outputs` — succeeds
   (`lib/core/database/app_database.g.dart` is committed).
-- `flutter analyze` — **0 errors, 0 warnings**; 32 `info` diagnostics, all
-  deprecation notices caused by Flutter 3.50.3 / pdfrx 2.4.8 pinning and
-  `package:flutter/material.dart` deprecation notices.
-- `flutter test` — **62 tests passed, 0 failed**:
+- `flutter analyze` — **0 errors, 0 warnings**; 60 `info` diagnostics (mostly
+  deprecation notices from the pinned Flutter/pdfrx packages and
+  `package:flutter/material.dart`). `flutter analyze --no-fatal-infos` exits 0
+  (used by CI because info-level lints are non-fatal).
+- `flutter test --concurrency=2` — **140 tests passed, 0 failed** (on this
+  machine the default parallel file concurrency can exhaust thread limits with
+  isolate-heavy tests, so CI and local runs use `--concurrency=2`):
   - `test/unit/crypto_vault_test.dart` — Argon2id/AES-GCM, chunked 11 MiB blob,
     AAD binding, SQLCipher opening & no-plaintext check, vault create/unlock/
-    recovery-key reset/panic scrub, backup container round-trip.
+    recovery-key reset/panic lock/backup container round-trip.
   - `test/unit/workday_traffic_light_test.dart` — RU calendar, workday math,
     7-state traffic-light priority, badges, deadlines.
   - `test/unit/sync_core_test.dart` — HLC monotonicity & skew tolerance,
@@ -38,6 +43,31 @@ the app.
   - `test/unit/reports_import_test.dart` — XLSX writer/reader round-trip (incl.
     Excel serial dates), CSV BOM/semicolon/quotes, auto-mapping, preview
     validation, ICS (RFC 5545 CRLF + VALARM).
+  - `test/unit/repository_features_test.dart` — repository features: workspaces,
+    dossiers, action items, audit, purge/tombstones, duplicates, legacy presets,
+    per-field HLC changes, FTS search, Control Matrix data.
+  - `test/unit/sync_services_test.dart` — QR pairing payloads (JSON + legacy),
+    TLS identity generation/pinning, HTTPS/WSS server↔client E2E (pairing,
+    wrong-pin rejection, two-way changelog, 1 MB chunked upload, resumable
+    Range download, revoke), sync folder transport (deltas, blobs, download
+    policies), WebDAV sync store (delta + blob exchange over a fake WebDAV
+    client), `.drsync` export/import, mDNS `_docradar._tcp` broadcast/discovery
+    (fake Bonsoir platform) and graceful fallback when the plugin is absent.
+  - `test/unit/controller_test.dart` — AppController flows (init, unlock, deep
+    links, OCR cancel, private workspaces, download policies, live sync,
+    join vault from pairing).
+  - `test/unit/services_misc_test.dart` — notification quiet hours + plan,
+    ClipboardGuard, WatchFolderService, VaultHealthService, BackupService
+    DRBK create/unpack/checksum tamper/restore/rotation, PDF thumbnail
+    generation, matrix XLSX workbook.
+  - `test/unit/new_features_test.dart` — deadline calculator (calendar/workdays,
+    backwards, weekend warning), monthly deadline calendar grid/worst status,
+    document scanner Ч/Б filter/rotation/PDF in isolate, batch QR-label PDF,
+    notification plan home-widget lines contain no document titles, audit
+    XLSX/CSV export, backup SHA-256 verification, Windows.Media.Ocr bridge
+    script/output normalization + OCR assets/engine description, duplicate file
+    and card groups, append-only comments, controller custom templates
+    persistence and pending-OCR queue.
   - `test/widget_test.dart` — full UI cycle: onboarding → create vault →
     recovery key confirmation → dashboard → registry → settings → theme
     switch → lock.
@@ -48,22 +78,63 @@ the app.
 
 - **Windows desktop build (`flutter build windows`)**: not produced on the
   build machine because Visual Studio C++ workload (MSVC) is absent. Source
-  code, Windows runner and FFI/native-asset hooks are in place; run
-  `flutter build windows` on a machine with Visual Studio 2022 + "Desktop
-  development with C++".
-- **Android APK**: not compiled in this environment (no Gradle build attempted);
-  Android SDK/JDK paths exist locally. Run `flutter build apk` on a configured
-  machine.
-- **OCR on Windows/Linux without Tesseract**: PDFs with a text layer are parsed
-  by pdfrx on every platform; image/scan OCR requires the Tesseract binary on
-  Windows/Linux (bundled `assets/tessdata_config.json` with `rus` + `eng`), or
-  uses `flutter_tesseract_ocr` on Android/iOS. When no engine is present the UI
-  reports OCR as unavailable (Russian message) instead of silently failing.
+  code, Windows runner and FFI/native-asset hooks are in place. GitHub Actions
+  workflow `.github/workflows/build-all.yml` builds the Windows x64 release zip
+  on `windows-latest` (Visual Studio C++ is preinstalled there); trigger it via
+  **Actions → Build Windows and Android → Run workflow** or push a `v*` tag to
+  attach artifacts to a GitHub Release.
+- **Android APK**: not compiled locally because no JDK (`JAVA_HOME`) is
+  installed on this machine, although Android SDK 36 is present. The workflow
+  builds debug APK, universal release APK, split-per-ABI release APKs
+  (arm64-v8a / armeabi-v7a / x86_64) and an `.aab` on `ubuntu-latest` with
+  Temurin JDK 17. Release signing is automatic when repository secrets
+  `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+  `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` are set (see
+  `android/app/build.gradle.kts`); otherwise the release build falls back to
+  debug signing so the artifacts remain installable.
+- **OCR engines**: PDFs with a text layer are extracted by pdfrx on every
+  platform. Scans/images use: **Windows** — built-in offline
+  `Windows.Media.Ocr` (WinRT, `ru-RU` with user-language fallback; verified
+  live on this machine with Russian text) and fallback to a local `tesseract`
+  executable (PATH / `DOCRADAR_TESSERACT`) with bundled `rus`+`eng`
+  traineddata; **Android** — bundled `flutter_tesseract_ocr` with
+  `assets/tessdata/rus.traineddata` + `eng.traineddata` (copied by the plugin
+  from Flutter assets into app documents, PSM 6, args
+  `preserve_interword_spaces=1`); **Linux** — local Tesseract. The Windows
+  bridge sends its PowerShell script via `-EncodedCommand` and writes OCR text
+  to a UTF-8 sibling file inside the vault temp dir (avoiding codepage
+  mangling of Cyrillic) that is deleted in `finally`. When no engine is
+  reachable the UI reports OCR as unavailable instead of failing silently.
 - **Dependency pinning**: `pdfrx: 2.4.8` (exact), `image: 4.10.2` (exact),
   `archive: ^4.0.9` (locked 4.0.9) are required because newer versions pull
   native-asset hooks that need a C compiler on the Windows host or an archive
   API incompatible with `archive 4.0.9` (capped by `pdf`). Do not blindly
-  upgrade these without a compiler toolchain.
+  upgrade these without a compiler toolchain. `pointycastle` is pinned at
+  `^4.0.0` and `basic_utils` at `^5.8.2` for self-signed ECDSA P-256 TLS
+  certificates.
+- **TLS identity**: each vault generates a self-signed ECDSA P-256 certificate
+  (`<vault>/lan_tls/cert.pem` + PKCS#8 `key.pem`) on first server start; the
+  SHA-256 fingerprint of the DER certificate is placed in the pairing QR and
+  pinned by clients (`paired_devices.cert_fingerprint_sha256`). The certificate
+  is not included in `.drbackup`/`.drbak` backups: after a restore the
+  identity is regenerated, so existing paired devices must re-pair with a fresh
+  QR. Legacy pairing links without `cert_sha256` fall back to trust-on-first-use
+  (the X25519 QR secret still protects key exchange). `basic_utils 5.8.2`
+  writes a malformed `keyUsage` bit string that BoringSSL rejects, so
+  `extKeyUsage: serverAuth` is emitted without `keyUsage` (valid X.509).
+- **Android additions not compiler-verified**: `MainActivity.kt` (FLAG_SECURE,
+  deep links, share-intent), `DocRadarWidgetProvider.kt` + widget layout;
+  Kotlin is not compiled on this machine (no Android build run). mDNS
+  discovery (`bonsoir`) and WorkManager background sync were verified against
+  fake Dart platform interfaces/unit tests only, not on a live device/network;
+  manual `IP:port` and QR pairing remain the fallback if mDNS is unavailable.
+  WebDAV delta sync is exercised against an in-memory WebDAV client fake, not
+  against a real WebDAV server.
+- **WebDAV for sync and backups**: WebDAV credentials (URL, login, password in
+  secure storage) configured in «Настройки → Резервные копии» are reused for
+  the encrypted delta sync folder (`webdavSyncFolder`, default
+  `docradar-sync`); the server stores only encrypted `.drdelta`/`.enc` files
+  and the non-sensitive `vault_manifest.json`.
 - The `excel` package was replaced by a built-in OOXML XLSX reader in
   `lib/features/registry/import_wizard.dart` to keep `archive 4.0.9`
   compatibility.

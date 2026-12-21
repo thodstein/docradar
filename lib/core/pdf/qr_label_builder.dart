@@ -45,6 +45,30 @@ class QrLabelBuilder {
     return Uint8List.fromList(await pdf.save());
   }
 
+  /// Builds one or more A4 pages with QR stickers for a whole selection of
+  /// documents (2 stickers per row, wrapping across pages).
+  static Future<Uint8List> buildBatchSheet(List<QrLabelData> items, BundleFonts fonts, {DateTime? printedAt}) async {
+    if (items.isEmpty) throw ArgumentError('Нет документов для QR-ярлыков.');
+    final regular = pw.Font.ttf(fonts.regular.buffer.asByteData());
+    final bold = pw.Font.ttf(fonts.bold.buffer.asByteData());
+    final pdf = pw.Document(title: 'QR-ярлыки DocRadar', author: 'DocRadar', creator: 'DocRadar');
+    pdf.addPage(pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.all(24),
+      build: (context) => [
+        pw.Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            for (final item in items)
+              pw.SizedBox(width: 255, child: _label(item, regular, bold)),
+          ],
+        ),
+      ],
+    ));
+    return Uint8List.fromList(await pdf.save());
+  }
+
   static pw.Widget _label(QrLabelData data, pw.Font regular, pw.Font bold) {
     const width = 255.0;
     return pw.Container(

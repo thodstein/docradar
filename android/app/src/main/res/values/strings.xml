@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">DocRadar: сводка по срокам документов</string>
+    <string name="widget_title">DocRadar</string>
+    <string name="widget_summary_default">Нет данных</string>
+    <string name="widget_counts_format">Просрочено: %1$d · Срочно: %2$d · Скоро: %3$d</string>
+    <string name="widget_counts_default">Просрочено: 0 · Срочно: 0 · Скоро: 0</string>
+    <string name="widget_nearest_default">Ближайших сроков нет</string>
+    <string name="widget_scan">+ Скан</string>
+</resources>

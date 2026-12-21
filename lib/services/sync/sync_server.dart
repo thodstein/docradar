@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart' as d;
+import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_web_socket/shelf_web_socket.dart' as sws;
@@ -12,6 +15,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../../core/database/app_database.dart';
 import '../../core/sync/sync_auth.dart';
 import '../../core/sync/sync_merge_engine.dart';
+import '../../core/sync/sync_tls.dart';
 import '../../core/utils/safe_log.dart';
 import '../../data/document_repository.dart';
 
@@ -25,6 +29,9 @@ class PairingSession {
     required this.host,
     required this.port,
     required this.uri,
+    required this.payloadJson,
+    required this.token,
+    required this.certSha256,
   });
 
   final String code;
@@ -35,6 +42,17 @@ class PairingSession {
   final String host;
   final int port;
   final String uri;
+
+  /// JSON payload encoded into the QR code (spec 9.2):
+  /// `{v, vault_id, ips, port, cert_sha256, token}` plus the X25519 host key.
+  final String payloadJson;
+
+  /// 256-bit one-time pairing token (hex) embedded in [payloadJson].
+  final String token;
+
+  /// SHA-256 fingerprint (hex) of the server's self-signed TLS certificate.
+  /// Clients pin this exact certificate on every HTTPS/WSS connection.
+  final String certSha256;
 
   bool get isExpired => DateTime.now().isAfter(expiresAt);
 }
@@ -59,6 +77,7 @@ class SyncServer {
     required this.syncKey,
     required this.schemaVersion,
     this.port = 47653,
+    this.tlsDir,
     this.onChanged,
     this.onPairingCompleted,
   });
@@ -70,12 +89,17 @@ class SyncServer {
   final Uint8List syncKey;
   final int schemaVersion;
   int port;
+
+  /// Directory where the self-signed TLS identity (`cert.pem` / `key.pem`) is
+  /// stored. Defaults to `<vault>/lan_tls`.
+  final Directory? tlsDir;
   final void Function()? onChanged;
   final void Function(PairedDevice device)? onPairingCompleted;
 
   HttpServer? _server;
   Timer? _broadcastTimer;
   PairingSession? _pairing;
+  SyncTlsIdentity? _tls;
   final Set<WebSocketChannel> _sockets = {};
   late final Handler _wsConnectionHandler = sws.webSocketHandler((socket, protocol) {
     _sockets.add(socket);
@@ -87,13 +111,33 @@ class SyncServer {
   int get actualPort => _server?.port ?? port;
   PairingSession? get activePairing => _pairing != null && !_pairing!.isExpired ? _pairing : null;
 
+  /// RSA-free ECDSA P-256 self-signed certificate fingerprint (hex) of this
+  /// server instance. Empty until [ensureTlsIdentity] / [start] ran.
+  String get tlsFingerprintSha256 => _tls?.fingerprintSha256 ?? '';
+
+  Directory get _identityDir => tlsDir ?? Directory(p.join(p.dirname(repo.blobs.blobsDir.path), 'lan_tls'));
+
+  Future<SyncTlsIdentity> ensureTlsIdentity() async {
+    final existing = _tls;
+    if (existing != null) return existing;
+    final identity = SyncTlsStore.ensure(_identityDir);
+    _tls = identity;
+    return identity;
+  }
+
   Future<void> start() async {
     if (_server != null) return;
     try {
+      final identity = await ensureTlsIdentity();
       final handler = Pipeline().addMiddleware(_cors()).addHandler(_handle);
-      _server = await shelf_io.serve(handler, InternetAddress.anyIPv4, port);
+      _server = await shelf_io.serve(
+        handler,
+        InternetAddress.anyIPv4,
+        port,
+        securityContext: identity.serverContext(),
+      );
       repo.addListener(_scheduleBroadcast);
-      SafeLog.info('Sync server started on port ${_server!.port}', name: 'sync');
+      SafeLog.info('HTTPS sync server started on port ${_server!.port}', name: 'sync');
     } on SocketException {
       throw SyncServerException('Порт $port уже занят. Укажите другой порт в настройках синхронизации.');
     }
@@ -143,7 +187,8 @@ class SyncServer {
   static const _corsHeaders = {
     'access-control-allow-origin': '*',
     'access-control-allow-methods': 'GET, POST, PUT, OPTIONS',
-    'access-control-allow-headers': 'content-type, x-docradar-device, x-docradar-ts, x-docradar-sig',
+    'access-control-allow-headers': 'content-type, x-docradar-device, x-docradar-ts, x-docradar-sig, range, content-range, x-content-sha256',
+    'access-control-expose-headers': 'x-content-sha256, content-range, accept-ranges, content-length',
   };
 
   Response _json(Object body, {int status = 200}) => Response(
@@ -194,8 +239,10 @@ class SyncServer {
       }
       if (path.startsWith('/api/v1/blobs/')) {
         final uuid = path.substring('/api/v1/blobs/'.length);
-        if (method == 'GET') return await _getBlob(uuid);
-        if (method == 'PUT') return await _putBlob(uuid, body);
+        if (method == 'GET') return await _getBlob(uuid, rangeHeader: request.headers['range']);
+        if (method == 'PUT') {
+          return await _putBlob(uuid, body, expectedSha256: request.headers['x-content-sha256'], contentRange: request.headers['content-range']);
+        }
       }
       return _json({'error': 'not_found'}, status: 404);
     } catch (e, st) {
@@ -205,13 +252,15 @@ class SyncServer {
   }
 
   Future<Map<String, dynamic>> buildHandshake() async {
-    final rows = await repo.db.customSelect('SELECT COUNT(*) AS c FROM sync_changelog').getSingle();
     final latestRows = await repo.db.customSelect('SELECT MAX(hlc_ts) AS m FROM sync_changelog').get();
     final latest = latestRows.isEmpty ? '' : (latestRows.first.data['m'] ?? '').toString();
+    final pending = await repo.db.customSelect(
+      "SELECT COUNT(*) AS c FROM sync_blob_queue WHERE direction = 'upload' AND status IN ('queued','failed','in_progress')",
+    ).getSingle();
     return {
       'schema_version': schemaVersion,
       'latest_hlc': latest,
-      'pending_blobs_count': (rows.data['c'] as num?)?.toInt() ?? 0,
+      'pending_blobs_count': (pending.data['c'] as num?)?.toInt() ?? 0,
       'vault_id': vaultId,
       'vault_kcv': vaultKcv,
       'device_id': repo.deviceId,
@@ -230,6 +279,7 @@ class SyncServer {
     final now = DateTime.now();
     final host = hostOverride ?? await detectLocalIp();
     final actual = _server?.port ?? port;
+    final identity = await ensureTlsIdentity();
     final uri = Uri(
       scheme: 'docradar',
       host: 'pair',
@@ -240,17 +290,40 @@ class SyncServer {
         'k': kp.publicKeyB64,
         'v': vaultId,
         'n': deviceName,
+        'f': identity.fingerprintSha256,
       },
     ).toString();
+    final tokenBytes = Uint8List(32);
+    final rng = Random.secure();
+    for (var i = 0; i < tokenBytes.length; i++) {
+      tokenBytes[i] = rng.nextInt(256);
+    }
+    final token = tokenBytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    final fingerprint = identity.fingerprintSha256;
+    final payloadJson = jsonEncode({
+      'v': 1,
+      'vault_id': vaultId,
+      'ips': [host],
+      'port': actual,
+      'cert_sha256': fingerprint,
+      'token': token,
+      'code': code,
+      'k': kp.publicKeyB64,
+      'n': deviceName,
+    });
     final session = PairingSession(
       code: code,
       seed: kp.seed,
       publicKeyB64: kp.publicKeyB64,
       createdAt: now,
-      expiresAt: now.add(const Duration(minutes: 10)),
+      // One-time QR code lives for 120 seconds per the pairing spec (9.2).
+      expiresAt: now.add(const Duration(seconds: 120)),
       host: host,
       port: actual,
       uri: uri,
+      payloadJson: payloadJson,
+      token: token,
+      certSha256: fingerprint,
     );
     _pairing = session;
     return session;
@@ -280,7 +353,10 @@ class SyncServer {
       return _json({'error': 'bad_request'}, status: 400);
     }
     final code = (body['code'] ?? '').toString();
-    if (!SyncAuth.constantTimeEquals(code, session.code)) {
+    final token = (body['pairing_token'] ?? body['token'] ?? '').toString();
+    final codeOk = code.isNotEmpty && SyncAuth.constantTimeEquals(code, session.code);
+    final tokenOk = token.isNotEmpty && SyncAuth.constantTimeEquals(token, session.token);
+    if (!codeOk && !tokenOk) {
       return _json({'error': 'wrong_code', 'message': 'Неверный код сопряжения.'}, status: 403);
     }
     try {
@@ -446,29 +522,50 @@ class SyncServer {
 
   static final _uuidPattern = RegExp(r'^[A-Za-z0-9_-]{8,64}$');
 
-  Future<Response> _getBlob(String uuid) async {
+  /// Serves an encrypted blob. Supports `Range: bytes=N-` for resumable
+  /// downloads after a Wi-Fi drop and reports the whole-file `SHA-256` in
+  /// `X-Content-SHA256` (section 9.5 of the specification).
+  Future<Response> _getBlob(String uuid, {String? rangeHeader}) async {
     if (!_uuidPattern.hasMatch(uuid)) return _json({'error': 'bad_uuid'}, status: 400);
     final file = repo.blobs.blobFile(uuid);
     if (!file.existsSync()) return _json({'error': 'blob_not_found'}, status: 404);
     final bytes = await file.readAsBytes();
-    return Response.ok(bytes, headers: {
-      'content-type': 'application/octet-stream',
-      'content-length': '${bytes.length}',
-    });
+    final total = bytes.length;
+    final etag = sha256.convert(bytes).toString();
+    var start = 0;
+    var partial = false;
+    if (rangeHeader != null) {
+      final m = RegExp(r'^bytes=(\d+)-(\d*)$').firstMatch(rangeHeader.trim());
+      if (m != null) {
+        start = int.parse(m.group(1)!);
+        if (start >= total) {
+          return Response(416, body: '', headers: {'content-range': 'bytes */$total', 'x-content-sha256': etag});
+        }
+        partial = true;
+      }
+    }
+    final slice = partial ? Uint8List.sublistView(bytes, start) : bytes;
+    return Response(
+      partial ? 206 : 200,
+      body: slice,
+      headers: {
+        'content-type': 'application/octet-stream',
+        'content-length': '${slice.length}',
+        'accept-ranges': 'bytes',
+        'x-content-sha256': etag,
+        if (partial) 'content-range': 'bytes $start-${total - 1}/$total',
+      },
+    );
   }
 
-  Future<Response> _putBlob(String uuid, Uint8List bytes) async {
-    if (!_uuidPattern.hasMatch(uuid)) return _json({'error': 'bad_uuid'}, status: 400);
-    if (bytes.length < 21 || bytes[0] != 0x44 || bytes[1] != 0x52 || bytes[2] != 0x42 || bytes[3] != 0x31) {
-      return _json({'error': 'bad_blob_format'}, status: 400);
-    }
-    final dir = repo.blobs.blobsDir;
-    if (!dir.existsSync()) dir.createSync(recursive: true);
-    final target = repo.blobs.blobFile(uuid);
-    final tmp = File('${target.path}.part');
-    await tmp.writeAsBytes(bytes, flush: true);
+  static const _drb1Magic = [0x44, 0x52, 0x42, 0x31];
+
+  static bool _looksLikeDrb1Header(List<int> bytes) =>
+      bytes.length >= 4 && bytes[0] == _drb1Magic[0] && bytes[1] == _drb1Magic[1] && bytes[2] == _drb1Magic[2] && bytes[3] == _drb1Magic[3];
+
+  Future<void> _finalizeBlob(String uuid, File part, File target, int size) async {
     if (target.existsSync()) await target.delete();
-    await tmp.rename(target.path);
+    await part.rename(target.path);
     final pending = await repo.db.customSelect(
       'SELECT id FROM attachments WHERE blob_uuid = ? AND local_state = ? AND is_deleted = 0',
       variables: [d.Variable(uuid), d.Variable('missing')],
@@ -480,7 +577,80 @@ class SyncServer {
       );
       repo.notifyExternalChange();
     }
-    return _json({'ok': true, 'size': bytes.length});
+    // Attach metadata for `received_bytes`.
+    SafeLog.info('Blob uploaded ($size bytes)', name: 'sync');
+  }
+
+  /// Stores an encrypted DRB1 blob. Supports both single-shot PUT and chunked
+  /// uploads with `Content-Range: bytes start-end/total` (1 MB chunks, spec
+  /// 9.3): chunks are appended into `<uuid>.enc.part`, and once every byte has
+  /// arrived the whole file is verified (DRB1 magic + `X-Content-SHA256`) and
+  /// atomically renamed into place.
+  Future<Response> _putBlob(String uuid, Uint8List bytes, {String? expectedSha256, String? contentRange}) async {
+    if (!_uuidPattern.hasMatch(uuid)) return _json({'error': 'bad_uuid'}, status: 400);
+    final dir = repo.blobs.blobsDir;
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    final target = repo.blobs.blobFile(uuid);
+    final tmp = File('${target.path}.part');
+
+    int? rangeStart;
+    int? rangeEnd;
+    int? rangeTotal;
+    if (contentRange != null && contentRange.trim().isNotEmpty) {
+      final m = RegExp(r'^bytes\s+(\d+)-(\d+)/(\d+)$').firstMatch(contentRange.trim());
+      if (m == null) return _json({'error': 'bad_content_range'}, status: 400);
+      rangeStart = int.parse(m.group(1)!);
+      rangeEnd = int.parse(m.group(2)!);
+      rangeTotal = int.parse(m.group(3)!);
+      if (rangeTotal <= 0 || rangeStart > rangeEnd || rangeEnd >= rangeTotal) {
+        return _json({'error': 'bad_content_range'}, status: 400);
+      }
+      if (bytes.length != rangeEnd - rangeStart + 1) {
+        return _json({'error': 'bad_chunk_size'}, status: 400);
+      }
+      var current = tmp.existsSync() ? await tmp.length() : 0;
+      if (rangeStart == 0) {
+        // Restart from the beginning: drop any stale partial file.
+        await tmp.writeAsBytes(bytes, flush: true);
+        current = bytes.length;
+      } else {
+        if (current != rangeStart) {
+          // Gap or stale partial — tell the client where to resume from.
+          return _json({'error': 'bad_range', 'received_bytes': current}, status: 409);
+        }
+        await tmp.writeAsBytes(bytes, mode: FileMode.append, flush: true);
+        current = rangeStart + bytes.length;
+      }
+      if (current < rangeTotal) {
+        return _json({'status': 'partial', 'received_bytes': current, 'total_bytes': rangeTotal});
+      }
+      if (current != rangeTotal) {
+        await tmp.delete();
+        return _json({'error': 'bad_chunk_size'}, status: 400);
+      }
+      final assembled = await tmp.readAsBytes();
+      if (!_looksLikeDrb1Header(assembled) || assembled.length < 21) {
+        await tmp.delete();
+        return _json({'error': 'bad_blob_format'}, status: 400);
+      }
+      if (expectedSha256 != null && expectedSha256.isNotEmpty && sha256.convert(assembled).toString() != expectedSha256) {
+        await tmp.delete();
+        return _json({'error': 'bad_checksum'}, status: 400);
+      }
+      await _finalizeBlob(uuid, tmp, target, assembled.length);
+      return _json({'ok': true, 'status': 'completed', 'received_bytes': assembled.length, 'size': assembled.length});
+    }
+
+    // Single-shot upload.
+    if (!_looksLikeDrb1Header(bytes) || bytes.length < 21) {
+      return _json({'error': 'bad_blob_format'}, status: 400);
+    }
+    if (expectedSha256 != null && expectedSha256.isNotEmpty && sha256.convert(bytes).toString() != expectedSha256) {
+      return _json({'error': 'bad_checksum'}, status: 400);
+    }
+    await tmp.writeAsBytes(bytes, flush: true);
+    await _finalizeBlob(uuid, tmp, target, bytes.length);
+    return _json({'ok': true, 'status': 'completed', 'received_bytes': bytes.length, 'size': bytes.length});
   }
 
   // ---------------------------------------------------------------------------

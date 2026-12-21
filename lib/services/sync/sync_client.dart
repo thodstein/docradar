@@ -3,13 +3,16 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' as d;
 
 import '../../core/crypto/crypto_service.dart';
+import '../../core/calendar/traffic_light_evaluator.dart' show TrafficStatus;
 import '../../core/database/app_database.dart';
 import '../../core/sync/sync_auth.dart';
 import '../../core/sync/sync_merge_engine.dart';
+import '../../core/sync/sync_tls.dart';
 import '../../core/utils/safe_log.dart';
 import '../../data/document_repository.dart';
 
@@ -20,7 +23,9 @@ class SyncClientException implements Exception {
   String toString() => message;
 }
 
-/// Parsed `docradar://pair?h=...&p=...&c=...&k=...&v=...&n=...` QR payload.
+/// Parsed pairing QR payload: either the JSON object from spec 9.2
+/// (`{v, vault_id, ips, port, cert_sha256, token, ...}`) or the legacy
+/// `docradar://pair?h=...&p=...&c=...&k=...&v=...&n=...` URI.
 class PairingLink {
   const PairingLink({
     required this.host,
@@ -29,6 +34,8 @@ class PairingLink {
     required this.publicKeyB64,
     required this.vaultId,
     required this.serverName,
+    this.token = '',
+    this.certSha256 = '',
   });
 
   final String host;
@@ -38,9 +45,39 @@ class PairingLink {
   final String vaultId;
   final String serverName;
 
+  /// 256-bit one-time token from the JSON QR payload (empty for legacy URIs).
+  final String token;
+
+  /// `cert_sha256` fingerprint advertised in the JSON payload (empty if absent).
+  final String certSha256;
+
   static PairingLink? tryParse(String raw) {
     try {
       final trimmed = raw.trim();
+      if (trimmed.isEmpty) return null;
+      if (trimmed.startsWith('{')) {
+        final map = (jsonDecode(trimmed) as Map).cast<String, dynamic>();
+        final vault = (map['vault_id'] ?? '').toString();
+        final portRaw = map['port'];
+        final port = portRaw is int ? portRaw : int.tryParse('$portRaw');
+        final token = (map['token'] ?? '').toString();
+        final code = (map['code'] ?? '').toString();
+        final key = (map['k'] ?? '').toString();
+        final ipsRaw = map['ips'];
+        final ips = ipsRaw is List ? ipsRaw.map((e) => e.toString()).where((e) => e.isNotEmpty).toList() : const <String>[];
+        final host = ips.isNotEmpty ? ips.first : (map['host'] ?? '').toString();
+        if (host.isEmpty || port == null || port <= 0 || vault.isEmpty || key.isEmpty || token.isEmpty || code.isEmpty) return null;
+        return PairingLink(
+          host: host,
+          port: port,
+          code: code,
+          publicKeyB64: key,
+          vaultId: vault,
+          serverName: (map['n'] ?? 'Компьютер').toString(),
+          token: token,
+          certSha256: (map['cert_sha256'] ?? '').toString(),
+        );
+      }
       final uri = Uri.tryParse(trimmed);
       if (uri == null) return null;
       if ((uri.scheme == 'docradar' && uri.host == 'pair') || uri.path.endsWith('/pair')) {
@@ -58,6 +95,7 @@ class PairingLink {
           publicKeyB64: key,
           vaultId: vault,
           serverName: q['n'] ?? 'Компьютер',
+          certSha256: q['f'] ?? '',
         );
       }
       return null;
@@ -69,7 +107,15 @@ class PairingLink {
   String toUriString() => Uri(
         scheme: 'docradar',
         host: 'pair',
-        queryParameters: {'h': host, 'p': '$port', 'c': code, 'k': publicKeyB64, 'v': vaultId, 'n': serverName},
+        queryParameters: {
+          'h': host,
+          'p': '$port',
+          'c': code,
+          'k': publicKeyB64,
+          'v': vaultId,
+          'n': serverName,
+          if (certSha256.isNotEmpty) 'f': certSha256,
+        },
       ).toString();
 }
 
@@ -109,19 +155,25 @@ class PairingClient {
     Duration timeout = const Duration(seconds: 15),
   }) async {
     final kp = await PairCrypto.generateKeyPair();
-    final dio = Dio(BaseOptions(
-      baseUrl: 'http://${link.host}:${link.port}',
+    // HTTPS with strict certificate pinning from the QR payload's cert_sha256.
+    // Legacy URIs carry no fingerprint; the X25519 secret in the QR still
+    // protects the vault key exchange, so first use is allowed only there.
+    final dio = createPinnedDio(
+      host: link.host,
+      port: link.port,
+      pinnedSha256Hex: link.certSha256,
+      allowUnpinned: link.certSha256.isEmpty,
       connectTimeout: timeout,
       receiveTimeout: timeout,
       sendTimeout: timeout,
-      validateStatus: (_) => true,
-    ));
+    );
     Response<dynamic> resp;
     try {
       resp = await dio.post(
         '/api/v1/pair/complete',
         data: jsonEncode({
           'code': link.code,
+          if (link.token.isNotEmpty) 'pairing_token': link.token,
           'client_pub': kp.publicKeyB64,
           'device_id': deviceId,
           'device_name': deviceName,
@@ -130,6 +182,9 @@ class PairingClient {
         options: Options(responseType: ResponseType.plain, contentType: 'application/json'),
       );
     } on DioException catch (e) {
+      if (isCertificateRejection(e)) {
+        throw const SyncClientException('Сертификат компьютера не совпадает с QR-кодом. Соединение отклонено (возможна атака «человек посередине»). Создайте новый QR-код на компьютере.');
+      }
       throw SyncClientException('Не удалось связаться с компьютером ${link.host}:${link.port}. Убедитесь, что оба устройства в одной сети Wi-Fi и синхронизация запущена (${e.type.name}).');
     }
     Map<String, dynamic> data;
@@ -183,6 +238,43 @@ class SyncProgress {
   final String stage;
 }
 
+/// Blob UUIDs of "hot" documents under the hybrid download policy (spec 9.3):
+/// overdue / critical / warning / in-progress documents and any document that
+/// still has open action items. Returns `null` when the view pass fails so
+/// callers can fall back to downloading everything.
+Future<Set<String>?> hotDocumentBlobUuids(VaultRepository repo) async {
+  try {
+    final out = <String>{};
+    final views = await repo.loadAllViews();
+    for (final v in views) {
+      if (v.doc.isDeleted != 0) continue;
+      final hot = v.status == TrafficStatus.overdue ||
+          v.status == TrafficStatus.critical ||
+          v.status == TrafficStatus.warning ||
+          v.status == TrafficStatus.inProgress ||
+          v.actionItems.any((a) => a.status != 'done');
+      if (!hot) continue;
+      for (final a in v.attachments) {
+        out.add(a.blobUuid);
+      }
+    }
+    return out;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Decides whether a missing blob should be downloaded automatically under
+/// [downloadPolicy]: `full` (all), `on_demand` (none) or `hybrid` (hot docs).
+Future<bool Function(String blobUuid)> downloadPolicyFilter(VaultRepository repo, String policy) async {
+  if (policy == 'on_demand') return (_) => false;
+  if (policy == 'hybrid') {
+    final hot = await hotDocumentBlobUuids(repo);
+    if (hot != null) return (uuid) => hot.contains(uuid);
+  }
+  return (_) => true;
+}
+
 class SyncRunResult {
   const SyncRunResult({
     required this.pushedEntries,
@@ -223,19 +315,25 @@ class SyncClient {
   final String vaultId;
   final String vaultKcv;
 
-  Dio _dio(String host, int port) => Dio(BaseOptions(
-        baseUrl: 'http://$host:$port',
-        connectTimeout: const Duration(seconds: 12),
-        receiveTimeout: const Duration(seconds: 90),
-        sendTimeout: const Duration(seconds: 90),
-        validateStatus: (_) => true,
-      ));
+  Dio _dio(String host, int port, String pinnedCertSha256) => createPinnedDio(
+        host: host,
+        port: port,
+        pinnedSha256Hex: pinnedCertSha256,
+      );
 
-  Future<Response<dynamic>> _signed(Dio dio, String method, String path, {List<int> bodyBytes = const [], Map<String, dynamic>? query}) async {
+  static String _requirePin(PairedDevice device) {
+    final pin = device.certFingerprintSha256.trim();
+    if (pin.isEmpty) {
+      throw const SyncClientException('Сертификат устройства не закреплён. Выполните сопряжение заново по новому QR-коду.');
+    }
+    return pin;
+  }
+
+  Future<Response<dynamic>> _signed(Dio dio, String method, String path, {List<int> bodyBytes = const [], Map<String, dynamic>? query, Map<String, String> headers = const {}}) async {
     final ts = DateTime.now().millisecondsSinceEpoch;
     final sig = SyncAuth.sign(syncKey: syncKey, deviceId: repo.deviceId, tsMs: ts, method: method, path: path, body: bodyBytes);
     final options = Options(
-      headers: {'x-docradar-device': repo.deviceId, 'x-docradar-ts': '$ts', 'x-docradar-sig': sig},
+      headers: {'x-docradar-device': repo.deviceId, 'x-docradar-ts': '$ts', 'x-docradar-sig': sig, ...headers},
       responseType: ResponseType.bytes,
       validateStatus: (_) => true,
     );
@@ -281,13 +379,13 @@ class SyncClient {
     }
   }
 
-  Future<SyncRunResult> syncWith(PairedDevice device, {void Function(SyncProgress progress)? onProgress}) async {
+  Future<SyncRunResult> syncWith(PairedDevice device, {void Function(SyncProgress progress)? onProgress, String downloadPolicy = 'hybrid'}) async {
     final host = device.lastKnownIp;
     final port = device.lastKnownPort;
     if (host == null || host.isEmpty || port == null) {
       throw const SyncClientException('Не указан сетевой адрес устройства. Выполните сопряжение заново.');
     }
-    final dio = _dio(host, port);
+    final dio = _dio(host, port, _requirePin(device));
     var pushed = 0;
     var pulled = 0;
     var applied = 0;
@@ -300,6 +398,9 @@ class SyncClient {
     try {
       hsResp = await dio.get<dynamic>('/api/v1/handshake', options: Options(responseType: ResponseType.bytes, validateStatus: (_) => true));
     } on DioException catch (e) {
+      if (isCertificateRejection(e)) {
+        throw const SyncClientException('Сертификат устройства не совпадает с закреплённым отпечатком. Синхронизация остановлена (возможна подмена устройства в сети).');
+      }
       throw SyncClientException('Устройство ${device.deviceName} недоступно по адресу $host:$port (${e.type.name}). Проверьте, что оно включено, в той же сети и синхронизация запущена.');
     }
     if (hsResp.statusCode != 200) {
@@ -375,7 +476,7 @@ class SyncClient {
 
     // 4) Blob queue: upload new local blobs, download missing ones.
     onProgress?.call(const SyncProgress(0.55, 'Синхронизация файлов'));
-    final blobResult = await _syncBlobs(dio, device, onProgress: onProgress);
+    final blobResult = await _syncBlobs(dio, device, onProgress: onProgress, downloadPolicy: downloadPolicy);
     if (blobResult.failed > 0) {
       warning = 'Не удалось перенести файлов: ${blobResult.failed}. Повторите синхронизацию позже.';
     }
@@ -418,12 +519,21 @@ class SyncClient {
     Dio dio,
     PairedDevice device, {
     void Function(SyncProgress progress)? onProgress,
+    String downloadPolicy = 'hybrid',
   }) async {
     final deviceId = device.deviceId;
     final lastSync = device.lastSyncAt ?? 0;
     final atts = await repo.db.select(repo.db.attachments).get();
     final missingLocal = <String>{};
     final availableLocal = <String>{};
+    // Which missing blobs should be pulled automatically under the current
+    // download policy (section 9.3):
+    //  * full      — every missing blob;
+    //  * on_demand — none (loaded when the user opens the document);
+    //  * hybrid    — only attachments of hot documents (overdue/critical/
+    //                warning/in-progress or with open action items); green and
+    //                archived ones stay remote-only until opened.
+    final allowDownload = await downloadPolicyFilter(repo, downloadPolicy);
     for (final att in atts) {
       if (att.isDeleted != 0) continue;
       final exists = repo.blobs.exists(att.blobUuid);
@@ -446,12 +556,14 @@ class SyncClient {
         if (att.localState != 'missing') {
           await (repo.db.update(repo.db.attachments)..where((t) => t.id.equals(att.id))).write(const AttachmentsCompanion(localState: d.Value('missing')));
         }
-        await _enqueue(att.blobUuid, 'download', deviceId, att.sizeBytes);
+        if (allowDownload(att.blobUuid)) {
+          await _enqueue(att.blobUuid, 'download', deviceId, att.sizeBytes);
+        }
       }
     }
     // Remote attachment rows that arrived through the changelog (local_state='missing').
     for (final uuid in missingLocal) {
-      await _enqueue(uuid, 'download', deviceId, 0);
+      if (allowDownload(uuid)) await _enqueue(uuid, 'download', deviceId, 0);
     }
 
     var uploaded = 0;
@@ -473,60 +585,70 @@ class SyncClient {
       }
       try {
         final bytes = await repo.blobs.blobFile(uuid).readAsBytes();
-        final resp = await _signed(dio, 'PUT', '/api/v1/blobs/$uuid', bodyBytes: bytes);
-        if (resp.statusCode == 200) {
-          await _markBlobTask(uuid, 'upload', deviceId, 'done', null);
-          uploaded++;
-        } else {
-          await _markBlobTask(uuid, 'upload', deviceId, 'failed', _errorText(resp), bumpRetry: true);
-          failed++;
+        final digest = sha256.convert(bytes).toString();
+        // Chunked upload (1 MB per PUT with Content-Range, spec 9.3). The
+        // server accumulates chunks in `<uuid>.enc.part`, verifies SHA-256 on
+        // the final chunk and atomically promotes the blob.
+        final chunkSize = 1024 * 1024;
+        var offset = 0;
+        var resetAttempts = 0;
+        while (offset < bytes.length) {
+          final end = (offset + chunkSize < bytes.length ? offset + chunkSize : bytes.length) - 1;
+          final chunk = Uint8List.sublistView(bytes, offset, end + 1);
+          final resp = await _signed(
+            dio,
+            'PUT',
+            '/api/v1/blobs/$uuid',
+            bodyBytes: chunk,
+            headers: {
+              'content-range': 'bytes $offset-$end/${bytes.length}',
+              'x-content-sha256': digest,
+            },
+          );
+          if (resp.statusCode == 200) {
+            final res = _decodeMap(resp.data);
+            final state = (res['status'] ?? '').toString();
+            if (state == 'partial') {
+              final received = (res['received_bytes'] as num?)?.toInt() ?? (end + 1);
+              if (received <= offset) {
+                throw SyncClientException('Сервер не подтвердил приём файла.');
+              }
+              offset = received;
+              continue;
+            }
+            offset = bytes.length;
+            break;
+          }
+          if (resp.statusCode == 409) {
+            // Server has a partial file at a different offset: resume from its
+            // acknowledged position (or restart from zero once).
+            final res = _decodeMap(resp.data);
+            final received = (res['received_bytes'] as num?)?.toInt() ?? 0;
+            resetAttempts++;
+            if (resetAttempts > 2) {
+              throw SyncClientException('Не удалось согласовать докачку файла.');
+            }
+            offset = (received >= 0 && received < bytes.length) ? received : 0;
+            if (received > bytes.length) offset = 0;
+            continue;
+          }
+          throw SyncClientException(_errorText(resp));
         }
+        await _markBlobTask(uuid, 'upload', deviceId, 'done', null);
+        uploaded++;
       } catch (e) {
-        await _markBlobTask(uuid, 'upload', deviceId, 'failed', e.runtimeType.toString(), bumpRetry: true);
+        await _markBlobTask(uuid, 'upload', deviceId, 'failed', e is SyncClientException ? e.message : e.runtimeType.toString(), bumpRetry: true);
         failed++;
       }
     }
 
-    final downloads = await repo.db.customSelect(
-      "SELECT * FROM sync_blob_queue WHERE direction = 'download' AND target_device_id = ? AND status IN ('queued','failed') AND retry_count < 3 ORDER BY priority ASC, updated_at ASC",
-      variables: [d.Variable(deviceId)],
-    ).get();
-    final dir = repo.blobs.blobsDir;
-    if (!dir.existsSync()) dir.createSync(recursive: true);
-    for (var i = 0; i < downloads.length; i++) {
-      final row = downloads[i].data;
-      final uuid = row['blob_uuid'].toString();
-      onProgress?.call(SyncProgress(0.75 + 0.24 * (i + 1) / downloads.length, 'Получение файлов: ${i + 1} из ${downloads.length}'));
-      if (repo.blobs.exists(uuid)) {
-        await _markBlobTask(uuid, 'download', deviceId, 'done', null);
-        await _markAttachmentAvailable(uuid);
-        downloaded++;
-        continue;
-      }
-      try {
-        final resp = await _signed(dio, 'GET', '/api/v1/blobs/$uuid');
-        if (resp.statusCode == 200 && resp.data is List<int>) {
-          final bytes = Uint8List.fromList(resp.data as List<int>);
-          final target = repo.blobs.blobFile(uuid);
-          final tmp = File('${target.path}.part');
-          await tmp.writeAsBytes(bytes, flush: true);
-          if (target.existsSync()) await target.delete();
-          await tmp.rename(target.path);
-          await _markBlobTask(uuid, 'download', deviceId, 'done', null);
-          await _markAttachmentAvailable(uuid);
-          downloaded++;
-        } else if (resp.statusCode == 404) {
-          await _markBlobTask(uuid, 'download', deviceId, 'missing_remote', 'Файл ещё не доставлен на устройство', bumpRetry: true);
-          failed++;
-        } else {
-          await _markBlobTask(uuid, 'download', deviceId, 'failed', _errorText(resp), bumpRetry: true);
-          failed++;
-        }
-      } catch (e) {
-        await _markBlobTask(uuid, 'download', deviceId, 'failed', e.runtimeType.toString(), bumpRetry: true);
-        failed++;
-      }
-    }
+    final dl = await _downloadQueued(
+      dio,
+      deviceId,
+      onProgress: (fraction, stage) => onProgress?.call(SyncProgress(0.75 + 0.24 * fraction, stage)),
+    );
+    downloaded += dl.downloaded;
+    failed += dl.failed;
     if (uploaded + downloaded > 0) {
       try {
         await repo.db.rebuildFts();
@@ -534,6 +656,109 @@ class SyncClient {
       repo.notifyExternalChange();
     }
     return (uploaded: uploaded, downloaded: downloaded, failed: failed);
+  }
+
+
+  Future<({int downloaded, int failed})> _downloadQueued(
+    Dio dio,
+    String deviceId, {
+    String? onlyUuid,
+    void Function(double fraction, String stage)? onProgress,
+  }) async {
+    final downloads = await repo.db.customSelect(
+      onlyUuid == null
+          ? "SELECT * FROM sync_blob_queue WHERE direction = 'download' AND target_device_id = ? AND status IN ('queued','failed') AND retry_count < 3 ORDER BY priority ASC, updated_at ASC"
+          : "SELECT * FROM sync_blob_queue WHERE direction = 'download' AND target_device_id = ? AND blob_uuid = ? AND status IN ('queued','failed') ORDER BY priority ASC, updated_at ASC",
+      variables: [d.Variable(deviceId), if (onlyUuid != null) d.Variable(onlyUuid)],
+    ).get();
+    final dir = repo.blobs.blobsDir;
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    var downloaded = 0;
+    var failed = 0;
+    for (var i = 0; i < downloads.length; i++) {
+      final row = downloads[i].data;
+      final uuid = row['blob_uuid'].toString();
+      onProgress?.call((i + 1) / downloads.length, 'Получение файлов: ${i + 1} из ${downloads.length}');
+      if (repo.blobs.exists(uuid)) {
+        await _markBlobTask(uuid, 'download', deviceId, 'done', null);
+        await _markAttachmentAvailable(uuid);
+        downloaded++;
+        continue;
+      }
+      try {
+        final target = repo.blobs.blobFile(uuid);
+        final part = File('${target.path}.part');
+        var offset = 0;
+        if (part.existsSync()) {
+          try {
+            offset = await part.length();
+          } catch (_) {
+            offset = 0;
+          }
+        }
+        // Resume an interrupted download from the bytes already on disk.
+        final resp = await _signed(
+          dio,
+          'GET',
+          '/api/v1/blobs/$uuid',
+          headers: offset > 0 ? {'Range': 'bytes=$offset-'} : const {},
+        );
+        final data = resp.data is List<int> ? Uint8List.fromList(resp.data as List<int>) : null;
+        final status = resp.statusCode ?? 0;
+        if (status == 404) {
+          await _markBlobTask(uuid, 'download', deviceId, 'missing_remote', 'Файл ещё не доставлен на устройство', bumpRetry: true);
+          failed++;
+          continue;
+        }
+        if (status == 416) {
+          // Stale partial file: drop it and let the next sync restart cleanly.
+          if (part.existsSync()) await part.delete();
+          await _markBlobTask(uuid, 'download', deviceId, 'failed', 'Повторная докачка', bumpRetry: true);
+          failed++;
+          continue;
+        }
+        if (data == null || (status != 200 && status != 206)) {
+          await _markBlobTask(uuid, 'download', deviceId, 'failed', _errorText(resp), bumpRetry: true);
+          failed++;
+          continue;
+        }
+        if (status == 206 && offset > 0) {
+          await part.writeAsBytes(data, mode: FileMode.append, flush: true);
+        } else {
+          // Full body (first attempt, or the server ignored Range).
+          offset = 0;
+          await part.writeAsBytes(data, flush: true);
+        }
+        final assembled = await part.readAsBytes();
+        final totalHeader = resp.headers.value('content-range');
+        int? expectedTotal;
+        if (totalHeader != null) {
+          expectedTotal = int.tryParse(totalHeader.split('/').last.trim());
+        } else if (status == 200) {
+          expectedTotal = int.tryParse(resp.headers.value('content-length') ?? '') ?? data.length;
+        }
+        final expectedSha = resp.headers.value('x-content-sha256');
+        final magicOk = assembled.length >= 21 && assembled[0] == 0x44 && assembled[1] == 0x52 && assembled[2] == 0x42 && assembled[3] == 0x31;
+        final lengthOk = expectedTotal == null || assembled.length == expectedTotal;
+        final hashOk = expectedSha == null || expectedSha.isEmpty || sha256.convert(assembled).toString() == expectedSha;
+        if (!magicOk || !lengthOk || !hashOk) {
+          if (part.existsSync()) await part.delete();
+          await _markBlobTask(uuid, 'download', deviceId, 'failed', 'Проверка SHA-256 не пройдена — докачка с начала', bumpRetry: true);
+          failed++;
+          continue;
+        }
+        if (target.existsSync()) await target.delete();
+        await part.rename(target.path);
+        await _markBlobTask(uuid, 'download', deviceId, 'done', null);
+        await _markAttachmentAvailable(uuid);
+        downloaded++;
+      } catch (e) {
+        // Keep `.part` so the next sync resumes from where it stopped.
+        await _markBlobTask(uuid, 'download', deviceId, 'failed', e.runtimeType.toString(), bumpRetry: true);
+        failed++;
+      }
+    }
+    return (downloaded: downloaded, failed: failed);
   }
 
   Future<void> _markBlobTask(String uuid, String direction, String deviceId, String status, String? error, {bool bumpRetry = false}) async {
@@ -548,6 +773,26 @@ class SyncClient {
       "UPDATE attachments SET local_state = 'available' WHERE blob_uuid = ? AND local_state = 'missing'",
       [blobUuid],
     );
+  }
+
+  /// Downloads one encrypted blob from [device] on demand (used when the
+  /// user opens a remote-only attachment under the on-demand/hybrid policy).
+  Future<bool> downloadSingleBlob(PairedDevice device, String blobUuid, {void Function(SyncProgress progress)? onProgress}) async {
+    final host = device.lastKnownIp;
+    final port = device.lastKnownPort;
+    if (host == null || host.isEmpty || port == null) return false;
+    final dio = _dio(host, port, _requirePin(device));
+    await _enqueue(blobUuid, 'download', device.deviceId, 0);
+    await repo.db.customStatement(
+      "UPDATE sync_blob_queue SET status = 'queued', retry_count = 0, updated_at = ? WHERE blob_uuid = ? AND direction = 'download' AND target_device_id = ?",
+      [DateTime.now().millisecondsSinceEpoch, blobUuid, device.deviceId],
+    );
+    final res = await _downloadQueued(dio, device.deviceId, onlyUuid: blobUuid, onProgress: (f, s) => onProgress?.call(SyncProgress(f, s)));
+    if (res.downloaded > 0) {
+      repo.notifyExternalChange();
+      return true;
+    }
+    return false;
   }
 
   /// Counts queued/failed blob tasks for a device (shown in the sync UI).
@@ -577,6 +822,7 @@ class SyncLiveConnection {
     required int port,
     required String deviceId,
     required List<int> syncKey,
+    String pinnedCertSha256 = '',
     required Future<void> Function() onChanged,
     void Function(bool connected)? onState,
   }) async {
@@ -585,8 +831,13 @@ class SyncLiveConnection {
     final ts = DateTime.now().millisecondsSinceEpoch;
     final sig = SyncAuth.sign(syncKey: syncKey, deviceId: deviceId, tsMs: ts, method: 'GET', path: '/ws', body: const []);
     try {
-      final uri = Uri(scheme: 'ws', host: host, port: port, path: '/ws', queryParameters: {'device': deviceId, 'ts': '$ts', 'sig': sig});
-      final socket = await WebSocket.connect(uri.toString()).timeout(const Duration(seconds: 8));
+      final uri = Uri(scheme: 'wss', host: host, port: port, path: '/ws', queryParameters: {'device': deviceId, 'ts': '$ts', 'sig': sig});
+      final client = createPinnedHttpClient(
+        pinnedSha256Hex: pinnedCertSha256,
+        allowUnpinned: pinnedCertSha256.isEmpty,
+        connectTimeout: const Duration(seconds: 8),
+      );
+      final socket = await WebSocket.connect(uri.toString(), customClient: client).timeout(const Duration(seconds: 8));
       if (_closed) {
         await socket.close();
         return;

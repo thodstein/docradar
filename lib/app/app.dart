@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:go_router/go_router.dart';
 
@@ -34,18 +35,45 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
   GoRouter? _router;
   bool _platformStarted = false;
   bool _deepLinkScheduled = false;
+  DateTime _lastActivity = DateTime.now();
+  Timer? _idleTimer;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _controller.addListener(_onControllerChanged);
+    HardwareKeyboard.instance.addHandler(_onHardwareKey);
+    _idleTimer = Timer.periodic(const Duration(seconds: 20), (_) => _checkIdleLock());
     // ignore: discarded_futures
     _bootstrap();
   }
 
+  bool _onHardwareKey(KeyEvent event) {
+    _markActivity();
+    return false;
+  }
+
+  void _markActivity() {
+    _lastActivity = DateTime.now();
+  }
+
+  /// Locks the vault after the configured inactivity timeout (auto-lock).
+  void _checkIdleLock() {
+    final s = _settingsOrNull();
+    if (s == null || s.autoLockMinutes <= 0) return;
+    if (!_controller.isUnlocked || _controller.onboardingRecoveryKey != null) return;
+    final idle = DateTime.now().difference(_lastActivity);
+    if (idle >= Duration(minutes: s.autoLockMinutes)) {
+      _lastActivity = DateTime.now();
+      unawaited(_controller.lock());
+    }
+  }
+
   @override
   void dispose() {
+    _idleTimer?.cancel();
+    HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_onControllerChanged);
     _router?.dispose();
@@ -78,6 +106,7 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
     try {
       await NotificationService.instance.init(
         onTap: (payload) => _controller.handleDeepLink(payload),
+        onAction: (actionId, payload) => _controller.handleNotificationAction(actionId, payload),
       );
     } catch (_) {}
     unawaited(_controller.init());
@@ -124,16 +153,39 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
   static String? _routeForDeepLink(String raw) {
     final uri = Uri.tryParse(raw.trim());
     if (uri == null || uri.scheme != 'docradar') return null;
-    final seg = uri.pathSegments.where((s) => s.isNotEmpty).toList();
-    if (seg.length >= 2 && seg[0] == 'doc') return '/doc/${Uri.encodeComponent(seg[1])}';
-    if (seg.length >= 2 && seg[0] == 'dossier') return '/dossiers?open=${Uri.encodeComponent(seg[1])}';
-    if (seg.isNotEmpty && seg[0] == 'inbox') return '/inbox';
-    if (seg.isNotEmpty && seg[0] == 'registry') return '/registry';
-    if (seg.isNotEmpty && seg[0] == 'dossiers') return '/dossiers';
-    if (seg.isNotEmpty && seg[0] == 'reports') return '/reports';
-    if (seg.isNotEmpty && seg[0] == 'sync') return '/sync';
-    if (seg.isNotEmpty && seg[0] == 'settings') return '/settings';
-    if (seg.isNotEmpty && seg[0] == 'trash') return '/trash';
+    // `docradar://doc/<id>` parses the entity into `host` and the id into
+    // `pathSegments`, while `docradar:///doc/<id>` keeps both in the path.
+    final seg = <String>[
+      if (uri.host.isNotEmpty) uri.host,
+      ...uri.pathSegments.where((s) => s.isNotEmpty),
+    ];
+    final qp = uri.queryParameters;
+    String route(String path, [Map<String, String> extra = const {}]) {
+      final merged = <String, String>{...extra, ...qp};
+      return merged.isEmpty ? path : Uri(path: path, queryParameters: merged).toString();
+    }
+
+    if (seg.length >= 2 && seg[0] == 'doc') return route('/doc/${seg[1]}');
+    if (seg.length >= 2 && seg[0] == 'dossier') return route('/dossiers', {'open': seg[1]});
+    if (seg.isNotEmpty) {
+      return switch (seg[0]) {
+        'inbox' => route('/inbox'),
+        'registry' => route('/registry'),
+        'dossiers' => route('/dossiers'),
+        'reports' => route('/reports'),
+        'scan' => route('/scan'),
+        'calculator' => route('/calculator'),
+        'templates' => route('/templates'),
+        'duplicates' => route('/duplicates'),
+        'help' => route('/help'),
+        'matrix' => route('/matrix'),
+        'audit' => route('/audit'),
+        'sync' => route('/sync'),
+        'settings' => route('/settings'),
+        'trash' => route('/trash'),
+        _ => '/',
+      };
+    }
     return '/';
   }
 
@@ -157,13 +209,21 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
     GlobalCupertinoLocalizations.delegate,
   ];
 
-  static const _supportedLocales = <Locale>[Locale('ru'), Locale('en')];
+  /// The application UI is Russian-only; Material widgets are localized in
+  /// Russian too so dates, pickers and dialogs never mix languages.
+  static const _supportedLocales = <Locale>[Locale('ru')];
 
   @override
   Widget build(BuildContext context) {
-    return AppScope(
-      controller: _controller,
-      child: Builder(builder: _buildApp),
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => _markActivity(),
+      onPointerMove: (_) => _markActivity(),
+      onPointerSignal: (_) => _markActivity(),
+      child: AppScope(
+        controller: _controller,
+        child: Builder(builder: _buildApp),
+      ),
     );
   }
 

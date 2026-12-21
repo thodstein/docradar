@@ -53,27 +53,50 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async {
           await m.createAll();
           await _createFts();
+          await _createIndexes();
         },
         onUpgrade: (m, from, to) async {
-          // Future versions must add versioned, data-preserving migrations
-          // here (from == 1 -> 2, ...). Never drop user tables.
+          // Versioned, data-preserving migrations. Never drop user tables.
           if (from < 1) {
             await m.createAll();
             await _createFts();
+          }
+          if (from < 2) {
+            // v2: performance indexes from section 10 of the specification.
+            await _createIndexes();
           }
         },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
           await _createFts();
+          await _createIndexes();
         },
       );
+
+  Future<void> _createIndexes() async {
+    const statements = [
+      'CREATE INDEX IF NOT EXISTS idx_docs_workspace_due ON documents(workspace_id, is_deleted, due_date)',
+      'CREATE INDEX IF NOT EXISTS idx_docs_inbox ON documents(is_inbox, is_deleted)',
+      'CREATE INDEX IF NOT EXISTS idx_docs_number_issue ON documents(doc_number, issue_date, is_deleted)',
+      'CREATE INDEX IF NOT EXISTS idx_docs_custody ON documents(custody_status, custody_return_due, is_deleted)',
+      'CREATE INDEX IF NOT EXISTS idx_items_doc ON action_items(document_id, is_deleted, due_date)',
+      'CREATE INDEX IF NOT EXISTS idx_att_doc ON attachments(document_id, is_deleted)',
+      'CREATE INDEX IF NOT EXISTS idx_att_ocr ON attachments(ocr_status)',
+      'CREATE INDEX IF NOT EXISTS idx_att_sha256 ON attachments(sha256_hash, is_deleted)',
+      'CREATE INDEX IF NOT EXISTS idx_dossier_req ON dossier_requirements(dossier_id, is_deleted)',
+      'CREATE INDEX IF NOT EXISTS idx_changelog_hlc ON sync_changelog(hlc_ts)',
+    ];
+    for (final sql in statements) {
+      await customStatement(sql);
+    }
+  }
 
   Future<void> _createFts() async {
     await customStatement('''
@@ -117,7 +140,7 @@ class AppDatabase extends _$AppDatabase {
 
   /// Full-text prefix search over titles, numbers, tags, storage locations,
   /// notes and OCR text. Typically well under 150 ms for 5 000+ documents.
-  Future<List<String>> ftsSearch(String rawQuery, {int limit = 200}) async {
+  Future<List<String>> ftsSearch(String rawQuery, {int limit = 5000}) async {
     final match = _ftsQuery(rawQuery);
     if (match.isEmpty) return const [];
     try {

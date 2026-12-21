@@ -209,6 +209,11 @@ class SyncMergeEngine {
     var conflicts = 0;
     final conflictRows = <Map<String, dynamic>>[];
     var ackHlc = clock?.last ?? '';
+    // Changelog entries are ordered by HLC, so a child row (e.g. audit_log for
+    // `created`) can arrive just before its parent document. Defer foreign-key
+    // checks to commit (callers always wrap this in a transaction) so the
+    // whole batch applies atomically.
+    await db.customStatement('PRAGMA defer_foreign_keys = ON');
 
     for (final entry in entries) {
       if (entry.hlcTs.compareTo(ackHlc) > 0) ackHlc = entry.hlcTs;

@@ -1,12 +1,15 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../app/app_controller.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
+import '../../core/utils/clipboard_guard.dart';
 import '../../services/sync/sync_client.dart';
 import '../widgets/common.dart';
 
@@ -67,6 +70,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     } else {
       setState(() => _localError = controller.errorMessage ?? 'Не удалось создать хранилище.');
     }
+  }
+
+  Future<void> _scanQr() async {
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (ctx) => const _QrPairScannerDialog(),
+    );
+    if (!mounted || raw == null || raw.trim().isEmpty) return;
+    setState(() {
+      _joinCode.text = raw.trim();
+      _localError = null;
+    });
   }
 
   Future<void> _join() async {
@@ -191,6 +206,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           Text('Присоединиться к хранилищу', style: theme.textTheme.titleLarge),
           const SizedBox(height: 6),
           Text('Откройте DocRadar на компьютере → «Синхронизация» → «Подключить устройство» и вставьте ссылку из QR-кода.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.45)),
+          if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: controller.busy ? null : _scanQr,
+              icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+              label: const Text('Сканировать QR-код камерой'),
+            ),
+          ],
           const SizedBox(height: 16),
           TextField(
             controller: _joinCode,
@@ -365,7 +388,7 @@ class _RecoveryKeyStepState extends State<_RecoveryKeyStep> {
                       children: [
                         OutlinedButton.icon(
                           onPressed: () async {
-                            await Clipboard.setData(ClipboardData(text: widget.keyValue));
+                            await ClipboardGuard.copy(widget.keyValue);
                             if (mounted) setState(() => _copied = true);
                           },
                           icon: Icon(_copied ? Icons.check_rounded : Icons.copy_rounded, size: 17),
@@ -379,7 +402,7 @@ class _RecoveryKeyStepState extends State<_RecoveryKeyStep> {
                         OutlinedButton.icon(
                           onPressed: () async {
                             final messenger = ScaffoldMessenger.of(context);
-                            await Clipboard.setData(ClipboardData(text: widget.keyValue));
+                            await ClipboardGuard.copy(widget.keyValue);
                             if (mounted) setState(() => _copied = true);
                             messenger.showSnackBar(const SnackBar(content: Text('Скопировано в буфер. Вставьте ключ в менеджер паролей или надёжное место.')));
                           },
@@ -420,6 +443,83 @@ class _RecoveryKeyStepState extends State<_RecoveryKeyStep> {
                 ),
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Camera QR scanner for the `docradar://pair?...` code shown on the PC.
+/// Closes with the decoded string once a matching barcode is recognised.
+class _QrPairScannerDialog extends StatefulWidget {
+  const _QrPairScannerDialog();
+
+  @override
+  State<_QrPairScannerDialog> createState() => _QrPairScannerDialogState();
+}
+
+class _QrPairScannerDialogState extends State<_QrPairScannerDialog> {
+  final MobileScannerController _controller = MobileScannerController(
+    detectionSpeed: DetectionSpeed.noDuplicates,
+    formats: const [BarcodeFormat.qrCode],
+  );
+  bool _done = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onDetect(BarcodeCapture capture) {
+    if (_done) return;
+    for (final barcode in capture.barcodes) {
+      final raw = barcode.rawValue;
+      if (raw == null || raw.isEmpty) continue;
+      final link = PairingLink.tryParse(raw);
+      if (link == null) continue;
+      _done = true;
+      Navigator.of(context).pop(raw);
+      return;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Сканируйте QR-код с компьютера', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 12),
+              AspectRatio(
+                aspectRatio: 1,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: MobileScanner(controller: _controller, onDetect: _onDetect),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text('Наведите камеру на QR-код из раздела «Синхронизация». Код действует 2 минуты.', textAlign: TextAlign.center, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => _controller.toggleTorch(),
+                    child: const Text('Фонарик'),
+                  ),
+                  const Spacer(),
+                  FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Отмена')),
+                ],
+              ),
+            ],
           ),
         ),
       ),

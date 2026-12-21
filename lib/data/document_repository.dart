@@ -6,6 +6,7 @@ import 'package:drift/drift.dart' as d;
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/calendar/recurrence_rule.dart';
 import '../core/calendar/traffic_light_evaluator.dart';
 import '../core/calendar/workday_calculator.dart';
 import '../core/crypto/blob_store.dart';
@@ -14,6 +15,8 @@ import '../core/database/app_database.dart';
 import '../core/sync/hlc_clock.dart';
 import '../core/utils/dr_date.dart';
 import '../core/utils/safe_log.dart';
+import '../services/pdf_render_service.dart';
+import 'duplicate_models.dart';
 import 'models.dart';
 
 class AttachmentAddResult {
@@ -141,10 +144,20 @@ class VaultRepository extends ChangeNotifier {
   // Internal helpers
   // ---------------------------------------------------------------------------
 
+  /// Tables whose rows carry `field_hlcs_json` and are merged at field level.
+  static const _fieldLevelTables = {'workspaces', 'documents', 'action_items', 'dossiers', 'dossier_requirements'};
+
+  static bool _payloadEqual(Object? a, Object? b) {
+    if (a == null && b == null) return true;
+    if (a is num && b is num) return a == b;
+    return a == b;
+  }
+
   Future<void> _logChange(String entityType, String entityId, {required String table, required List<String> pk, required List<Object?> pkValues, String operation = 'upsert'}) async {
     try {
       final where = pk.map((k) => '$k = ?').join(' AND ');
-      final rows = await db.customSelect('SELECT * FROM $table WHERE $where LIMIT 1', variables: pkValues.map((v) => d.Variable(v)).toList()).get();
+      final vars = pkValues.map((v) => d.Variable(v)).toList();
+      final rows = await db.customSelect('SELECT * FROM $table WHERE $where LIMIT 1', variables: vars).get();
       if (rows.isEmpty) return;
       final payload = <String, dynamic>{};
       rows.first.data.forEach((key, value) {
@@ -156,9 +169,49 @@ class VaultRepository extends ChangeNotifier {
           payload[key] = value;
         }
       });
+      final hlc = _todayClock;
+      payload['hlc_updated_at'] = hlc;
+      String? fieldHlcsJson;
+      if (operation == 'upsert' && _fieldLevelTables.contains(table)) {
+        // Per-field HLCs: compare the new row with the previously logged state
+        // of this entity and bump the HLC only for fields that actually
+        // changed. This is what makes concurrent edits to different fields on
+        // two devices merge silently instead of producing conflicts.
+        Map<String, dynamic>? prev;
+        try {
+          final prevRows = await db.customSelect(
+            'SELECT payload_json FROM sync_changelog WHERE entity_id = ? AND entity_type = ? ORDER BY seq_id DESC LIMIT 1',
+            variables: [d.Variable(entityId), d.Variable(entityType)],
+          ).get();
+          if (prevRows.isNotEmpty) {
+            final decoded = jsonDecode(prevRows.first.data['payload_json'].toString());
+            if (decoded is Map) prev = decoded.cast<String, dynamic>();
+          }
+        } catch (_) {}
+        final fieldHlcs = <String, String>{};
+        try {
+          final raw = payload['field_hlcs_json'];
+          if (raw is String && raw.isNotEmpty) {
+            (jsonDecode(raw) as Map).forEach((k, v) => fieldHlcs[k.toString()] = v.toString());
+          }
+        } catch (_) {}
+        for (final key in payload.keys.toList()) {
+          if (key == 'field_hlcs_json' || key == 'hlc_updated_at' || key == 'origin_device_id' || key == 'updated_at') continue;
+          if (prev == null || !prev.containsKey(key) || !_payloadEqual(prev[key], payload[key])) {
+            fieldHlcs[key] = hlc;
+          }
+        }
+        fieldHlcsJson = jsonEncode(fieldHlcs);
+        payload['field_hlcs_json'] = fieldHlcsJson;
+        await db.customStatement('UPDATE $table SET field_hlcs_json = ?, hlc_updated_at = ? WHERE $where', [fieldHlcsJson, hlc, ...pkValues]);
+      } else {
+        // Keep the row's HLC identical to the changelog HLC so the merge engine
+        // compares the same stamps on both sides.
+        await db.customStatement('UPDATE $table SET hlc_updated_at = ? WHERE $where', [hlc, ...pkValues]);
+      }
       await db.into(db.syncChangelogs).insert(
             SyncChangelogsCompanion.insert(
-              hlcTs: _todayClock,
+              hlcTs: hlc,
               entityType: entityType,
               entityId: entityId,
               operation: operation,
@@ -168,7 +221,7 @@ class VaultRepository extends ChangeNotifier {
             mode: d.InsertMode.insertOrIgnore,
           );
     } catch (e) {
-      SafeLog.warn('Changelog append failed for $entityType', name: 'repo');
+      SafeLog.warn('Changelog append failed for $entityType: ${e.runtimeType}', name: 'repo');
     }
   }
 
@@ -188,6 +241,9 @@ class VaultRepository extends ChangeNotifier {
           originDeviceId: deviceId,
           createdAt: ts,
         ));
+    // audit_log is synced append-only: every comment / event reaches the other
+    // devices as a changelog entry (section 9.4).
+    await _logChange('audit', id, table: 'audit_log', pk: ['id'], pkValues: [id]);
   }
 
   Future<void> _reindex(String docId) async {
@@ -218,9 +274,10 @@ class VaultRepository extends ChangeNotifier {
     if (existing.isNotEmpty) return;
     await createWorkspace('Личное', icon: 'home', colorHex: '#0F766E');
     await createWorkspace('Работа', icon: 'work', colorHex: '#1D4ED8');
+    await createWorkspace('Семья', icon: 'family_restroom', colorHex: '#7C3AED');
   }
 
-  Future<Workspace> createWorkspace(String name, {String? icon, String? colorHex}) async {
+  Future<Workspace> createWorkspace(String name, {String? icon, String? colorHex, bool isPrivate = false}) async {
     final id = _uuid.v4();
     final ts = _nowMs;
     final all = await workspaces(includeDeleted: true);
@@ -230,6 +287,7 @@ class VaultRepository extends ChangeNotifier {
           name: name.trim(),
           icon: d.Value(icon),
           colorHex: d.Value(colorHex),
+          isPrivate: d.Value(isPrivate ? 1 : 0),
           sortOrder: d.Value(all.length),
           hlcUpdatedAt: hlc,
           originDeviceId: deviceId,
@@ -240,12 +298,13 @@ class VaultRepository extends ChangeNotifier {
     return (await (db.select(db.workspaces)..where((t) => t.id.equals(id))).getSingle());
   }
 
-  Future<void> updateWorkspace(String id, {String? name, String? icon, String? colorHex}) async {
+  Future<void> updateWorkspace(String id, {String? name, String? icon, String? colorHex, bool? isPrivate}) async {
     final hlc = _todayClock;
     await (db.update(db.workspaces)..where((t) => t.id.equals(id))).write(WorkspacesCompanion(
           name: name == null ? const d.Value.absent() : d.Value(name.trim()),
           icon: icon == null ? const d.Value.absent() : d.Value(icon),
           colorHex: colorHex == null ? const d.Value.absent() : d.Value(colorHex),
+          isPrivate: isPrivate == null ? const d.Value.absent() : d.Value(isPrivate ? 1 : 0),
           hlcUpdatedAt: d.Value(hlc),
           updatedAt: d.Value(_nowMs),
         ));
@@ -513,6 +572,18 @@ class VaultRepository extends ChangeNotifier {
           updatedAt: d.Value(_nowMs),
         ));
     await setDocumentTags(id, draft.tags, silent: true);
+    final custodyChanged = existing.custodyStatus != draft.custodyStatus ||
+        (existing.custodyHolder ?? '') != draft.custodyHolder.trim() ||
+        existing.custodyGivenAt != (draft.custodyGivenAt == null ? null : dateToMs(draft.custodyGivenAt!)) ||
+        existing.custodyReturnDue != (draft.custodyReturnDue == null ? null : dateToMs(draft.custodyReturnDue!));
+    if (custodyChanged) {
+      await _audit(id, 'custody_changed', payload: {
+        'from': existing.custodyStatus,
+        'to': draft.custodyStatus,
+        'holder': draft.custodyHolder.trim(),
+        'return_due': draft.custodyReturnDue == null ? null : formatIsoDate(draft.custodyReturnDue!),
+      });
+    }
     await _audit(id, 'updated');
     await _logDocument(id);
     await _reindex(id);
@@ -586,12 +657,19 @@ class VaultRepository extends ChangeNotifier {
   /// Permanently removes a document, its attachments, blobs, items and logs.
   Future<void> purgeDocument(String id) async {
     final atts = await (db.select(db.attachments)..where((t) => t.documentId.equals(id))).get();
+    final items = await (db.select(db.actionItems)..where((t) => t.documentId.equals(id))).get();
+    for (final item in items) {
+      await _logChange('action_item', item.id, table: 'action_items', pk: ['id'], pkValues: [item.id], operation: 'delete');
+    }
     for (final att in atts) {
       await _deleteBlobIfUnreferenced(att.blobUuid, excludingAttachmentId: att.id);
       if ((att.thumbBlobUuid ?? '').isNotEmpty) {
         await _deleteBlobIfUnreferenced(att.thumbBlobUuid!, excludingAttachmentId: att.id);
       }
+      await _logChange('attachment', att.id, table: 'attachments', pk: ['id'], pkValues: [att.id], operation: 'delete');
     }
+    // Tombstone so other devices purge their copy of the document too.
+    await _logDocument(id, operation: 'delete');
     await db.removeFromFts(id);
     await (db.delete(db.attachments)..where((t) => t.documentId.equals(id))).go();
     await (db.delete(db.actionItems)..where((t) => t.documentId.equals(id))).go();
@@ -603,7 +681,8 @@ class VaultRepository extends ChangeNotifier {
     _changed();
   }
 
-  Future<int> purgeExpiredTrash({int olderThanDays = 30}) async {
+  /// Permanently removes trashed documents older than 90 days (spec section 6.1).
+  Future<int> purgeExpiredTrash({int olderThanDays = 90}) async {
     final cutoff = _nowMs - olderThanDays * 24 * 3600 * 1000;
     final deleted = await (db.select(db.documents)..where((t) => t.isDeleted.equals(1))).get();
     var removed = 0;
@@ -655,7 +734,7 @@ class VaultRepository extends ChangeNotifier {
       notes: draft.notes,
       tags: draft.tags,
     ));
-    await addLink(sourceDocId: copy.id, targetDocId: id, linkType: 'version');
+    await addLink(sourceDocId: copy.id, targetDocId: id, linkType: 'related');
     return copy;
   }
 
@@ -811,13 +890,19 @@ class VaultRepository extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   static const linkTypeLabels = <String, String>{
+    'response_to': 'Ответ на письмо',
+    'amendment_to': 'Допсоглашение к',
+    'proof_for': 'Подтверждение для',
+    'related': 'Связано с',
     'version': 'Предыдущая версия',
     'replacement': 'Заменяет документ',
     'addendum': 'Дополнение / приложение',
     'response': 'Ответ на письмо',
-    'related': 'Связанный документ',
     'basis': 'Основание',
   };
+
+  /// Link types offered in the UI (section 3.2 of the specification).
+  static const specLinkTypes = ['response_to', 'amendment_to', 'proof_for', 'related'];
 
   Future<DocumentLink> addLink({required String sourceDocId, required String targetDocId, required String linkType}) async {
     if (sourceDocId == targetDocId) throw StateError('Нельзя связать документ сам с собой.');
@@ -950,6 +1035,249 @@ class VaultRepository extends ChangeNotifier {
     _changed();
   }
 
+  /// Restores a soft-deleted action item (used by the «Отменить» snackbar).
+  Future<void> restoreActionItem(String id) async {
+    final item = await (db.select(db.actionItems)..where((t) => t.id.equals(id))).getSingleOrNull();
+    if (item == null) return;
+    final hlc = _todayClock;
+    await (db.update(db.actionItems)..where((t) => t.id.equals(id))).write(ActionItemsCompanion(
+          isDeleted: const d.Value(0),
+          deletedAt: const d.Value(null),
+          hlcUpdatedAt: d.Value(hlc),
+          updatedAt: d.Value(_nowMs),
+        ));
+    await _logChange('action_item', id, table: 'action_items', pk: ['id'], pkValues: [id]);
+    await _logDocument(item.documentId);
+    _changed();
+  }
+
+  /// Bulk add action items from a multi-line paste (section 3.2).
+  Future<List<ActionItem>> addActionItemsBulk(
+    String docId,
+    String raw, {
+    required DateTime defaultDue,
+    String? assignee,
+  }) async {
+    final parsed = parseBulkActionItems(raw);
+    final added = <ActionItem>[];
+    for (final p in parsed) {
+      added.add(await addActionItem(
+        docId,
+        itemNumber: p.itemNumber,
+        description: p.description,
+        assignee: assignee,
+        dueDate: defaultDue,
+      ));
+    }
+    if (added.isNotEmpty) {
+      await _audit(docId, 'comment', payload: {'bulk_items_added': added.length});
+    }
+    return added;
+  }
+
+  /// Extends the deadline of an action item ("Ходатайство о продлении"),
+  /// preserving `original_due_date`, optionally attaching a proof document and
+  /// always recording a `deadline_extended` audit entry.
+  Future<void> extendActionItemDeadline(
+    String id,
+    DateTime newDue, {
+    String? reason,
+    File? proofFile,
+  }) async {
+    final item = await (db.select(db.actionItems)..where((t) => t.id.equals(id))).getSingleOrNull();
+    if (item == null) throw StateError('Пункт предписания не найден.');
+    final oldDue = msToDate(item.dueDate);
+    final hlc = _todayClock;
+    await (db.update(db.actionItems)..where((t) => t.id.equals(id))).write(ActionItemsCompanion(
+          dueDate: d.Value(dateToMs(newDue)),
+          originalDueDate: d.Value(item.originalDueDate ?? item.dueDate),
+          hlcUpdatedAt: d.Value(hlc),
+          updatedAt: d.Value(_nowMs),
+        ));
+    await _logChange('action_item', id, table: 'action_items', pk: ['id'], pkValues: [id]);
+    if (proofFile != null) {
+      final r = await addAttachmentFile(
+        item.documentId,
+        proofFile,
+        role: 'proof',
+        actionItemId: id,
+      );
+      if (r.duplicateAttachment != null && r.duplicateAttachment!.documentId == item.documentId) {
+        await setAttachmentRole(r.duplicateAttachment!.id, 'proof', actionItemId: id);
+      }
+    }
+    await _audit(
+      item.documentId,
+      'deadline_extended',
+      actionItemId: id,
+      payload: {
+        'from': oldDue == null ? null : formatIsoDate(oldDue),
+        'to': formatIsoDate(newDue),
+        'reason': _emptyToNull(reason),
+        if (proofFile != null) 'proof_filename': proofFile.uri.pathSegments.last,
+      },
+    );
+    await _logDocument(item.documentId);
+    _changed();
+  }
+
+  /// Attaches a proof file (акт, фотоотчёт, письмо) to an action item.
+  Future<AttachmentAddResult> addProofToActionItem(String docId, String itemId, File file, {String? filename}) =>
+      addAttachmentFile(docId, file, filename: filename, role: 'proof', actionItemId: itemId);
+
+  /// "Закрыть ответом" for incoming correspondence (section 3.2): stores the
+  /// outgoing number, send method, response and receipt attachments, writes an
+  /// audit entry and marks the card as done.
+  Future<DocumentView> closeCorrespondence(
+    String docId, {
+    required String outgoingNumber,
+    required DateTime sentDate,
+    required String method,
+    String? trackNumber,
+    File? responseFile,
+    File? receiptFile,
+    String? comment,
+  }) async {
+    final view = await loadView(docId);
+    if (view == null) throw StateError('Документ не найден.');
+    await patchDocument(
+      docId,
+      DocumentsCompanion(
+        externalNumber: d.Value(_emptyToNull(outgoingNumber)),
+        statusOverride: const d.Value('done'),
+      ),
+      auditEvent: 'closed',
+      auditPayload: {
+        'outgoing_number': outgoingNumber.trim(),
+        'sent_date': formatIsoDate(sentDate),
+        'method': method,
+        'track_number': _emptyToNull(trackNumber),
+        'comment': _emptyToNull(comment),
+      },
+    );
+    if (responseFile != null) {
+      final r = await addAttachmentFile(docId, responseFile, role: 'response');
+      if (r.duplicateAttachment != null && r.duplicateAttachment!.documentId == docId) {
+        await setAttachmentRole(r.duplicateAttachment!.id, 'response');
+      }
+    }
+    if (receiptFile != null) {
+      final r = await addAttachmentFile(docId, receiptFile, role: 'receipt');
+      if (r.duplicateAttachment != null && r.duplicateAttachment!.documentId == docId) {
+        await setAttachmentRole(r.duplicateAttachment!.id, 'receipt');
+      }
+    }
+    _changed();
+    return (await loadView(docId))!;
+  }
+
+  /// "Выполнено в этом периоде" for recurring cards: attaches an optional
+  /// proof and moves `due_date` to the next RRULE occurrence. When the rule's
+  /// UNTIL has passed the card is marked done.
+  Future<DocumentView> completeRecurring(
+    String docId, {
+    DateTime? completedOn,
+    String? note,
+    File? proofFile,
+  }) async {
+    final view = await loadView(docId);
+    if (view == null) throw StateError('Документ не найден.');
+    final doneOn = dateOnly(completedOn ?? today);
+    final currentDue = msToDate(view.doc.dueDate) ?? doneOn;
+    final rule = RecurrenceRule.parse(view.doc.recurrenceRule);
+    final next = rule.nextOccurrence(currentDue, completedAt: doneOn);
+    await patchDocument(
+      docId,
+      DocumentsCompanion(
+        dueDate: next == null ? const d.Value.absent() : d.Value(dateToMs(next)),
+        statusOverride: next == null ? const d.Value('done') : const d.Value(null),
+      ),
+      auditEvent: 'recurring_done',
+      auditPayload: {
+        'completed_on': formatIsoDate(doneOn),
+        'previous_due': formatIsoDate(currentDue),
+        'next_due': next == null ? null : formatIsoDate(next),
+        'rule': rule.toRRule(),
+        'note': _emptyToNull(note),
+      },
+    );
+    if (proofFile != null) {
+      await addAttachmentFile(docId, proofFile, role: 'proof');
+    }
+    _changed();
+    return (await loadView(docId))!;
+  }
+
+  /// Returns groups of active attachments that share the same SHA-256 hash.
+  /// Used by the Duplicate Finder screen to clean up exact file duplicates
+  /// that arrived via sync or older builds.
+  Future<List<DuplicateFileGroup>> duplicateFileGroups() async {
+    final atts = await (db.select(db.attachments)..where((t) => t.isDeleted.equals(0))).get();
+    final bySha = <String, List<Attachment>>{};
+    for (final a in atts) {
+      if (a.sha256Hash.trim().isEmpty) continue;
+      bySha.putIfAbsent(a.sha256Hash, () => []).add(a);
+    }
+    if (bySha.values.every((g) => g.length < 2)) return const [];
+    final allViews = await loadAllViews();
+    final viewById = {for (final v in allViews) v.id: v};
+    final out = <DuplicateFileGroup>[];
+    for (final entry in bySha.entries) {
+      if (entry.value.length < 2) continue;
+      final views = <String, DocumentView>{};
+      for (final a in entry.value) {
+        final v = viewById[a.documentId];
+        if (v != null) views[v.id] = v;
+      }
+      out.add(DuplicateFileGroup(sha256: entry.key, attachments: [...entry.value], views: views));
+    }
+    out.sort((a, b) => b.attachments.length.compareTo(a.attachments.length));
+    return out;
+  }
+
+  /// Returns groups of active cards that share a non-empty document number
+  /// and (when present) issue date.
+  Future<List<DuplicateCardGroup>> duplicateCardGroups() async {
+    final all = await loadAllViews();
+    final byKey = <String, List<DocumentView>>{};
+    for (final v in all) {
+      if (v.doc.isDeleted != 0 || v.isInbox) continue;
+      final num = (v.doc.docNumber ?? '').trim().toLowerCase().replaceAll('ё', 'е');
+      if (num.isEmpty) continue;
+      final issue = v.doc.issueDate == null ? '' : '${v.doc.issueDate}';
+      final key = '$num|$issue';
+      byKey.putIfAbsent(key, () => []).add(v);
+    }
+    final out = <DuplicateCardGroup>[];
+    for (final entry in byKey.entries) {
+      if (entry.value.length < 2) continue;
+      final list = [...entry.value]..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      out.add(DuplicateCardGroup(key: entry.key, views: list));
+    }
+    out.sort((a, b) => b.views.length.compareTo(a.views.length));
+    return out;
+  }
+
+  /// Logical duplicate detection: same non-empty document number and issue
+  /// date (section 5.3).
+  Future<List<DocumentView>> findLogicalDuplicates({
+    required String docNumber,
+    DateTime? issueDate,
+    String? excludeId,
+  }) async {
+    final number = docNumber.trim().toLowerCase().replaceAll('ё', 'е');
+    if (number.isEmpty) return const [];
+    final all = await loadAllViews();
+    return all.where((v) {
+      if (v.id == excludeId) return false;
+      if (v.doc.isDeleted != 0) return false;
+      final n = (v.doc.docNumber ?? '').trim().toLowerCase().replaceAll('ё', 'е');
+      if (n != number) return false;
+      if (issueDate != null) return v.doc.issueDate == dateToMs(issueDate);
+      return true;
+    }).toList();
+  }
+
   // ---------------------------------------------------------------------------
   // Attachments
   // ---------------------------------------------------------------------------
@@ -985,11 +1313,23 @@ class VaultRepository extends ChangeNotifier {
     var blobUuid = stored.blobUuid;
     var nonce = stored.nonceB64;
     var size = stored.sizeBytes;
+    String? thumbBlobUuid;
     if (reusable.isNotEmpty) {
       blobUuid = reusable.first.blobUuid;
       nonce = reusable.first.nonceB64;
       size = reusable.first.sizeBytes;
+      thumbBlobUuid = reusable.first.thumbBlobUuid;
       await blobs.deleteBlob(stored.blobUuid);
+    }
+    if ((thumbBlobUuid ?? '').isEmpty) {
+      try {
+        final finalMime = mimeType ?? guessMimeType(name);
+        final thumb = await PdfRenderService.thumbnailBytes(source, mimeType: finalMime, filename: name);
+        if (thumb != null) {
+          final storedThumb = await blobs.encryptBytes(thumb, dek);
+          thumbBlobUuid = storedThumb.blobUuid;
+        }
+      } catch (_) {}
     }
     await db.into(db.attachments).insert(AttachmentsCompanion.insert(
           id: id,
@@ -1001,6 +1341,7 @@ class VaultRepository extends ChangeNotifier {
           sizeBytes: size,
           pageCount: d.Value(pageCount),
           blobUuid: blobUuid,
+          thumbBlobUuid: d.Value(thumbBlobUuid),
           nonceB64: nonce,
           sha256Hash: sha,
           sortOrder: d.Value(list.where((a) => a.isDeleted == 0).length),
@@ -1055,11 +1396,14 @@ class VaultRepository extends ChangeNotifier {
           sizeBytes: src.sizeBytes,
           pageCount: d.Value(src.pageCount),
           blobUuid: src.blobUuid,
+          thumbBlobUuid: d.Value(src.thumbBlobUuid),
           nonceB64: src.nonceB64,
           sha256Hash: src.sha256Hash,
           localState: d.Value(src.localState),
           sortOrder: d.Value(list.where((a) => a.isDeleted == 0).length),
-          ocrStatus: d.Value('pending'),
+          ocrStatus: d.Value(src.ocrStatus),
+          ocrQualityScore: d.Value(src.ocrQualityScore),
+          ocrTextGz: d.Value(src.ocrTextGz),
           hlcUpdatedAt: hlc,
           originDeviceId: deviceId,
           createdAt: _nowMs,
@@ -1103,6 +1447,11 @@ class VaultRepository extends ChangeNotifier {
           hlcUpdatedAt: d.Value(hlc),
         ));
     await _deleteBlobIfUnreferenced(att.blobUuid, excludingAttachmentId: attachmentId);
+    final thumb = att.thumbBlobUuid;
+    if (thumb != null && thumb.isNotEmpty) {
+      final refs = await (db.select(db.attachments)..where((t) => t.thumbBlobUuid.equals(thumb) & t.isDeleted.equals(0))).get();
+      if (refs.where((a) => a.id != attachmentId).isEmpty) await blobs.deleteBlob(thumb);
+    }
     await _logChange('attachment', attachmentId, table: 'attachments', pk: ['id'], pkValues: [attachmentId], operation: 'delete');
     await _audit(att.documentId, 'attachment_removed', payload: {'filename': att.originalFilename});
     await _reindex(att.documentId);
@@ -1147,6 +1496,27 @@ class VaultRepository extends ChangeNotifier {
     return rows..sort((a, b) => b.createdAt.compareTo(a.createdAt));
   }
 
+  /// Global activity journal across all documents, newest first.
+  Future<List<AuditEntry>> recentAudit({int limit = 400}) async {
+    final rows = await db.customSelect(
+      'SELECT * FROM audit_log ORDER BY created_at DESC LIMIT ?',
+      variables: [d.Variable(limit)],
+    ).get();
+    return rows.map((r) {
+      final m = r.data;
+      return AuditEntry(
+        id: m['id'].toString(),
+        documentId: m['document_id'].toString(),
+        actionItemId: m['action_item_id']?.toString(),
+        eventType: m['event_type'].toString(),
+        payloadJson: (m['payload_json'] ?? '{}').toString(),
+        hlcUpdatedAt: m['hlc_updated_at'].toString(),
+        originDeviceId: m['origin_device_id'].toString(),
+        createdAt: (m['created_at'] as num?)?.toInt() ?? 0,
+      );
+    }).toList();
+  }
+
   static String auditLabel(String eventType) => switch (eventType) {
         'created' => 'Карточка создана',
         'received' => 'Документ получен (входящий)',
@@ -1158,10 +1528,17 @@ class VaultRepository extends ChangeNotifier {
         'attachment_added' => 'Добавлено вложение',
         'attachment_removed' => 'Удалено вложение',
         'ocr_done' => 'Выполнено распознавание',
+        'ocr_applied' => 'Подставлены данные из OCR',
         'item_added' => 'Добавлен пункт предписания',
         'item_done' => 'Пункт исполнен',
         'item_reopened' => 'Пункт возвращён в работу',
+        'deadline_extended' => 'Продлён срок пункта (ходатайство)',
+        'closed' => 'Закрыто ответом',
+        'recurring_done' => 'Выполнено в периоде, срок сдвинут',
+        'custody_changed' => 'Изменено местонахождение оригинала',
+        'comment' => 'Комментарий',
         'linked' => 'Добавлена связь',
+        'link_removed' => 'Связь удалена',
         'inbox_processed' => 'Разобран входящий',
         'submitted' => 'Оригинал передан',
         'returned' => 'Оригинал возвращён',
@@ -1365,7 +1742,15 @@ class VaultRepository extends ChangeNotifier {
 
   Future<List<SavedPreset>> savedPresets([String? presetType]) async {
     final list = await db.select(db.savedPresets).get();
-    return list.where((p) => p.isDeleted == 0 && (presetType == null || p.presetType == presetType)).toList()
+    return list.where((p) {
+      if (p.isDeleted != 0) return false;
+      if (presetType == null) return true;
+      if (p.presetType == presetType) return true;
+      // Backward compatibility: earlier builds stored registry filters under
+      // preset_type = 'registry' instead of the spec's 'view_filter'.
+      if (presetType == 'view_filter' && p.presetType == 'registry') return true;
+      return false;
+    }).toList()
       ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
   }
 
@@ -1384,6 +1769,28 @@ class VaultRepository extends ChangeNotifier {
     await _logChange('preset', id, table: 'saved_presets', pk: ['id'], pkValues: [id]);
     _changed();
     return (await (db.select(db.savedPresets)..where((t) => t.id.equals(id))).getSingle());
+  }
+
+  /// Appends a free-form comment to a document's append-only audit trail.
+  Future<void> updatePreset(String id, String name, Map<String, dynamic> config) async {
+    final hlc = _todayClock;
+    await (db.update(db.savedPresets)..where((t) => t.id.equals(id))).write(SavedPresetsCompanion(
+      name: d.Value(name.trim()),
+      configJson: d.Value(jsonEncode(config)),
+      hlcUpdatedAt: d.Value(hlc),
+      updatedAt: d.Value(_nowMs),
+    ));
+    await _logChange('preset', id, table: 'saved_presets', pk: ['id'], pkValues: [id]);
+    _changed();
+  }
+
+  Future<void> addComment(String documentId, String text) async {
+    final clean = text.trim();
+    if (clean.isEmpty) throw const FormatException('Комментарий не может быть пустым.');
+    final view = await loadView(documentId);
+    if (view == null) throw StateError('Документ не найден.');
+    await _audit(documentId, 'comment', payload: {'text': clean});
+    _changed();
   }
 
   Future<void> deletePreset(String id) async {
@@ -1443,16 +1850,115 @@ class VaultRepository extends ChangeNotifier {
     return b.toString().toLowerCase().replaceAll('ё', 'е');
   }
 
+  static List<String> _tokenizeQuery(String raw) {
+    final tokens = <String>[];
+    final re = RegExp(r'(?:[A-Za-zА-Яа-яЁё]+:)?(?:"[^"]*"|\S+)');
+    for (final m in re.allMatches(raw.trim())) {
+      tokens.add(m.group(0)!);
+    }
+    return tokens;
+  }
+
+  static TrafficStatus? _parseStatusOp(String value) {
+    final v = value.trim().toLowerCase().replaceAll('ё', 'е');
+    return switch (v) {
+      'overdue' || 'просрочено' || 'просрочен' => TrafficStatus.overdue,
+      'critical' || 'критично' => TrafficStatus.critical,
+      'warning' || 'скоро' => TrafficStatus.warning,
+      'ok' || 'норма' || 'в норме' => TrafficStatus.ok,
+      'in_progress' || 'inprogress' || 'в работе' || 'в_работе' => TrafficStatus.inProgress,
+      'done' || 'исполнено' => TrafficStatus.done,
+      'archived' || 'архив' || 'в архиве' => TrafficStatus.archived,
+      _ => null,
+    };
+  }
+
+  /// Evaluates a `due:<30d` / `due:<=0d` / `due:>7d` / `due:today` expression.
+  static bool _matchesDueExpr(DocumentView v, String expr, DateTime today) {
+    final due = v.effectiveDueDate;
+    if (due == null) return false;
+    final e = expr.trim().toLowerCase();
+    if (e == 'today' || e == 'сегодня') return calendarDaysBetween(today, due) == 0;
+    if (e == 'overdue' || e == 'просрочено') return v.daysLeft < 0;
+    final m = RegExp(r'^(<=|>=|<|>|=)?\s*(-?\d+)\s*(d|д|дн|дней|дня)?$').firstMatch(e);
+    if (m == null) return false;
+    final op = m.group(1) ?? '=';
+    final n = int.parse(m.group(2)!);
+    final days = v.daysLeft;
+    return switch (op) {
+      '<' => days < n,
+      '<=' => days <= n,
+      '>' => days > n,
+      '>=' => days >= n,
+      _ => days == n,
+    };
+  }
+
   Future<List<DocumentView>> filterViews(List<DocumentView> views, DocumentFilter filter) async {
-    final tokens = filter.query.trim().toLowerCase().replaceAll('ё', 'е').split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
-    Set<String>? ftsIds;
-    if (tokens.isNotEmpty) {
-      try {
-        ftsIds = (await db.ftsSearch(filter.query.trim())).toSet();
-      } catch (_) {
-        ftsIds = const {};
+    final rawTokens = _tokenizeQuery(filter.query);
+    final statusOps = <TrafficStatus>{};
+    final ownerOps = <String>[];
+    final tagOps = <String>[];
+    final typeOps = <String>[];
+    final dueOps = <String>[];
+    bool? noProof;
+    final freeTokens = <String>[];
+
+    for (final token in rawTokens) {
+      final idx = token.indexOf(':');
+      final isOperator = idx > 0 && !token.startsWith('"');
+      if (!isOperator) {
+        freeTokens.add(token.replaceAll('"', '').toLowerCase().replaceAll('ё', 'е'));
+        continue;
+      }
+      final key = token.substring(0, idx).toLowerCase();
+      var value = token.substring(idx + 1).trim();
+      if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+        value = value.substring(1, value.length - 1);
+      }
+      switch (key) {
+        case 'status':
+        case 'статус':
+          final s = _parseStatusOp(value);
+          if (s != null) statusOps.add(s);
+          break;
+        case 'owner':
+        case 'владелец':
+          if (value.isNotEmpty) ownerOps.add(value.toLowerCase().replaceAll('ё', 'е'));
+          break;
+        case 'tag':
+        case 'тег':
+          if (value.isNotEmpty) tagOps.add(value.toLowerCase().replaceAll('ё', 'е'));
+          break;
+        case 'type':
+        case 'тип':
+          if (value.isNotEmpty) typeOps.add(value.toLowerCase());
+          break;
+        case 'due':
+        case 'срок':
+          if (value.isNotEmpty) dueOps.add(value);
+          break;
+        case 'noproof':
+        case 'бездоказательств':
+          final v = value.toLowerCase();
+          noProof = v.isEmpty || !(v == 'false' || v == '0' || v == 'no' || v == 'нет');
+          break;
+        default:
+          // Unknown prefix: treat as plain text.
+          freeTokens.add(token.toLowerCase().replaceAll('ё', 'е'));
       }
     }
+
+    final freeQuery = freeTokens.join(' ').trim();
+    Set<String>? ftsIds;
+    if (freeQuery.isNotEmpty) {
+      try {
+        ftsIds = (await db.ftsSearch(freeQuery)).toSet();
+      } catch (_) {
+        ftsIds = null;
+      }
+    }
+    final today = this.today;
     final result = <DocumentView>[];
     for (final v in views) {
       if (v.doc.isDeleted != 0) continue;
@@ -1460,17 +1966,34 @@ class VaultRepository extends ChangeNotifier {
       if (!filter.includeArchived && s == TrafficStatus.archived) continue;
       if (!filter.includeDone && s == TrafficStatus.done) continue;
       if (filter.statuses.isNotEmpty && !filter.statuses.contains(s)) continue;
+      if (statusOps.isNotEmpty && !statusOps.contains(s)) continue;
       if (filter.category != null && (v.doc.category ?? '') != filter.category) continue;
       if (filter.docType != null && v.doc.docType != filter.docType) continue;
+      if (typeOps.isNotEmpty && !typeOps.contains(v.doc.docType.toLowerCase())) continue;
       if (filter.workspaceId != null && v.doc.workspaceId != filter.workspaceId) continue;
       if (filter.owner != null && (v.doc.ownerName ?? '') != filter.owner) continue;
+      if (ownerOps.isNotEmpty) {
+        final owner = (v.doc.ownerName ?? '').toLowerCase().replaceAll('ё', 'е');
+        if (!ownerOps.every(owner.contains)) continue;
+      }
       if (filter.tagId != null && !v.tags.any((t) => t.id == filter.tagId)) continue;
+      if (tagOps.isNotEmpty) {
+        final names = v.tags.map((t) => t.name.toLowerCase().replaceAll('ё', 'е')).toList();
+        if (!tagOps.every(names.contains)) continue;
+      }
+      if (noProof != null) {
+        final hasProof = v.attachments.any((a) => a.role == 'proof' && a.isDeleted == 0);
+        if (noProof && hasProof) continue;
+        if (!noProof && !hasProof) continue;
+      }
+      if (dueOps.isNotEmpty && !dueOps.every((e) => _matchesDueExpr(v, e, today))) continue;
       if (filter.onlyInbox && v.doc.isInbox != 1) continue;
       if (filter.onlyWithDeadline && v.effectiveDueDate == null) continue;
-      if (tokens.isNotEmpty) {
-        if (ftsIds != null && ftsIds.contains(v.id)) continue; // already matched
+      if (freeTokens.isNotEmpty) {
         final hay = searchableText(v);
-        if (!tokens.every(hay.contains)) continue;
+        final ftsMatched = ftsIds != null && ftsIds.contains(v.id);
+        final substringMatched = freeTokens.every(hay.contains);
+        if (!ftsMatched && !substringMatched) continue;
       }
       result.add(v);
     }

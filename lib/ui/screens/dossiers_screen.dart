@@ -10,6 +10,7 @@ import '../../core/database/app_database.dart';
 import '../../data/document_repository.dart';
 import '../../data/models.dart';
 import '../widgets/common.dart';
+import '../widgets/document_files.dart';
 import '../widgets/new_document_dialog.dart';
 
 class DossiersScreen extends StatefulWidget {
@@ -226,6 +227,40 @@ class _DossiersScreenState extends State<DossiersScreen> {
     await _reload();
   }
 
+  Future<void> _buildDossierBundle(DossierMatrix matrix) async {
+    final views = <String, DocumentView>{};
+    for (final row in matrix.rows) {
+      final d = row.document;
+      if (d != null && row.isPresent) views.putIfAbsent(d.id, () => d);
+    }
+    if (views.isEmpty) {
+      showSnack(context, 'В досье нет актуальных документов — привяжите их к требованиям, чтобы собрать пакет.', error: true);
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => BundleExportDialog(docs: views.values.toList(), redactions: const {}, initialMode: 'pdf'),
+    );
+  }
+
+  Future<void> _dossierQr(Dossier dossier, DossierMatrix? matrix) async {
+    final controller = AppScope.read(context);
+    final m = matrix;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => QrLabelDialog(
+        uri: controller.dossierUri(dossier.id),
+        title: dossier.name,
+        subtitle: [
+          'Досье',
+          if (m != null) 'комплектность ${m.requiredPresent}/${m.requiredTotal}',
+          if ((dossier.ownerFilter ?? '').trim().isNotEmpty) dossier.ownerFilter!.trim(),
+        ].join(' · '),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
@@ -261,6 +296,8 @@ class _DossiersScreenState extends State<DossiersScreen> {
               loading: _loadingMatrix && matrix == null,
               onEdit: () => _editDossier(dossier),
               onDelete: () => _deleteDossier(dossier),
+              onBundle: matrix == null ? null : () => _buildDossierBundle(matrix),
+              onQr: () => _dossierQr(dossier, matrix),
               onAddRequirement: () => matrix == null ? null : _editRequirement(matrix),
               onEditRequirement: (row) => matrix == null ? null : _editRequirement(matrix, existing: row.requirement),
               onLink: (row) => matrix == null ? null : _linkDocument(matrix, row),
@@ -449,6 +486,8 @@ class _DossierDetail extends StatelessWidget {
     required this.loading,
     required this.onEdit,
     required this.onDelete,
+    required this.onBundle,
+    required this.onQr,
     required this.onAddRequirement,
     required this.onEditRequirement,
     required this.onLink,
@@ -463,6 +502,8 @@ class _DossierDetail extends StatelessWidget {
   final bool loading;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback? onBundle;
+  final VoidCallback onQr;
   final VoidCallback? onAddRequirement;
   final void Function(DossierRequirementStatus row) onEditRequirement;
   final void Function(DossierRequirementStatus row) onLink;
@@ -494,9 +535,19 @@ class _DossierDetail extends StatelessWidget {
                     if ((dossier.ownerFilter ?? '').trim().isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text('Фильтр владельца: ${dossier.ownerFilter!.trim()}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))),
                   ]),
                 ),
+                IconButton(tooltip: 'QR-этикетка досье', onPressed: onQr, icon: const Icon(Icons.qr_code_2_rounded, size: 20)),
                 IconButton(tooltip: 'Изменить досье', onPressed: onEdit, icon: const Icon(Icons.edit_outlined, size: 20)),
                 IconButton(tooltip: 'Удалить досье', onPressed: onDelete, icon: Icon(Icons.delete_outline_rounded, size: 20, color: theme.colorScheme.error)),
               ]),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonalIcon(
+                  onPressed: onBundle,
+                  icon: const Icon(Icons.folder_zip_outlined, size: 18),
+                  label: const Text('Собрать пакет досье'),
+                ),
+              ),
               const SizedBox(height: 14),
               if (m == null)
                 Padding(

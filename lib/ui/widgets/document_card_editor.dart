@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_controller.dart';
 import '../../app/scope.dart';
+import '../../app/theme.dart';
 import '../../core/templates/template_defaults.dart';
 import '../../core/utils/dr_date.dart';
 import '../../data/models.dart';
@@ -148,11 +149,32 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
       setState(() => _error = 'Количество рабочих дней должно быть числом.');
       return;
     }
+    if (_custodyStatus == 'handed_out' && _custodyHolder.text.trim().isEmpty) {
+      setState(() => _error = 'Укажите, кому выдан оригинал (поле «У кого находится»).');
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
+      final number = _docNumber.text.trim();
+      if (number.isNotEmpty) {
+        final dups = await controller.repo.findLogicalDuplicates(docNumber: number, issueDate: _issueDate, excludeId: widget.view.id);
+        if (dups.isNotEmpty && mounted) {
+          final other = dups.first;
+          final proceed = await confirmAction(
+            context,
+            title: 'Возможный дубликат',
+            message: 'Уже есть документ с номером «$number»${_issueDate != null ? ' и той же датой выдачи' : ''}: «${other.title}»${dups.length > 1 ? ' и ещё ${dups.length - 1}' : ''}. Всё равно сохранить карточку?',
+            confirmLabel: 'Всё равно сохранить',
+          );
+          if (!proceed) {
+            if (mounted) setState(() => _saving = false);
+            return;
+          }
+        }
+      }
       final existing = (await controller.repo.loadView(widget.view.id))?.doc ?? widget.view.doc;
       Map<String, dynamic> cf = {};
       try {
@@ -227,6 +249,9 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
       computedDue = repo.computeDueDate(_issueDate, mode: 'workdays', workdaysCount: workdays);
     }
     final showCustom = _docType == 'standard' || _docType == 'correspondence' || _docType == 'prescription';
+    final weekendWarning = _deadlineMode == 'calendar' ? controller.calendar.weekendWarning(_dueDate) : null;
+    final leadDays = int.tryParse(_leadTime.text.trim()) ?? 0;
+    final submitBy = _dueDate != null && leadDays > 0 && !_isPerpetual ? _dueDate!.subtract(Duration(days: leadDays)) : null;
     return LayoutBuilder(builder: (context, constraints) {
       final w = constraints.maxWidth;
       final twoCols = w >= 700;
@@ -339,7 +364,12 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
                       decoration: const InputDecoration(labelText: 'Рабочих дней с даты выдачи', prefixIcon: Icon(Icons.timelapse_rounded, size: 18)),
                     ),
                   ),
-                cell(_field('Запас времени до срока, дней', _leadTime, Icons.hourglass_empty_rounded, keyboardType: TextInputType.number)),
+                cell(TextField(
+                  controller: _leadTime,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(labelText: 'Запас времени до срока, дней', prefixIcon: Icon(Icons.hourglass_empty_rounded, size: 18)),
+                )),
                 SizedBox(
                   width: half,
                   child: Row(children: [
@@ -358,6 +388,28 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
                     ),
                   ),
                 ),
+                if (submitBy != null)
+                  Container(
+                    width: w,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(color: DocRadarColors.trafficWarning.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12), border: Border.all(color: DocRadarColors.trafficWarning.withValues(alpha: 0.35))),
+                    child: Row(children: [
+                      const Icon(Icons.outbox_outlined, size: 18, color: DocRadarColors.trafficWarning),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text('Подать не позднее: ${formatDateLongRu(submitBy)} (запас времени $leadDays ${pluralRu(leadDays, 'день', 'дня', 'дней')} до срока).', style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700, color: DocRadarColors.trafficWarning))),
+                    ]),
+                  ),
+                if (weekendWarning != null)
+                  Container(
+                    width: w,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(color: DocRadarColors.trafficWarning.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(12)),
+                    child: Row(children: [
+                      const Icon(Icons.weekend_outlined, size: 18, color: DocRadarColors.trafficWarning),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(weekendWarning, style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600))),
+                    ]),
+                  ),
                 if (computedDue != null)
                   Container(
                     width: w,
@@ -410,7 +462,8 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Статус оригинала', prefixIcon: Icon(Icons.flag_outlined, size: 18)),
                   items: const [
-                    DropdownMenuItem(value: 'in_storage', child: Text('В архиве / на хранении')),
+                    DropdownMenuItem(value: 'in_storage', child: Text('На месте (в архиве)')),
+                    DropdownMenuItem(value: 'handed_out', child: Text('Выдан под контроль возврата')),
                     DropdownMenuItem(value: 'on_hand', child: Text('На руках')),
                     DropdownMenuItem(value: 'submitted', child: Text('Передан в орган')),
                     DropdownMenuItem(value: 'returned', child: Text('Возвращён')),

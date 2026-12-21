@@ -99,6 +99,13 @@ class _InboxScreenState extends State<InboxScreen> {
     if (mounted) showSnack(context, 'Документ перенесён в реестр.');
   }
 
+  Future<void> _runPendingOcr() async {
+    final controller = AppScope.read(context);
+    final done = await controller.runPendingOcr();
+    if (!mounted) return;
+    showSnack(context, done > 0 ? 'Распознавание завершено: обработано вложений — $done.' : 'Ожидающих распознавания вложений нет.');
+  }
+
   Future<void> _delete(String docId, String title) async {
     final ok = await confirmAction(context, title: 'Удалить входящий?', message: 'Документ «$title» будет перемещён в корзину. Его можно будет восстановить в течение 30 дней.', confirmLabel: 'В корзину', destructive: true);
     if (!ok || !mounted) return;
@@ -128,7 +135,8 @@ class _InboxScreenState extends State<InboxScreen> {
                     title: 'Входящие',
                     subtitle: 'Загрузите сканы, фото и PDF — DocRadar зашифрует их, проверит дубликаты и распознает реквизиты офлайн.',
                     actions: [
-                      OutlinedButton.icon(onPressed: controller.importing ? null : () => showDialog<void>(context: context, builder: (_) => const _ImportWizardDialog()), icon: const Icon(Icons.table_chart_outlined, size: 18), label: const Text('Импорт таблицы')),
+                      OutlinedButton.icon(onPressed: () => context.go('/scan'), icon: const Icon(Icons.document_scanner_outlined, size: 18), label: const Text('Сканер')),
+                      OutlinedButton.icon(onPressed: controller.importing ? null : () => showDialog<void>(context: context, builder: (_) => const ImportWizardDialog()), icon: const Icon(Icons.table_chart_outlined, size: 18), label: const Text('Импорт таблицы')),
                       OutlinedButton.icon(onPressed: controller.importing ? null : () => _importPicked(toInbox: false), icon: const Icon(Icons.note_add_outlined, size: 18), label: const Text('Сразу в реестр')),
                       FilledButton.icon(onPressed: controller.importing ? null : () => _importPicked(toInbox: true), icon: const Icon(Icons.file_upload_outlined, size: 18), label: Text(controller.importing ? 'Обработка…' : 'Загрузить файлы')),
                     ],
@@ -181,6 +189,14 @@ class _InboxScreenState extends State<InboxScreen> {
                             _infoChip(theme, Icons.document_scanner_outlined, 'Офлайн OCR rus+eng'),
                           ],
                         ),
+                        if (controller.pendingOcrAttachments.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          OutlinedButton.icon(
+                            onPressed: controller.busy ? null : _runPendingOcr,
+                            icon: const Icon(Icons.playlist_play_rounded, size: 17),
+                            label: Text('Распознать ожидающие (${controller.pendingOcrAttachments.length})'),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -447,14 +463,20 @@ class _InboxRow extends StatelessWidget {
 // Import wizard (XLSX / CSV → registry)
 // -----------------------------------------------------------------------------
 
-class _ImportWizardDialog extends StatefulWidget {
-  const _ImportWizardDialog();
-
-  @override
-  State<_ImportWizardDialog> createState() => _ImportWizardDialogState();
+/// Opens the XLSX / CSV import wizard (used from the Inbox and from the
+/// command palette).
+Future<void> showImportWizardDialog(BuildContext context) {
+  return showDialog<void>(context: context, builder: (_) => const ImportWizardDialog());
 }
 
-class _ImportWizardDialogState extends State<_ImportWizardDialog> {
+class ImportWizardDialog extends StatefulWidget {
+  const ImportWizardDialog();
+
+  @override
+  State<ImportWizardDialog> createState() => ImportWizardDialogState();
+}
+
+class ImportWizardDialogState extends State<ImportWizardDialog> {
   String? _fileName;
   ImportTable? _table;
   Map<String, String> _mapping = const {};

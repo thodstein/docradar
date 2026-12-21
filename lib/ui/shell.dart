@@ -1,8 +1,16 @@
+import 'dart:io';
+
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:pasteboard/pasteboard.dart';
+import 'package:path/path.dart' as p;
 
 import '../app/scope.dart';
+import 'widgets/command_palette.dart';
 import 'widgets/common.dart';
+import 'widgets/pickers.dart';
 
 class _NavItem {
   const _NavItem(this.path, this.label, this.icon, {this.selectedIcon});
@@ -18,6 +26,8 @@ const _items = <_NavItem>[
   _NavItem('/inbox', 'Входящие', Icons.inbox_outlined, selectedIcon: Icons.inbox_rounded),
   _NavItem('/dossiers', 'Досье', Icons.rule_folder_outlined, selectedIcon: Icons.rule_folder_rounded),
   _NavItem('/reports', 'Отчёты', Icons.insert_chart_outlined_rounded, selectedIcon: Icons.insert_chart_rounded),
+  _NavItem('/matrix', 'Матрица', Icons.grid_on_outlined, selectedIcon: Icons.grid_on_rounded),
+  _NavItem('/audit', 'Журнал', Icons.history_rounded),
   _NavItem('/sync', 'Синхронизация', Icons.sync_rounded),
   _NavItem('/trash', 'Корзина', Icons.delete_outline_rounded),
   _NavItem('/settings', 'Настройки', Icons.settings_outlined, selectedIcon: Icons.settings_rounded),
@@ -58,7 +68,7 @@ class AppShell extends StatelessWidget {
 
     if (width >= 940) {
       final extended = width >= 1320;
-      return Scaffold(
+      return _withShortcuts(context, Scaffold(
         body: Row(
           children: [
             Container(
@@ -130,17 +140,18 @@ class AppShell extends StatelessWidget {
             ),
           ],
         ),
-      );
+      ));
     }
 
     // Mobile / narrow layout
     const mobileTabs = [0, 1, 2, 3, 4];
     final tabIndex = mobileTabs.contains(index) ? mobileTabs.indexOf(index) : 0;
-    return Scaffold(
+    return _withShortcuts(context, Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
         title: Row(children: [_Brand(extended: true), const Spacer()]),
         actions: [
+          IconButton(tooltip: 'Поиск и команды (Ctrl+K)', onPressed: () => showCommandPalette(context), icon: const Icon(Icons.search_rounded)),
           IconButton(tooltip: 'Синхронизация', onPressed: () => context.go('/sync'), icon: const Icon(Icons.sync_rounded)),
           PopupMenuButton<String>(
             tooltip: 'Ещё',
@@ -153,8 +164,14 @@ class AppShell extends StatelessWidget {
             },
             itemBuilder: (ctx) => const [
               PopupMenuItem(value: '/reports', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.insert_chart_outlined_rounded), title: Text('Отчёты'))),
+              PopupMenuItem(value: '/scan', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.document_scanner_outlined), title: Text('Сканер документов'))),
+              PopupMenuItem(value: '/calculator', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.calculate_outlined), title: Text('Калькулятор сроков'))),
+              PopupMenuItem(value: '/templates', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.bookmarks_outlined), title: Text('Шаблоны карточек'))),
+              PopupMenuItem(value: '/duplicates', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.file_copy_outlined), title: Text('Дубликаты'))),
+              PopupMenuItem(value: '/audit', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.history_rounded), title: Text('Журнал действий'))),
               PopupMenuItem(value: '/trash', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.delete_outline_rounded), title: Text('Корзина'))),
               PopupMenuItem(value: '/settings', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.settings_outlined), title: Text('Настройки'))),
+              PopupMenuItem(value: '/help', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.help_outline_rounded), title: Text('Справка и OCR'))),
               PopupMenuDivider(),
               PopupMenuItem(value: 'lock', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.lock_rounded), title: Text('Заблокировать'))),
             ],
@@ -178,12 +195,184 @@ class AppShell extends StatelessWidget {
             ),
         ],
       ),
-    );
+    ));
   }
+
+  Widget _withShortcuts(BuildContext context, Widget child) => _ShellEnhancements(
+        onPaste: () => _pasteIntoInbox(context),
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.keyK, control: true): () => showCommandPalette(context),
+          },
+          child: child,
+        ),
+      );
 
   Widget _badged(IconData icon, {String? badge, Color? color}) {
     if (badge == null) return Icon(icon);
     return Badge(label: Text(badge), backgroundColor: color, child: Icon(icon));
+  }
+}
+
+/// `Ctrl+V`: pastes files (Explorer) or a screenshot/image from the system
+/// clipboard straight into the encrypted Inbox (spec §6.1).
+Future<void> _pasteIntoInbox(BuildContext context) async {
+  final controller = AppScope.read(context);
+  if (!controller.isUnlocked || controller.importing) return;
+  try {
+    final paths = await Pasteboard.files();
+    final files = paths.where((path) => path.isNotEmpty && File(path).existsSync()).map(File.new).toList();
+    if (files.isNotEmpty) {
+      final res = await controller.importFiles(files, toInbox: true);
+      if (context.mounted) {
+        final ok = res.where((r) => r.status != 'failed').length;
+        showSnack(context, 'Вставлено из буфера: $ok → Входящие');
+      }
+      return;
+    }
+    final bytes = await Pasteboard.image;
+    if (bytes == null || bytes.isEmpty) return;
+    final tmpDir = Directory(p.join(controller.vaultDir.path, 'tmp'));
+    if (!tmpDir.existsSync()) tmpDir.createSync(recursive: true);
+    final file = File(p.join(tmpDir.path, 'paste_${DateTime.now().millisecondsSinceEpoch}.png'));
+    try {
+      await file.writeAsBytes(bytes, flush: true);
+      await controller.importFiles([file], toInbox: true);
+      if (context.mounted) showSnack(context, 'Изображение из буфера обмена добавлено во «Входящие».');
+    } finally {
+      try {
+        if (file.existsSync()) file.deleteSync();
+      } catch (_) {}
+    }
+  } catch (_) {
+    if (context.mounted) showSnack(context, 'Не удалось вставить данные из буфера обмена.', error: true);
+  }
+}
+
+/// Wraps the shell with window-wide drag & drop (files dropped anywhere are
+/// imported into the Inbox) and the `Ctrl+V` paste shortcut. Text fields keep
+/// their native paste because the handler ignores the key while an
+/// [EditableText] has focus.
+class _ShellEnhancements extends StatefulWidget {
+  const _ShellEnhancements({required this.onPaste, required this.child});
+  final Future<void> Function() onPaste;
+  final Widget child;
+
+  @override
+  State<_ShellEnhancements> createState() => _ShellEnhancementsState();
+}
+
+class _ShellEnhancementsState extends State<_ShellEnhancements> {
+  bool _dragging = false;
+  bool _desktop = false;
+
+  @override
+  void initState() {
+    super.initState();
+    try {
+      _desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+    } catch (_) {
+      _desktop = false;
+    }
+  }
+
+  Future<void> _onDrop(DropDoneDetails details) async {
+    setState(() => _dragging = false);
+    final controller = AppScope.read(context);
+    if (!controller.isUnlocked || controller.importing) return;
+    final files = <File>[];
+    final temp = <File>[];
+    Future<void> collect(DropItem item) async {
+      if (item is DropItemDirectory) {
+        for (final child in item.children) {
+          await collect(child);
+        }
+        return;
+      }
+      final path = item.path;
+      if (path.isNotEmpty && File(path).existsSync()) {
+        files.add(File(path));
+      } else {
+        try {
+          final tmp = await writeScratchFile(item.name, await item.readAsBytes());
+          files.add(tmp);
+          temp.add(tmp);
+        } catch (_) {}
+      }
+    }
+
+    try {
+      for (final f in details.files) {
+        await collect(f);
+      }
+      if (files.isEmpty) return;
+      final res = await controller.importFiles(files, toInbox: true);
+      if (mounted) {
+        final ok = res.where((r) => r.status != 'failed').length;
+        showSnack(context, 'Перетащено во «Входящие»: $ok');
+      }
+    } finally {
+      for (final t in temp) {
+        try {
+          if (t.existsSync()) t.deleteSync();
+        } catch (_) {}
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final content = Focus(
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.keyV &&
+            HardwareKeyboard.instance.isControlPressed) {
+          final focused = FocusManager.instance.primaryFocus?.context?.widget;
+          if (focused is EditableText) return KeyEventResult.ignored;
+          widget.onPaste();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Stack(
+        children: [
+          widget.child,
+          if (_dragging)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  color: theme.colorScheme.primary.withValues(alpha: 0.10),
+                  alignment: Alignment.center,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: theme.colorScheme.primary, width: 2),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.download_rounded, color: theme.colorScheme.primary),
+                        const SizedBox(width: 10),
+                        const Text('Отпустите файлы — они попадут во «Входящие» и будут зашифрованы'),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (!_desktop) return content;
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _dragging = true),
+      onDragExited: (_) => setState(() => _dragging = false),
+      onDragDone: _onDrop,
+      child: content,
+    );
   }
 }
 

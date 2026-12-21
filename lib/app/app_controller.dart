@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart' show Hmac, Pbkdf2, SecretKey;
 import 'package:drift/drift.dart' as d;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
@@ -19,12 +21,16 @@ import '../core/crypto/vault_manager.dart';
 import '../core/database/app_database.dart';
 import '../core/ocr/ocr_field_parser.dart';
 import '../core/pdf/bundle_models.dart';
+import '../core/pdf/qr_label_builder.dart';
 import '../core/sync/hlc_clock.dart';
 import '../core/sync/sync_auth.dart';
 import '../core/sync/sync_merge_engine.dart';
 import '../core/templates/template_defaults.dart';
+import '../core/utils/clipboard_guard.dart';
 import '../core/utils/dr_date.dart';
+import '../core/utils/platform_links.dart';
 import '../core/utils/safe_log.dart';
+import '../core/utils/secure_screen.dart';
 import '../data/document_repository.dart';
 import '../data/models.dart';
 import '../features/registry/import_wizard.dart';
@@ -37,7 +43,14 @@ import '../services/pdf_render_service.dart';
 import '../services/report_service.dart';
 import '../features/reports/xlsx_exporter.dart' show ReportDocumentRow;
 import '../services/sync/sync_client.dart';
+import '../services/sync/sync_discovery.dart';
+import '../services/sync/sync_folder_transport.dart';
+import '../services/sync/sync_log.dart';
+import '../services/sync/sync_remote_store.dart';
 import '../services/sync/sync_server.dart';
+import '../services/backup_service.dart' show BackupVerifyResult;
+import '../services/vault_health_service.dart';
+import '../services/watch_folder_service.dart';
 import 'secure_key_store.dart';
 import 'settings.dart';
 
@@ -108,6 +121,7 @@ class AppController extends ChangeNotifier {
   late DeviceIdentity device;
   late OcrService ocr;
   late BackupService backupService;
+  late SyncLogStore syncLog;
   bool ocrEngineAvailable = false;
   bool biometricsAvailable = false;
   bool biometricsEnabled = false;
@@ -138,6 +152,7 @@ class AppController extends ChangeNotifier {
   // Sync state
   SyncServer? syncServer;
   PairingSession? pairingSession;
+  final SyncDiscoveryService _syncDiscovery = SyncDiscoveryService();
   bool liveConnected = false;
   SyncLiveConnection? _live;
   Timer? _liveReconnect;
@@ -147,6 +162,11 @@ class AppController extends ChangeNotifier {
 
   // Import state
   bool importing = false;
+
+  /// Workspaces with `is_private = 1` that were unlocked in this session.
+  /// Kept in memory only; cleared on lock / Panic Lock.
+  final Set<String> _unlockedPrivateWorkspaces = <String>{};
+  Map<String, Map<String, String>> _workspacePins = {};
 
   Timer? _refreshDebounce;
   bool _initialized = false;
@@ -166,6 +186,7 @@ class AppController extends ChangeNotifier {
       settingsFile = File(p.join(appDir.path, 'settings.json'));
       settings = AppSettings.load(settingsFile);
       vaultDir = Directory(p.join(appDir.path, 'vault'));
+      syncLog = SyncLogStore(file: File(p.join(vaultDir.path, 'sync_log.json')));
       calendar = await _loadCalendar();
       templates = await DefaultTemplates.load();
       vault = VaultManager(
@@ -188,12 +209,14 @@ class AppController extends ChangeNotifier {
       biometricsAvailable = await _canUseBiometrics();
       biometricsEnabled = await vault.biometricsEnabled;
       stage = vault.hasVault ? VaultStage.locked : VaultStage.onboarding;
+      unawaited(applyDesktopSettings());
     } catch (e, st) {
       SafeLog.error('App init failed', error: e, stackTrace: st, name: 'app');
       errorMessage = 'Не удалось инициализировать приложение: ${_friendlyError(e)}';
       stage = VaultStage.onboarding;
     }
     _setupSharing();
+    unawaited(PlatformLinks.start(handleDeepLink));
     notifyListeners();
   }
 
@@ -371,6 +394,11 @@ class AppController extends ChangeNotifier {
     busy = value;
     busyLabel = label;
     if (!value) progress = 0;
+    notifyListeners();
+  }
+
+  void requestCancel() {
+    cancelRequested = true;
     notifyListeners();
   }
 
@@ -564,6 +592,13 @@ class AppController extends ChangeNotifier {
     _clock = clock;
     _repo = repository;
     repository.addListener(_onRepoChanged);
+    _workspacePins = _loadWorkspacePins();
+    _unlockedPrivateWorkspaces.clear();
+    try {
+      await reloadTemplates();
+    } catch (_) {
+      templates = await DefaultTemplates.load();
+    }
 
     stage = VaultStage.unlocked;
     await refresh(notify: false);
@@ -573,11 +608,19 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _afterUnlock() async {
+    // Auto-purge trash items older than 90 days (tombstones + orphan blobs).
+    try {
+      final purged = await repo.purgeExpiredTrash();
+      if (purged > 0) await refresh(notify: false);
+    } catch (_) {}
     NotificationService.instance.attachStateDir(appDir);
     await refreshNotifications();
     unawaited(NotificationService.instance.registerBackgroundRefresh());
-    unawaited(DesktopService.instance.setPreventClose(settings.trayEnabled && settings.minimizeToTray));
-    unawaited(DesktopService.instance.registerPanicHotkey(settings.panicHotkeyEnabled));
+    unawaited(applyDesktopSettings());
+    unawaited(DesktopService.instance.updateTrayStatus(unlocked: true, summary: notificationPlan?.urgentSummary));
+    _armWatchFolder();
+    // Scheduled local backup (if auto-backup is on and the interval elapsed).
+    unawaited(runScheduledBackupIfDue());
     // Import files shared into the app while it was locked.
     if (_pendingSharedPaths.isNotEmpty) {
       unawaited(_importSharedPending());
@@ -586,6 +629,49 @@ class AppController extends ChangeNotifier {
     if (!kIsWeb && Platform.isAndroid) {
       unawaited(_autoSyncOnUnlock());
     }
+    // Android: reschedule notifications after reboot when the app is opened.
+    if (!kIsWeb && Platform.isAndroid && settings.notificationsEnabled) {
+      unawaited(NotificationService.instance.registerBackgroundRefresh());
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Watch folder (desktop)
+  // ---------------------------------------------------------------------------
+
+  WatchFolderService? _watchFolder;
+
+  bool get watchFolderActive => _watchFolder?.isRunning ?? false;
+
+  void _armWatchFolder() {
+    _stopWatchFolder();
+    final s = settings;
+    if (!s.watchFolderEnabled || s.watchFolderPath.trim().isEmpty) return;
+    if (kIsWeb || !(Platform.isWindows || Platform.isLinux || Platform.isMacOS)) return;
+    final svc = WatchFolderService();
+    _watchFolder = svc;
+    unawaited(svc.start(
+      folderPath: s.watchFolderPath.trim(),
+      action: s.watchFolderAction,
+      onFile: (file) async {
+        if (!isUnlocked || busy || importing) return false;
+        try {
+          final results = await importFiles([file], toInbox: true);
+          // 'imported' and 'duplicate' both mean the file is already known to
+          // the vault: the source can be safely moved / deleted.
+          return results.any((r) => r.status == 'imported' || r.status == 'duplicate');
+        } catch (e) {
+          SafeLog.warn('Watch folder import failed: ${e.runtimeType}', name: 'watch');
+          return false;
+        }
+      },
+    ));
+  }
+
+  void _stopWatchFolder() {
+    final svc = _watchFolder;
+    _watchFolder = null;
+    if (svc != null) unawaited(svc.stop());
   }
 
   Future<void> _autoSyncOnUnlock() async {
@@ -599,8 +685,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> _closeVault({bool wipeTemp = true}) async {
     _refreshDebounce?.cancel();
+    _stopWatchFolder();
     _pendingSharedPaths = [];
     _scrubSharedTmp();
+    await ClipboardGuard.clearIfAppCopied();
     await (_live?.close());
     _live = null;
     _liveReconnect?.cancel();
@@ -608,6 +696,7 @@ class AppController extends ChangeNotifier {
     await syncServer?.stop();
     syncServer = null;
     pairingSession = null;
+    unawaited(_syncDiscovery.stopBroadcast());
     liveConnected = false;
     final repository = _repo;
     if (repository != null) {
@@ -627,6 +716,8 @@ class AppController extends ChangeNotifier {
     db = null;
     blobs = null;
     onboardingRecoveryKey = null;
+    _unlockedPrivateWorkspaces.clear();
+    _workspacePins = {};
     if (wipeTemp) {
       await DatabaseKillSwitch.scrubVaultTemp(vaultDir);
     }
@@ -641,6 +732,7 @@ class AppController extends ChangeNotifier {
     stage = VaultStage.locked;
     errorMessage = null;
     notifyListeners();
+    unawaited(DesktopService.instance.updateTrayStatus(unlocked: false));
   }
 
   /// Panic Lock: immediately wipes keys, closes DB and network listeners,
@@ -653,10 +745,14 @@ class AppController extends ChangeNotifier {
     try {
       await DatabaseKillSwitch.scrubVaultTemp(vaultDir);
     } catch (_) {}
+    try {
+      await ClipboardGuard.clearIfAppCopied();
+    } catch (_) {}
     vault.lock();
     stage = VaultStage.locked;
     errorMessage = null;
     notifyListeners();
+    unawaited(DesktopService.instance.updateTrayStatus(unlocked: false));
     await DesktopService.instance.panicHide();
   }
 
@@ -704,14 +800,152 @@ class AppController extends ChangeNotifier {
 
   DocumentView? viewById(String id) {
     for (final v in views) {
-      if (v.id == id) return v;
+      if (v.id == id && _viewVisible(v)) return v;
     }
     return null;
   }
 
-  List<DocumentView> get inboxViews => views.where((v) => v.isInbox && v.doc.isDeleted == 0).toList();
-  List<DocumentView> get trashedViews => views.where((v) => v.doc.isDeleted != 0).toList();
-  List<DocumentView> get activeViews => views.where((v) => v.doc.isDeleted == 0 && !v.isInbox).toList();
+  /// All non-deleted, non-inbox documents in visible (unlocked) workspaces.
+  List<DocumentView> get activeViews =>
+      views.where((v) => v.doc.isDeleted == 0 && !v.isInbox && _viewVisible(v)).toList();
+
+  List<DocumentView> get inboxViews =>
+      views.where((v) => v.isInbox && v.doc.isDeleted == 0 && _viewVisible(v)).toList();
+
+  List<DocumentView> get trashedViews =>
+      views.where((v) => v.doc.isDeleted != 0 && _viewVisible(v)).toList();
+
+  bool _viewVisible(DocumentView v) => !isWorkspaceLocked(v.workspace);
+
+  /// Non-deleted documents (registry + inbox) in visible, unlocked workspaces.
+  List<DocumentView> get visibleViews =>
+      views.where((v) => v.doc.isDeleted == 0 && _viewVisible(v)).toList();
+
+  bool isWorkspaceUnlocked(String workspaceId) => _unlockedPrivateWorkspaces.contains(workspaceId);
+  bool isWorkspaceLocked(Workspace w) => w.isPrivate == 1 && !isWorkspaceUnlocked(w.id);
+  bool hasWorkspacePin(String workspaceId) => _workspacePins.containsKey(workspaceId);
+
+  /// Private workspaces currently hidden behind a PIN/biometric gate.
+  List<Workspace> get lockedPrivateWorkspaces => workspaces.where(isWorkspaceLocked).toList();
+
+  /// Documents that live in locked private workspaces (never shown in lists).
+  List<DocumentView> get hiddenPrivateViews => views.where((v) => v.doc.isDeleted == 0 && !_viewVisible(v)).toList();
+
+  // ---------------------------------------------------------------------------
+  // Private workspaces (PIN / biometrics)
+  // ---------------------------------------------------------------------------
+
+  File get _workspacePinsFile => File(p.join(vaultDir.path, 'private_workspaces.json'));
+
+  Map<String, Map<String, String>> _loadWorkspacePins() {
+    try {
+      final f = _workspacePinsFile;
+      if (!f.existsSync()) return {};
+      final decoded = jsonDecode(f.readAsStringSync());
+      if (decoded is! Map) return {};
+      final out = <String, Map<String, String>>{};
+      decoded.forEach((k, v) {
+        if (v is Map && v['salt'] != null && v['hash'] != null) {
+          out[k.toString()] = {'salt': v['salt'].toString(), 'hash': v['hash'].toString()};
+        }
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _saveWorkspacePins() async {
+    try {
+      await _workspacePinsFile.writeAsString(jsonEncode(_workspacePins), flush: true);
+    } catch (_) {}
+  }
+
+  static Future<String> _derivePinHash(String pin, List<int> salt) async {
+    final pbkdf2 = Pbkdf2(macAlgorithm: Hmac.sha256(), iterations: 120000, bits: 256);
+    final key = await pbkdf2.deriveKey(secretKey: SecretKey(utf8.encode(pin)), nonce: salt);
+    final bytes = await key.extractBytes();
+    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  static List<int> _decodeBase64(String raw) => base64Decode(raw);
+
+  /// Sets or replaces the device-local PIN for a private workspace. Only a
+  /// salted PBKDF2 hash is stored (`vault/private_workspaces.json`), never the
+  /// PIN itself, and the PIN is not synced between devices.
+  Future<void> setWorkspacePin(String workspaceId, String pin) async {
+    final value = pin.trim();
+    if (value.length < 4) throw StateError('PIN-код должен содержать не менее 4 символов.');
+    final salt = List<int>.generate(16, (_) => Random.secure().nextInt(256));
+    final saltB64 = base64Encode(salt);
+    final hash = await _derivePinHash(value, salt);
+    _workspacePins[workspaceId] = {'salt': saltB64, 'hash': hash};
+    await _saveWorkspacePins();
+    notifyListeners();
+  }
+
+  Future<void> clearWorkspacePin(String workspaceId) async {
+    _workspacePins.remove(workspaceId);
+    await _saveWorkspacePins();
+    notifyListeners();
+  }
+
+  /// Turns the private flag on/off. When enabling, a non-empty [pin] is hashed
+  /// and stored; without a PIN biometrics must be enabled.
+  Future<void> setWorkspacePrivacy(Workspace workspace, {required bool isPrivate, String? pin}) async {
+    final trimmed = pin?.trim() ?? '';
+    if (isPrivate) {
+      if (trimmed.isNotEmpty) {
+        await setWorkspacePin(workspace.id, trimmed);
+      } else if (!_workspacePins.containsKey(workspace.id) && !biometricsEnabled) {
+        throw StateError('Задайте PIN-код для приватного пространства (не короче 4 символов) или включите биометрию.');
+      }
+      await repo.updateWorkspace(workspace.id, isPrivate: true);
+      _unlockedPrivateWorkspaces.remove(workspace.id);
+    } else {
+      await repo.updateWorkspace(workspace.id, isPrivate: false);
+      _workspacePins.remove(workspace.id);
+      await _saveWorkspacePins();
+      _unlockedPrivateWorkspaces.remove(workspace.id);
+    }
+    await refresh();
+  }
+
+  /// Unlocks a private workspace for the current session. Returns an error
+  /// message on failure or `null` on success.
+  Future<String?> unlockPrivateWorkspace(String workspaceId, {String? pin}) async {
+    final record = _workspacePins[workspaceId];
+    if (record != null) {
+      final value = pin?.trim() ?? '';
+      if (value.isEmpty) return 'Введите PIN-код пространства.';
+      try {
+        final hash = await _derivePinHash(value, _decodeBase64(record['salt']!));
+        if (hash != record['hash']) return 'Неверный PIN-код.';
+      } catch (_) {
+        return 'Не удалось проверить PIN-код.';
+      }
+    } else {
+      if (!biometricsEnabled) {
+        return 'Для этого пространства не задан PIN-код. Задайте его в настройках.';
+      }
+      if (!biometricsAvailable) return 'Биометрия недоступна на этом устройстве — задайте PIN-код в настройках.';
+      final ok = await _promptBiometrics('Подтвердите личность, чтобы открыть приватное пространство');
+      if (!ok) return 'Биометрическая проверка не пройдена.';
+    }
+    _unlockedPrivateWorkspaces.add(workspaceId);
+    notifyListeners();
+    return null;
+  }
+
+  void lockPrivateWorkspace(String workspaceId) {
+    _unlockedPrivateWorkspaces.remove(workspaceId);
+    notifyListeners();
+  }
+
+  void lockAllPrivateWorkspaces() {
+    _unlockedPrivateWorkspaces.clear();
+    notifyListeners();
+  }
 
   List<Attachment> attachmentsFor(String docId) =>
       _allAttachments.where((a) => a.documentId == docId && a.isDeleted == 0).toList()
@@ -740,13 +974,25 @@ class AppController extends ChangeNotifier {
     if (q.isEmpty) return const [];
     final tokens = q.split(RegExp(r'\s+'));
     final out = <DocumentView>[];
-    for (final v in views) {
-      if (v.doc.isDeleted != 0) continue;
-      final hay = '${v.title} ${v.doc.docNumber ?? ''} ${v.doc.ownerName ?? ''} ${v.doc.issuer ?? ''} ${v.tagsLine}'.toLowerCase();
+    for (final v in visibleViews) {
+      if (v.doc.isDeleted != 0 || v.isInbox) continue;
+      final hay = '${v.title} ${v.doc.docNumber ?? ''} ${v.doc.ownerName ?? ''} ${v.doc.issuer ?? ''} ${v.doc.physicalLocation ?? ''} ${v.tagsLine}'.toLowerCase().replaceAll('ё', 'е');
       if (tokens.every(hay.contains)) out.add(v);
       if (out.length >= limit) break;
     }
     return out;
+  }
+
+  /// Operator-aware full-text search (`status:`, `owner:`, `tag:`, `noproof:`,
+  /// `due:<30d`, FTS over OCR text) used by the command palette and registry.
+  Future<List<DocumentView>> runSearch(String query, {int limit = 30}) async {
+    final repository = _repo;
+    if (repository == null) return const [];
+    final filtered = await repository.filterViews(
+      visibleViews.where((v) => v.isInbox == false).toList(),
+      DocumentFilter(query: query, includeDone: true, includeArchived: true),
+    );
+    return filtered.where((v) => v.doc.isDeleted == 0).take(limit).toList();
   }
 
   // ---------------------------------------------------------------------------
@@ -757,12 +1003,15 @@ class AppController extends ChangeNotifier {
     mutate(settings);
     await settings.save(settingsFile);
     notifyListeners();
+    unawaited(applyDesktopSettings());
+    if (isUnlocked) _armWatchFolder();
     if (reschedule) {
       await refreshNotifications();
     }
   }
 
   Future<void> applyDesktopSettings() async {
+    unawaited(SecureScreen.setEnabled(settings.secureScreen));
     final desktop = DesktopService.instance;
     if (!desktop.isDesktop) return;
     await desktop.setTrayEnabled(settings.trayEnabled);
@@ -784,12 +1033,15 @@ class AppController extends ChangeNotifier {
   Future<void> refreshNotifications() async {
     if (!isUnlocked) return;
     final plan = NotificationService.buildPlan(
-      views,
+      visibleViews,
       now: DateTime.now(),
       reminderDaysBefore: settings.reminderDaysBefore,
       digestEnabled: settings.dailyDigestEnabled,
       digestHour: settings.digestHour,
       digestMinute: settings.digestMinute,
+      quietHoursEnabled: settings.quietHoursEnabled,
+      quietStartHour: settings.quietStartHour,
+      quietEndHour: settings.quietEndHour,
     );
     notificationPlan = plan;
     try {
@@ -807,6 +1059,27 @@ class AppController extends ChangeNotifier {
   Future<void> sendTestNotification() async {
     await NotificationService.instance.requestPermissions();
     await NotificationService.instance.showTest();
+  }
+
+  /// Handles Android inline notification actions (`snooze`, `in_work`).
+  Future<void> handleNotificationAction(String actionId, String? payload) async {
+    if (actionId == 'snooze') {
+      await NotificationService.instance.snooze(payload);
+      return;
+    }
+    if (actionId == 'in_work' && payload != null && payload.startsWith('docradar://doc/')) {
+      if (!isUnlocked) {
+        _pendingDeepLink = payload;
+        return;
+      }
+      final id = payload.substring('docradar://doc/'.length).split('?').first;
+      final repo = _repo;
+      if (repo == null) return;
+      try {
+        await repo.markinWork(id);
+        await refresh();
+      } catch (_) {}
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -923,6 +1196,7 @@ class AppController extends ChangeNotifier {
           busyLabel = '${pr.stage} · $name';
           notifyListeners();
         },
+        isCancelled: () => cancelRequested,
       );
       final pageCount = outcome.pageCount > 0 ? outcome.pageCount : (PdfRenderService.isImageMime(mime, name) ? 1 : await PdfRenderService.pdfPageCount(await file.readAsBytes()));
       await repository.updateAttachmentOcr(
@@ -948,6 +1222,7 @@ class AppController extends ChangeNotifier {
       OcrStatus.empty => 'Текст не обнаружен — заполните поля вручную.',
       OcrStatus.engineUnavailable => outcome?.engineMessage ?? 'Движок OCR недоступен на этом устройстве.',
       OcrStatus.failed => outcome?.engineMessage ?? 'Не удалось распознать файл.',
+      OcrStatus.cancelled => 'Распознавание отменено.',
       null => 'Файл сохранён в зашифрованном виде.',
     };
     return ImportItemResult(
@@ -1031,7 +1306,20 @@ class AppController extends ChangeNotifier {
     File? tmp;
     try {
       tmp = await repository.blobs.decryptToTemp(att.blobUuid, repository.dek, filename: att.originalFilename, expectedSha256: att.sha256Hash);
-      final outcome = await ocr.recognizeFile(tmp, filename: att.originalFilename, mimeType: att.mimeType);
+      final outcome = await ocr.recognizeFile(
+        tmp,
+        filename: att.originalFilename,
+        mimeType: att.mimeType,
+        onProgress: (pr) {
+          progress = pr.fraction;
+          busyLabel = '${pr.stage} · ${att.originalFilename}';
+          notifyListeners();
+        },
+        isCancelled: () => cancelRequested,
+      );
+      if (outcome.status == OcrStatus.cancelled) {
+        return OcrJobOutcome(outcome: outcome, suggestions: null);
+      }
       final pageCount = outcome.pageCount > 0 ? outcome.pageCount : att.pageCount;
       await repository.updateAttachmentOcr(
         att.id,
@@ -1064,6 +1352,164 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       return '';
     }
+  }
+
+  /// Attachments whose OCR has not completed yet (pending, failed or
+  /// cancelled) and whose encrypted blob is available locally.
+  List<Attachment> get pendingOcrAttachments => _allAttachments
+      .where((a) => a.isDeleted == 0 && a.localState == 'available' && const {'pending', 'failed', 'cancelled'}.contains(a.ocrStatus))
+      .toList();
+
+  /// Sequential background OCR pass over all [pendingOcrAttachments].
+  /// Returns the number of processed attachments; respects [cancelRequested].
+  Future<int> runPendingOcr() async {
+    if (!isUnlocked || busy) return 0;
+    final pending = pendingOcrAttachments;
+    if (pending.isEmpty) return 0;
+    cancelRequested = false;
+    _setBusy(true, 'Распознавание: 0 из ${pending.length}');
+    var done = 0;
+    try {
+      for (var i = 0; i < pending.length; i++) {
+        if (cancelRequested) break;
+        busyLabel = 'Распознавание: ${i + 1} из ${pending.length} · ${pending[i].originalFilename}';
+        progress = i / pending.length;
+        notifyListeners();
+        final outcome = await runOcrForAttachment(pending[i].id);
+        if (outcome != null) done++;
+        progress = (i + 1) / pending.length;
+        notifyListeners();
+      }
+      await refresh();
+      return done;
+    } finally {
+      _setBusy(false);
+      notifyListeners();
+    }
+  }
+
+  /// Returns a human-readable description of the active OCR engine backend.
+  Future<String> ocrEngineDescription() async {
+    try {
+      return await ocr.describeEngine();
+    } catch (_) {
+      return ocrEngineAvailable ? 'OCR доступен' : 'OCR недоступен';
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Card templates (bundled 12 + user templates in saved_presets)
+  // ---------------------------------------------------------------------------
+
+  Future<void> reloadTemplates() async {
+    final bundled = await DefaultTemplates.load();
+    final custom = <CardTemplate>[];
+    final r = _repo;
+    if (r != null) {
+      try {
+        final presets = await r.savedPresets('card_template');
+        for (final preset in presets) {
+          try {
+            final config = (jsonDecode(preset.configJson) as Map).cast<String, dynamic>();
+            config['id'] = preset.id;
+            config['name'] = preset.name;
+            custom.add(CardTemplate.fromJson(config));
+          } catch (_) {}
+        }
+      } catch (_) {}
+    }
+    templates = [...bundled, ...custom];
+  }
+
+  /// Creates or updates a custom card template stored as a synced
+  /// `saved_presets` row (`preset_type = 'card_template'`).
+  Future<CardTemplate> saveCardTemplate({
+    String? id,
+    required String name,
+    required String docType,
+    required String category,
+    required String titleHint,
+    String icon = 'description',
+    int defaultLeadTimeDays = 0,
+    List<int> defaultBufferDays = const [60, 30, 7, 1],
+    double? estimatedCost,
+    String? recurrenceRule,
+    String keyword = '',
+  }) async {
+    final repository = repo;
+    final cleanName = name.trim().isEmpty ? 'Мой шаблон' : name.trim();
+    final cleanCategory = category.trim().isEmpty ? 'Прочее' : category.trim();
+    final cleanHint = titleHint.trim().isEmpty ? cleanName : titleHint.trim();
+    CardTemplate build(String templateId) => CardTemplate(
+          id: templateId,
+          name: cleanName,
+          icon: icon.trim().isEmpty ? 'description' : icon.trim(),
+          docType: docType,
+          category: cleanCategory,
+          titleHint: cleanHint,
+          defaultLeadTimeDays: defaultLeadTimeDays.clamp(0, 3650),
+          defaultBufferDays: defaultBufferDays.isEmpty ? const [60, 30, 7, 1] : defaultBufferDays,
+          estimatedCost: estimatedCost == null || estimatedCost < 0 ? null : estimatedCost,
+          recurrenceRule: (recurrenceRule ?? '').trim().isEmpty ? null : recurrenceRule!.trim(),
+          keyword: keyword.trim(),
+        );
+    CardTemplate saved;
+    if (id == null || id.isEmpty) {
+      final preset = await repository.savePreset('card_template', cleanName, const {});
+      saved = build(preset.id);
+      await repository.updatePreset(preset.id, cleanName, saved.toJson());
+    } else {
+      if (id.startsWith('tpl_')) throw StateError('Встроенный шаблон нельзя изменить — создайте пользовательский.');
+      saved = build(id);
+      await repository.updatePreset(id, cleanName, saved.toJson());
+    }
+    await reloadTemplates();
+    notifyListeners();
+    return saved;
+  }
+
+  Future<void> deleteCardTemplate(String id) async {
+    if (id.startsWith('tpl_')) return;
+    await repo.deletePreset(id);
+    await reloadTemplates();
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Comments, pending OCR, backups verification
+  // ---------------------------------------------------------------------------
+
+  Future<void> addDocumentComment(String docId, String text) async {
+    await repo.addComment(docId, text);
+    await refresh();
+  }
+
+  /// Verifies every local `.drbackup` in `<vault>/backups` against the current
+  /// vault DEK (header KCV + manifest SHA-256 checksums). Never modifies the
+  /// backups; scratch directories are removed in `finally`.
+  Future<List<BackupVerifyResult>> verifyLocalBackups() async {
+    if (!isUnlocked) return const [];
+    final dir = Directory(p.join(vaultDir.path, 'backups'));
+    if (!dir.existsSync()) return const [];
+    final files = dir.listSync().whereType<File>().where((f) => f.path.toLowerCase().endsWith('.drbackup')).toList()
+      ..sort((a, b) => b.path.compareTo(a.path));
+    final out = <BackupVerifyResult>[];
+    for (final f in files) {
+      final work = Directory(p.join(vaultDir.path, 'tmp', 'verify_${DateTime.now().microsecondsSinceEpoch}_${out.length}'));
+      try {
+        final result = await backupService.verifyLocalBackup(backup: f, dek: vault.dek, workDir: work);
+        out.add(result);
+      } on BackupException catch (e) {
+        out.add(BackupVerifyResult(name: p.basename(f.path), ok: false, sizeBytes: f.lengthSync(), error: e.message));
+      } catch (e) {
+        out.add(BackupVerifyResult(name: p.basename(f.path), ok: false, sizeBytes: f.lengthSync(), error: _friendlyError(e)));
+      } finally {
+        try {
+          if (work.existsSync()) work.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    }
+    return out;
   }
 
   /// Applies OCR-derived field suggestions to an existing card (only empty
@@ -1219,6 +1665,18 @@ class AppController extends ChangeNotifier {
     return exportService!.buildBundle(docs, options: options, onProgress: onProgress, overrideDpi: overrideDpi);
   }
 
+  Future<Uint8List> buildBundleZip(
+    List<DocumentView> docs, {
+    String title = 'Пакет документов',
+    CompressionPreset preset = CompressionPreset.balanced,
+    String? password,
+    bool foldersByCategory = true,
+    void Function(BundleBuildProgress)? onProgress,
+  }) async {
+    if (exportService == null) throw const BundleExportException('Хранилище заблокировано.');
+    return exportService!.buildBundleZip(docs, title: title, preset: preset, password: password, foldersByCategory: foldersByCategory, onProgress: onProgress);
+  }
+
   Future<Uint8List> buildQrLabelPdf({
     required String uri,
     required String title,
@@ -1232,7 +1690,7 @@ class AppController extends ChangeNotifier {
   }
 
   List<ReportDocumentRow> reportRows({bool activeOnly = false, bool includeDone = true}) =>
-      ReportService.rowsFromViews(views.where((v) => !v.isInbox).toList(), activeOnly: activeOnly, includeDone: includeDone);
+      ReportService.rowsFromViews(visibleViews.where((v) => !v.isInbox).toList(), activeOnly: activeOnly, includeDone: includeDone);
 
   Future<Uint8List> buildReportPdf(List<ReportDocumentRow> rows, {String title = 'Реестр документов DocRadar', String subtitle = ''}) =>
       const ReportService().buildPdf(rows, title: title, subtitle: subtitle);
@@ -1242,7 +1700,7 @@ class AppController extends ChangeNotifier {
   String buildReportIcs(List<ReportDocumentRow> rows, {int reminderDaysBefore = 3}) =>
       const ReportService().buildIcs(rows, reminderDaysBefore: reminderDaysBefore);
 
-  Uint8List buildTasksCsv() => const ReportService().buildTasksCsv(views.where((v) => !v.isInbox).toList());
+  Uint8List buildTasksCsv() => const ReportService().buildTasksCsv(visibleViews.where((v) => !v.isInbox).toList());
 
   // ---------------------------------------------------------------------------
   // Sync
@@ -1266,7 +1724,7 @@ class AppController extends ChangeNotifier {
         vaultId: vault.vaultId,
         vaultKcv: vault.kcv,
         syncKey: vault.syncKey,
-        schemaVersion: 1,
+        schemaVersion: 2,
         port: settings.syncPort,
         onChanged: () => _onRepoChanged(),
         onPairingCompleted: (_) {
@@ -1275,6 +1733,15 @@ class AppController extends ChangeNotifier {
       );
       await server.start();
       syncServer = server;
+      // Advertise the server on the LAN via mDNS (_docradar._tcp). Failures
+      // are non-fatal: manual IP:port and QR pairing keep working.
+      unawaited(_syncDiscovery.startBroadcast(
+        deviceName: device.name,
+        port: server.actualPort,
+        vaultId: vault.vaultId,
+        deviceId: device.id,
+        certFingerprintSha256: server.tlsFingerprintSha256,
+      ));
       notifyListeners();
       return null;
     } catch (e) {
@@ -1285,10 +1752,19 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> stopSyncServer() async {
+    await _syncDiscovery.stopBroadcast();
     await syncServer?.stop();
     syncServer = null;
     pairingSession = null;
     notifyListeners();
+  }
+
+  /// Scans the local network for other DocRadar sync servers via mDNS
+  /// (`_docradar._tcp`). Returns an empty list when discovery is unavailable;
+  /// callers always keep the manual address entry as a fallback.
+  Future<List<SyncDiscoveredDevice>> discoverSyncDevices({Duration timeout = const Duration(seconds: 4)}) async {
+    if (!isUnlocked) return const [];
+    return _syncDiscovery.discover(timeout: timeout);
   }
 
   Future<PairingSession?> createPairing() async {
@@ -1313,9 +1789,18 @@ class AppController extends ChangeNotifier {
     return list;
   }
 
+  /// Sets or clears the revoked flag of a paired device. When [revoked] is
+  /// true the device is denied access on the next handshake.
   Future<void> revokeDevice(String deviceId, bool revoked) async {
-    await repo.db.customStatement('UPDATE paired_devices SET is_revoked = ? WHERE device_id = ?', [revoked ? 0 : 1, deviceId]);
-    SafeLog.info(revoked ? 'Paired device re-enabled' : 'Paired device revoked', name: 'sync');
+    await repo.db.customStatement('UPDATE paired_devices SET is_revoked = ? WHERE device_id = ?', [revoked ? 1 : 0, deviceId]);
+    if (syncServer != null) {
+      if (revoked) {
+        await syncServer!.revokeDevice(deviceId);
+      } else {
+        await syncServer!.unrevokeDevice(deviceId);
+      }
+    }
+    SafeLog.info(revoked ? 'Paired device revoked' : 'Paired device re-enabled', name: 'sync');
     notifyListeners();
   }
 
@@ -1355,6 +1840,7 @@ class AppController extends ChangeNotifier {
     try {
       final result = await _syncClient().syncWith(
         device,
+        downloadPolicy: settings.syncDownloadPolicy,
         onProgress: (pr) {
           if (!silent) {
             syncProgress = pr;
@@ -1363,12 +1849,33 @@ class AppController extends ChangeNotifier {
         },
       );
       SafeLog.info('Sync finished: pushed=${result.pushedEntries} pulled=${result.pulledEntries}', name: 'sync');
+      await syncLog.append(SyncLogEntry(
+        at: DateTime.now().millisecondsSinceEpoch,
+        transport: 'lan',
+        ok: true,
+        summary: 'Отправлено ${result.pushedEntries} · получено ${result.pulledEntries} · применено ${result.appliedEntries}${result.conflicts > 0 ? ' · конфликтов ${result.conflicts}' : ''}',
+        pushed: result.pushedEntries,
+        pulled: result.pulledEntries,
+        applied: result.appliedEntries,
+        conflicts: result.conflicts,
+        blobsUp: result.blobsUploaded,
+        blobsDown: result.blobsDownloaded,
+        blobsFailed: result.blobsFailed,
+        deviceName: device.deviceName,
+      ));
       await refresh();
       notifyListeners();
       return result;
     } catch (e) {
       errorMessage = _friendlyError(e);
       SafeLog.warn('Sync failed: ${_friendlyError(e)}', name: 'sync');
+      await syncLog.append(SyncLogEntry(
+        at: DateTime.now().millisecondsSinceEpoch,
+        transport: 'lan',
+        ok: false,
+        summary: errorMessage ?? 'Ошибка синхронизации',
+        deviceName: device.deviceName,
+      ));
       if (!silent) {
         syncProgress = null;
       }
@@ -1382,10 +1889,352 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Syncs every non-revoked paired device with a known address and, when
+  /// configured, the encrypted sync folder. Returns a short status message.
+  Future<String?> syncAll() async {
+    if (!isUnlocked || syncing) return null;
+    final devices = (await pairedDevices())
+        .where((d) => d.isRevoked == 0 && (d.lastKnownIp ?? '').isNotEmpty && (d.lastKnownPort ?? 0) > 0)
+        .toList();
+    var okCount = 0;
+    var failCount = 0;
+    for (final d in devices) {
+      final r = await syncWithDevice(d);
+      if (r != null) {
+        okCount++;
+      } else {
+        failCount++;
+      }
+    }
+    if (settings.syncFolderPath.trim().isNotEmpty) {
+      final r = await syncWithFolder();
+      if (r != null) {
+        okCount++;
+      } else {
+        failCount++;
+      }
+    }
+    if (settings.webdavUrl.trim().isNotEmpty) {
+      final r = await syncWithWebDav();
+      if (r != null) {
+        okCount++;
+      } else {
+        failCount++;
+      }
+    }
+    if (okCount == 0 && failCount == 0) {
+      errorMessage = 'Нет сопряжённых устройств с адресом, не выбрана папка синхронизации и не настроен WebDAV.';
+      notifyListeners();
+      return errorMessage;
+    }
+    final message = failCount == 0 ? 'Синхронизация завершена.' : 'Синхронизация: успешно $okCount, с ошибками $failCount.';
+    notifyListeners();
+    return message;
+  }
+
+  /// Makes sure the encrypted blob for [att] exists locally. Under the
+  /// on-demand / hybrid download policy the file may live only on a paired
+  /// device; this pulls it on demand when the user opens the document.
+  Future<bool> ensureAttachmentAvailable(Attachment att) async {
+    if (repo.blobs.exists(att.blobUuid)) return true;
+    if (!isUnlocked) return false;
+    final devices = await pairedDevices();
+    final candidates = devices.where((d) => d.isRevoked == 0 && (d.lastKnownIp ?? '').isNotEmpty).toList();
+    for (final device in candidates) {
+      try {
+        final ok = await _syncClient().downloadSingleBlob(device, att.blobUuid);
+        if (ok) {
+          await refresh();
+          return true;
+        }
+      } catch (_) {}
+    }
+    // Folder sync fallback: fetch the encrypted blob from the shared folder.
+    final folderPath = settings.syncFolderPath.trim();
+    if (folderPath.isNotEmpty) {
+      try {
+        final src = File(p.join(folderPath, 'blobs', '${att.blobUuid}.enc'));
+        if (src.existsSync() && await _installBlobBytes(att, await src.readAsBytes())) return true;
+      } catch (_) {}
+    }
+    // WebDAV sync fallback: fetch the encrypted blob from the WebDAV sync folder.
+    if (settings.webdavUrl.trim().isNotEmpty) {
+      try {
+        final pwd = await secureStore.read('docradar.webdav.password');
+        if (pwd != null && pwd.isNotEmpty) {
+          final store = WebDavSyncStore(
+            url: settings.webdavUrl,
+            user: settings.webdavUser,
+            password: pwd,
+            folder: settings.webdavSyncFolder,
+          );
+          final bytes = await store.readBytes('blobs/${att.blobUuid}.enc');
+          if (bytes != null && await _installBlobBytes(att, bytes)) return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  /// Validates DRB1 header + SHA-256 of a downloaded encrypted blob, installs
+  /// it into the local blob store and marks the attachment as available.
+  Future<bool> _installBlobBytes(Attachment att, Uint8List bytes) async {
+    if (bytes.length < 21 || bytes[0] != 0x44 || bytes[1] != 0x52 || bytes[2] != 0x42 || bytes[3] != 0x31) return false;
+    final dst = repo.blobs.blobFile(att.blobUuid);
+    final tmp = File('${dst.path}.part');
+    await tmp.writeAsBytes(bytes, flush: true);
+    if (dst.existsSync()) await dst.delete();
+    await tmp.rename(dst.path);
+    await repo.blobs.decryptBytes(att.blobUuid, repo.dek, expectedSha256: att.sha256Hash);
+    await (repo.db.update(repo.db.attachments)..where((t) => t.id.equals(att.id))).write(
+      const AttachmentsCompanion(localState: d.Value('available')),
+    );
+    await refresh();
+    return true;
+  }
+
+  /// Syncs through the encrypted sync folder (Syncthing / NAS / cloud drive).
+  /// Only encrypted deltas, blobs and a non-sensitive manifest are written.
+  Future<SyncFolderResult?> syncWithFolder({bool silent = false}) async {
+    if (!isUnlocked || syncing) return null;
+    final path = settings.syncFolderPath.trim();
+    if (path.isEmpty) {
+      errorMessage = 'Укажите папку синхронизации в настройках.';
+      notifyListeners();
+      return null;
+    }
+    syncing = true;
+    if (!silent) {
+      syncProgress = const SyncProgress(0.02, 'Подготовка папки синхронизации');
+      notifyListeners();
+    }
+    try {
+      final transport = SyncFolderTransport(
+        repo: repo,
+        syncKey: vault.syncKey,
+        vaultId: vault.vaultId,
+        vaultKcv: vault.kcv,
+        deviceName: device.name,
+      );
+      final result = await transport.syncFolder(
+        Directory(path),
+        onProgress: (pr) {
+          if (!silent) {
+            syncProgress = pr;
+            notifyListeners();
+          }
+        },
+        downloadPolicy: settings.syncDownloadPolicy,
+      );
+      await syncLog.append(SyncLogEntry(
+        at: result.finishedAt.millisecondsSinceEpoch,
+        transport: 'folder',
+        ok: true,
+        summary: 'Отправлено ${result.pushedEntries} · получено ${result.pulledEntries} · файлов ↑${result.blobsUploaded} ↓${result.blobsDownloaded}${result.conflicts > 0 ? ' · конфликтов ${result.conflicts}' : ''}',
+        pushed: result.pushedEntries,
+        pulled: result.pulledEntries,
+        applied: result.appliedEntries,
+        conflicts: result.conflicts,
+        blobsUp: result.blobsUploaded,
+        blobsDown: result.blobsDownloaded,
+        blobsFailed: result.blobsFailed,
+        deviceName: 'Папка синхронизации',
+      ));
+      errorMessage = null;
+      await refresh();
+      notifyListeners();
+      return result;
+    } catch (e) {
+      errorMessage = _friendlyError(e);
+      await syncLog.append(SyncLogEntry(
+        at: DateTime.now().millisecondsSinceEpoch,
+        transport: 'folder',
+        ok: false,
+        summary: errorMessage ?? 'Ошибка синхронизации папки',
+        deviceName: 'Папка синхронизации',
+      ));
+      notifyListeners();
+      return null;
+    } finally {
+      syncing = false;
+      if (!silent) syncProgress = null;
+      notifyListeners();
+    }
+  }
+
+  /// Syncs through the encrypted sync folder on WebDAV. The WebDAV URL, login
+  /// and password are the ones configured for encrypted backups; only
+  /// encrypted deltas, blobs and a non-sensitive manifest are written to
+  /// `<webdavSyncFolder>`.
+  Future<SyncFolderResult?> syncWithWebDav({bool silent = false}) async {
+    if (!isUnlocked || syncing) return null;
+    final url = settings.webdavUrl.trim();
+    if (url.isEmpty) {
+      errorMessage = 'Укажите WebDAV-сервер в разделе «Резервные копии» настроек.';
+      notifyListeners();
+      return null;
+    }
+    final password = await secureStore.read('docradar.webdav.password');
+    if (password == null || password.isEmpty) {
+      errorMessage = 'Укажите пароль WebDAV в разделе «Резервные копии» настроек.';
+      notifyListeners();
+      return null;
+    }
+    syncing = true;
+    if (!silent) {
+      syncProgress = const SyncProgress(0.02, 'Подготовка WebDAV');
+      notifyListeners();
+    }
+    try {
+      final transport = SyncFolderTransport(
+        repo: repo,
+        syncKey: vault.syncKey,
+        vaultId: vault.vaultId,
+        vaultKcv: vault.kcv,
+        deviceName: device.name,
+      );
+      final store = WebDavSyncStore(
+        url: url,
+        user: settings.webdavUser,
+        password: password,
+        folder: settings.webdavSyncFolder,
+      );
+      final result = await transport.syncStore(
+        store,
+        onProgress: (pr) {
+          if (!silent) {
+            syncProgress = pr;
+            notifyListeners();
+          }
+        },
+        downloadPolicy: settings.syncDownloadPolicy,
+      );
+      await syncLog.append(SyncLogEntry(
+        at: result.finishedAt.millisecondsSinceEpoch,
+        transport: 'webdav',
+        ok: true,
+        summary: 'Отправлено ${result.pushedEntries} · получено ${result.pulledEntries} · файлов ↑${result.blobsUploaded} ↓${result.blobsDownloaded}${result.conflicts > 0 ? ' · конфликтов ${result.conflicts}' : ''}',
+        pushed: result.pushedEntries,
+        pulled: result.pulledEntries,
+        applied: result.appliedEntries,
+        conflicts: result.conflicts,
+        blobsUp: result.blobsUploaded,
+        blobsDown: result.blobsDownloaded,
+        blobsFailed: result.blobsFailed,
+        deviceName: 'WebDAV',
+      ));
+      errorMessage = null;
+      await refresh();
+      notifyListeners();
+      return result;
+    } catch (e) {
+      errorMessage = _friendlyError(e);
+      await syncLog.append(SyncLogEntry(
+        at: DateTime.now().millisecondsSinceEpoch,
+        transport: 'webdav',
+        ok: false,
+        summary: errorMessage ?? 'Ошибка синхронизации WebDAV',
+        deviceName: 'WebDAV',
+      ));
+      notifyListeners();
+      return null;
+    } finally {
+      syncing = false;
+      if (!silent) syncProgress = null;
+      notifyListeners();
+    }
+  }
+
+  /// Builds a printable PDF with QR labels for the given documents.
+  Future<Uint8List> buildQrLabelsPdf(List<QrLabelData> labels) => ExportService(repo: repo).buildQrLabelsPdf(labels);
+
+  /// Exports local changes since the previous export into an encrypted
+  /// `.drsync` delta archive for manual (USB / adb reverse) transfer.
+  Future<File?> exportDeltaArchive(File target) async {
+    if (!isUnlocked) return null;
+    try {
+      final transport = SyncFolderTransport(
+        repo: repo,
+        syncKey: vault.syncKey,
+        vaultId: vault.vaultId,
+        vaultKcv: vault.kcv,
+        deviceName: device.name,
+      );
+      final out = await transport.exportDeltaArchive(target);
+      await syncLog.append(SyncLogEntry(
+        at: DateTime.now().millisecondsSinceEpoch,
+        transport: 'drsync',
+        ok: true,
+        summary: 'Дельта-архив сохранён: ${p.basename(out.path)}',
+      ));
+      notifyListeners();
+      return out;
+    } catch (e) {
+      errorMessage = _friendlyError(e);
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Imports an encrypted `.drsync` delta archive from another device.
+  Future<DeltaImportResult?> importDeltaArchive(File source) async {
+    if (!isUnlocked) return null;
+    try {
+      final transport = SyncFolderTransport(
+        repo: repo,
+        syncKey: vault.syncKey,
+        vaultId: vault.vaultId,
+        vaultKcv: vault.kcv,
+        deviceName: device.name,
+      );
+      final res = await transport.importDeltaArchive(source);
+      await syncLog.append(SyncLogEntry(
+        at: DateTime.now().millisecondsSinceEpoch,
+        transport: 'drsync',
+        ok: true,
+        summary: 'Импортировано записей: ${res.total} · применено ${res.applied}${res.conflicts > 0 ? ' · конфликтов ${res.conflicts}' : ''}',
+        pulled: res.total,
+        applied: res.applied,
+        conflicts: res.conflicts,
+      ));
+      errorMessage = null;
+      await refresh();
+      notifyListeners();
+      return res;
+    } catch (e) {
+      errorMessage = _friendlyError(e);
+      await syncLog.append(SyncLogEntry(
+        at: DateTime.now().millisecondsSinceEpoch,
+        transport: 'drsync',
+        ok: false,
+        summary: errorMessage ?? 'Не удалось импортировать .drsync',
+      ));
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<List<SyncLogEntry>> syncLogEntries() async => syncLog.read();
+
+  Future<void> clearSyncLog() async {
+    await syncLog.clear();
+    notifyListeners();
+  }
+
+  /// Number of local-origin changelog entries not yet pushed to at least one
+  /// active paired device. Without paired devices there is nothing to sync,
+  /// so the counter is 0 instead of the whole changelog size.
   Future<int> pendingChangelogCount() async {
     final repository = _repo;
     if (repository == null) return 0;
-    final rows = await repository.db.customSelect('SELECT COUNT(*) AS c FROM sync_changelog').getSingle();
+    final devices = await repository.db.select(repository.db.pairedDevices).get();
+    final active = devices.where((d) => d.isRevoked == 0).toList();
+    if (active.isEmpty) return 0;
+    final cursor = active.map((d) => d.lastPushedHlc ?? '').reduce((a, b) => a.compareTo(b) <= 0 ? a : b);
+    final rows = await repository.db.customSelect(
+      'SELECT COUNT(*) AS c FROM sync_changelog WHERE origin_device_id = ? AND hlc_ts > ?',
+      variables: [d.Variable(repository.deviceId), d.Variable(cursor)],
+    ).getSingle();
     return (rows.data['c'] as num?)?.toInt() ?? 0;
   }
 
@@ -1427,7 +2276,7 @@ class AppController extends ChangeNotifier {
     'link': (table: 'document_links', pk: ['id']),
     'dossier': (table: 'dossiers', pk: ['id']),
     'dossier_req': (table: 'dossier_requirements', pk: ['id']),
-    'audit': (table: 'audit_entries', pk: ['id']),
+    'audit': (table: 'audit_log', pk: ['id']),
     'preset': (table: 'saved_presets', pk: ['id']),
   };
 
@@ -1512,6 +2361,7 @@ class AppController extends ChangeNotifier {
       port: target.lastKnownPort!,
       deviceId: device.id,
       syncKey: vault.syncKey,
+      pinnedCertSha256: target.certFingerprintSha256,
       onChanged: () async {
         if (!isUnlocked || _syncingLive || syncing) return;
         _syncingLive = true;
@@ -1545,6 +2395,15 @@ class AppController extends ChangeNotifier {
   Future<String?> joinVaultFromPairing({required PairingLink link, required String masterPassword}) async {
     if (busy) return null;
     errorMessage = null;
+    // Refuse to overwrite a non-empty vault or join a different vault.
+    if (vault.hasVault) {
+      final existingId = vault.vaultId;
+      if (existingId.isNotEmpty && existingId != link.vaultId) {
+        errorMessage = 'На этом устройстве уже создано другое хранилище. Присоединиться к чужому хранилищу можно только на пустом устройстве.';
+        notifyListeners();
+        return null;
+      }
+    }
     _setBusy(true, 'Сопряжение с компьютером');
     try {
       final joined = await PairingClient.join(
@@ -1558,7 +2417,9 @@ class AppController extends ChangeNotifier {
       await _openVault();
       SafeLog.info('Joined vault via pairing', name: 'sync');
       // Pair back to the host so the server accepts signed requests from us.
-      final fingerprint = SyncAuth.sha256Hex(joined.dek);
+      // On the joining device the paired-device fingerprint pins the host's
+      // self-signed TLS certificate (from the QR payload's cert_sha256).
+      final fingerprint = link.certSha256.isNotEmpty ? link.certSha256 : SyncAuth.sha256Hex(joined.dek);
       final existing = await (repo.db.select(repo.db.pairedDevices)..where((t) => t.deviceId.equals(joined.serverDeviceId))).getSingleOrNull();
       await repo.db.into(repo.db.pairedDevices).insertOnConflictUpdate(PairedDevicesCompanion.insert(
             deviceId: joined.serverDeviceId,
@@ -1612,11 +2473,16 @@ class AppController extends ChangeNotifier {
         dek: vault.dek,
         vaultId: vault.vaultId,
         dbFileName: p.basename(vault.dbFile.path),
+        documentsCount: views.where((v) => v.doc.isDeleted == 0).length,
         onStage: (s) {
           busyLabel = s;
           notifyListeners();
         },
       );
+      // Local rotation: keep only the newest N copies inside vault/backups.
+      try {
+        backupService.rotateLocalBackups(vaultDir, keep: settings.backupRetention);
+      } catch (_) {}
       await updateSettings((s) => s.lastBackupAt = DateTime.now().millisecondsSinceEpoch);
       if (uploadWebDav) {
         final pwd = await secureStore.read('docradar.webdav.password');
@@ -1648,6 +2514,37 @@ class AppController extends ChangeNotifier {
 
   Future<void> saveWebDavPassword(String password) => secureStore.write('docradar.webdav.password', password);
   Future<String?> readWebDavPassword() => secureStore.read('docradar.webdav.password');
+
+  String _webDavFolder(String? folder) {
+    final f = (folder ?? settings.webdavFolder).trim();
+    return f.isEmpty ? 'docradar-backups' : f;
+  }
+
+  /// Lists encrypted backups stored on the user's WebDAV server.
+  Future<List<BackupFileInfo>> listWebDavBackups({String? url, String? user, String? password, String? folder}) async {
+    final urlIn = (url ?? settings.webdavUrl).trim();
+    if (urlIn.isEmpty) throw const BackupException('Укажите адрес WebDAV в настройках.');
+    final userIn = (user ?? settings.webdavUser).trim();
+    final pwdIn = password ?? (await readWebDavPassword()) ?? '';
+    return backupService.listWebDav(url: urlIn, user: userIn, password: pwdIn, folder: _webDavFolder(folder));
+  }
+
+  /// Downloads one encrypted backup from WebDAV into the vault's backup folder.
+  Future<File> downloadWebDavBackup(BackupFileInfo info, {String? url, String? user, String? password, String? folder}) async {
+    final urlIn = (url ?? settings.webdavUrl).trim();
+    if (urlIn.isEmpty) throw const BackupException('Укажите адрес WebDAV в настройках.');
+    final userIn = (user ?? settings.webdavUser).trim();
+    final pwdIn = password ?? (await readWebDavPassword()) ?? '';
+    final targetDir = Directory(p.join(vaultDir.path, 'backups'));
+    return backupService.downloadWebDav(
+      name: info.name,
+      url: urlIn,
+      user: userIn,
+      password: pwdIn,
+      targetDir: targetDir,
+      folder: _webDavFolder(folder),
+    );
+  }
 
   /// Restores a backup into the (locked) vault. Returns a message on error.
   Future<String?> restoreBackup(File backup, String password) async {
@@ -1691,6 +2588,93 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  VaultHealthReport? healthReport;
+  bool healthBusy = false;
+  String healthStage = '';
+
+  /// Runs the local integrity check (blob SHA-256, thumbnails, orphans, trash
+  /// tombstones, sizes) and stores the report for the settings screen.
+  Future<VaultHealthReport?> runVaultHealthCheck() async {
+    if (!isUnlocked || healthBusy) return healthReport;
+    healthBusy = true;
+    healthStage = 'Подготовка проверки…';
+    notifyListeners();
+    try {
+      final report = await const VaultHealthService().run(
+        repo: repo,
+        dbFile: vault.dbFile,
+        blobsDir: repo.blobs.blobsDir,
+        onProgress: (f, stage) {
+          healthStage = stage;
+          notifyListeners();
+        },
+      );
+      healthReport = report;
+      return report;
+    } catch (e) {
+      errorMessage = _friendlyError(e);
+      return null;
+    } finally {
+      healthBusy = false;
+      healthStage = '';
+      notifyListeners();
+    }
+  }
+
+  /// Removes orphaned `.enc` files and leftover `.part` transfers reported by
+  /// [runVaultHealthCheck]. Returns the number of files removed.
+  Future<int> cleanVaultOrphans() async {
+    if (!isUnlocked) return 0;
+    final report = healthReport;
+    if (report == null) return 0;
+    var removed = 0;
+    for (final uuid in report.orphanBlobs) {
+      final file = repo.blobs.blobFile(uuid);
+      try {
+        if (file.existsSync()) {
+          file.deleteSync();
+          removed++;
+        }
+      } catch (_) {}
+    }
+    for (final name in report.staleParts) {
+      try {
+        final f = File(p.join(repo.blobs.blobsDir.path, name));
+        if (f.existsSync()) {
+          f.deleteSync();
+          removed++;
+        }
+      } catch (_) {}
+    }
+    if (removed > 0) await runVaultHealthCheck();
+    return removed;
+  }
+
+  /// Runs a scheduled local backup when auto-backup is enabled and the last
+  /// backup is older than the configured interval. Returns the created file
+  /// or `null` when nothing was due / the vault is busy.
+  Future<File?> runScheduledBackupIfDue({bool force = false}) async {
+    if (!isUnlocked || busy) return null;
+    final s = settings;
+    if (!force && !s.backupAutoEnabled) return null;
+    final last = s.lastBackupAt ?? 0;
+    final intervalMs = (s.backupIntervalDays < 1 ? 1 : s.backupIntervalDays) * 86400000;
+    if (!force && last > 0 && DateTime.now().millisecondsSinceEpoch - last < intervalMs) return null;
+    return createBackup();
+  }
+
+  /// Whether the scheduled backup is due right now (used by the UI status).
+  bool get scheduledBackupDue {
+    try {
+      final s = settings;
+      if (!s.backupAutoEnabled || (s.lastBackupAt ?? 0) == 0) return s.backupAutoEnabled;
+      final intervalMs = (s.backupIntervalDays < 1 ? 1 : s.backupIntervalDays) * 86400000;
+      return DateTime.now().millisecondsSinceEpoch - s.lastBackupAt! >= intervalMs;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> pickBackupIntoVault(File source) async {
     await backupService.keepLocalCopy(source, vaultDir);
     notifyListeners();
@@ -1701,12 +2685,16 @@ class AppController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   String docUri(String docId) => 'docradar://doc/$docId';
+  String dossierUri(String dossierId) => 'docradar://dossier/$dossierId';
 
   ({String entity, String id})? parseDeepLink(String? raw) {
     if (raw == null || raw.isEmpty) return null;
     final uri = Uri.tryParse(raw.trim());
     if (uri == null || uri.scheme != 'docradar') return null;
-    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    final segments = <String>[
+      if (uri.host.isNotEmpty) uri.host,
+      ...uri.pathSegments.where((s) => s.isNotEmpty),
+    ];
     if (segments.length >= 2 && (segments[0] == 'doc' || segments[0] == 'dossier')) {
       return (entity: segments[0], id: segments[1]);
     }
@@ -1731,6 +2719,7 @@ class AppController extends ChangeNotifier {
     _refreshDebounce?.cancel();
     _liveReconnect?.cancel();
     _linkSub?.cancel();
+    unawaited(_syncDiscovery.dispose());
     super.dispose();
   }
 }

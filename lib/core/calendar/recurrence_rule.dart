@@ -47,13 +47,28 @@ class RecurrenceRule {
       interval: interval < 1 ? 1 : interval,
       byMonthDay: int.tryParse(parts['BYMONTHDAY'] ?? ''),
       byMonth: int.tryParse(parts['BYMONTH'] ?? ''),
-      until: parseRuDate(parts['UNTIL']),
+      until: _parseUntil(parts['UNTIL']),
     );
   }
 
+  static DateTime? _parseUntil(String? raw) {
+    final value = (raw ?? '').trim();
+    if (value.isEmpty) return null;
+    final compact = RegExp(r'^(\d{4})(\d{2})(\d{2})').firstMatch(value);
+    if (compact != null) {
+      return DateTime(
+        int.parse(compact.group(1)!),
+        int.parse(compact.group(2)!),
+        int.parse(compact.group(3)!),
+      );
+    }
+    return parseRuDate(value);
+  }
+
   /// Returns the next due date after [currentDue], skipping occurrences that
-  /// are still on or before [completedAt] (e.g. after a long delay).
-  DateTime nextOccurrence(DateTime currentDue, {DateTime? completedAt}) {
+  /// are still on or before [completedAt] (e.g. after a long delay). Returns
+  /// `null` when the series has ended (`UNTIL` is in the past).
+  DateTime? nextOccurrence(DateTime currentDue, {DateTime? completedAt}) {
     var candidate = _advance(currentDue);
     if (completedAt != null) {
       var guard = 0;
@@ -64,7 +79,7 @@ class RecurrenceRule {
     }
     if (until != null) {
       final u = dateOnly(until!);
-      if (candidate.isAfter(u)) return currentDue;
+      if (candidate.isAfter(u)) return null;
     }
     return candidate;
   }
@@ -76,11 +91,26 @@ class RecurrenceRule {
       case 'WEEKLY':
         return addCalendarDays(from, 7 * interval);
       case 'MONTHLY':
+        if (byMonth != null) {
+          return _addMonthsAligned(from, interval, month: byMonth!, preferredDay: byMonthDay);
+        }
         return _addMonths(from, interval, preferredDay: byMonthDay);
       default:
         final months = 12 * interval;
+        if (byMonth != null) {
+          return _addMonthsAligned(from, months, month: byMonth!, preferredDay: byMonthDay);
+        }
         return _addMonths(from, months, preferredDay: byMonthDay);
     }
+  }
+
+  static DateTime _addMonthsAligned(DateTime from, int months, {required int month, int? preferredDay}) {
+    final target = _addMonths(from, months, preferredDay: preferredDay);
+    final m = month.clamp(1, 12);
+    final year = target.month > m && months < 12 ? target.year + 1 : target.year;
+    final lastDay = DateTime(year, m + 1, 0).day;
+    final day = ((preferredDay ?? from.day)).clamp(1, lastDay);
+    return DateTime(year, m, day);
   }
 
   static DateTime _addMonths(DateTime from, int months, {int? preferredDay}) {
