@@ -17,16 +17,17 @@ the app.
 | 6 | Verification: `build_runner`, `flutter analyze`, `flutter test`; documentation & repository setup | Done (with build limits below) |
 | 7 | Feature completion pass per TZ v3.0: registry modes «Документы»/«Пункты предписаний» with configurable columns, facets, grouping, saved views, bulk actions, Split View; Control Matrix pivot; audit screen; document card extras (copy requisites, reminders, custody, correspondence closure, recurring completion, proof files, sharing); bundle ZIP AES-256 with `Опись_пакета.xlsx`; PDF thumbnails; report/PDF printing; dashboard `fl_chart` horizon; `Ctrl+K` command palette; undo toasts; watch folder; `Ctrl+V`/drag-drop import; QR labels; `.drsync` import/export; download policies + on-demand attachment fetch; 1 MB chunked resumable sync; WebDAV delta sync (shared store abstraction with the local sync folder); mDNS discovery `_docradar._tcp` with manual `IP:port` fallback; auto-lock, `FLAG_SECURE`, Android home widget, deep links `docradar://`, alert quiet hours, backups rotation, Vault Health, private workspaces, per-field HLCs, schema v2 migrations/indexes | Done |
 | 8 | Completion & new-features pass (22.12.2026): multi-page offline document scanner (camera/gallery/files → Ч/Б filter in isolate → A4 PDF → Inbox/card); deadline calculator (calendar/workdays, backwards lead time, weekend warning); custom card templates constructor (saved_presets, synced); duplicate finder (SHA-256 file duplicates + logical number/date card duplicates, cleanup actions); monthly interactive deadline calendar on dashboard; built-in Help & hotkeys screen with OCR diagnostics/queue; append-only document comments; audit journal XLSX/CSV export; batch QR-label PDF for registry selection; backup SHA-256 verification UI; sequential pending-OCR runner with cancel; Windows.Media.Ocr (WinRT via PowerShell, rus+eng) with Tesseract fallback; Android deep-link bridge (`docradar://` warm/cold intents) and corrected UTF-8 widget/layout with nearest deadlines + «+ Скан»; Android Tesseract plugin psm/rus+eng tuning; GitHub Actions CI + one-click Windows/Android build workflows (APK universal/split + AAB + Windows zip, optional release signing via secrets, tag releases) | Done |
+| 9 | Offline auto-update & auto-build (22.12.2026): `UpdateService` checks a local folder (`<appDir>/updates` or user-selected/synced folder) for `docradar_update.json` + package, validates platform/version/build/size/SHA-256 in isolate, rejects path traversal; Windows detached PowerShell updater waits for exit, safely extracts ZIP over the app folder and restarts exe; Android copies verified APK to cache/FileProvider and opens the system installer (`ru.docradar/updater`, `REQUEST_INSTALL_PACKAGES`); automatic check on unlock + every 6 h + manual check, optional auto-install (off by default), Settings section & dashboard update banner, command palette action; local production-calendar update (`calendar_update.json` auto-merge + Settings JSON import); `build-all.yml` now runs automatically on pushes to main, assembles `DocRadar-update-package` with `docradar_update.json` (SHA-256 manifest from pubspec version) and updates rolling prerelease `auto-latest` (tags publish full releases), uploads artifacts for all builds | Done |
 
 ## Verification results
 
 - `dart run build_runner build --delete-conflicting-outputs` — succeeds
   (`lib/core/database/app_database.g.dart` is committed).
-- `flutter analyze` — **0 errors, 0 warnings**; 60 `info` diagnostics (mostly
+- `flutter analyze` — **0 errors, 0 warnings**; 67 `info` diagnostics (mostly
   deprecation notices from the pinned Flutter/pdfrx packages and
   `package:flutter/material.dart`). `flutter analyze --no-fatal-infos` exits 0
   (used by CI because info-level lints are non-fatal).
-- `flutter test --concurrency=2` — **140 tests passed, 0 failed** (on this
+- `flutter test --concurrency=2` — **150 tests passed, 0 failed** (on this
   machine the default parallel file concurrency can exhaust thread limits with
   isolate-heavy tests, so CI and local runs use `--concurrency=2`):
   - `test/unit/crypto_vault_test.dart` — Argon2id/AES-GCM, chunked 11 MiB blob,
@@ -68,6 +69,13 @@ the app.
     script/output normalization + OCR assets/engine description, duplicate file
     and card groups, append-only comments, controller custom templates
     persistence and pending-OCR queue.
+  - `test/unit/update_service_test.dart` — app version matches pubspec,
+    semantic version/build comparison, manifest parsing/traversal rejection,
+    update folder checks (available/up-to-date/missing/size/hash/invalid),
+    re-verification before install, Android APK staging & installer statuses,
+    Windows updater injection/safe ZIP validation, controller auto-check on
+    unlock + install (vault locks), local calendar update import/merge, settings
+    persistence of auto-update preferences.
   - `test/widget_test.dart` — full UI cycle: onboarding → create vault →
     recovery key confirmation → dashboard → registry → settings → theme
     switch → lock.
@@ -92,6 +100,26 @@ the app.
   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` are set (see
   `android/app/build.gradle.kts`); otherwise the release build falls back to
   debug signing so the artifacts remain installable.
+- **Offline auto-update**: the app never checks the network. `UpdateService`
+  reads `docradar_update.json` + package from a local folder (default
+  `<appDir>/updates`, configurable in Settings → Автообновление, e.g. a
+  Syncthing/cloud-synced folder or USB drive), checks version/build/size/SHA-256
+  and installs: Windows via detached PowerShell `Expand-Archive` after locking
+  and exiting (read-only install folders are rejected with a manual-unpack
+  hint), Android via FileProvider + system installer
+  (`REQUEST_INSTALL_PACKAGES`; user grants unknown-sources permission when
+  prompted). Automatic installation is opt-in because the manifest is not
+  cryptographically signed (SHA-256 proves integrity, not authorship). The
+  Windows updater script and Android FileProvider/Kotlin changes were not
+  compiled/exercised locally (no MSVC/JDK); they are built on GitHub runners.
+  The production calendar can also be updated offline by importing a JSON file
+  (merged into `<appDir>/calendar_update.json` and auto-loaded on start).
+- **Auto-build on GitHub Actions**: pushing to `main` now builds Windows and
+  Android automatically, creates the `DocRadar-update-package` artifact with
+  `docradar_update.json`, and updates/creates the rolling prerelease
+  `auto-latest` with all packages; tags `v*` publish a normal release. Bump the
+  version in `pubspec.yaml` and `lib/core/app_version.dart` (enforced by a unit
+  test) so installed apps detect the new build as newer.
 - **OCR engines**: PDFs with a text layer are extracted by pdfrx on every
   platform. Scans/images use: **Windows** — built-in offline
   `Windows.Media.Ocr` (WinRT, `ru-RU` with user-language fallback; verified

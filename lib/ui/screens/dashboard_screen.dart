@@ -2,6 +2,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../app/app_controller.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
 import '../../core/calendar/deadline_calendar.dart';
@@ -9,6 +10,7 @@ import '../../core/calendar/traffic_light_evaluator.dart';
 import '../../core/database/app_database.dart';
 import '../../core/utils/dr_date.dart';
 import '../../data/models.dart';
+import '../../services/update_service.dart';
 import '../widgets/common.dart';
 import '../widgets/new_document_dialog.dart';
 
@@ -21,6 +23,20 @@ class DashboardScreen extends StatelessWidget {
       showSnack(context, 'Документ «${view.title}» создан.');
       context.go('/doc/${view.id}');
     }
+  }
+
+  Future<void> _installUpdate(BuildContext context, AppController controller) async {
+    final cand = controller.availableUpdate;
+    if (cand == null) return;
+    final ok = await confirmAction(
+      context,
+      title: 'Установить обновление ${cand.version}?',
+      message: 'Проверенный пакет ${cand.spec.fileName} будет установлен. DocRadar закроет хранилище и перезапустится (Windows) либо откроет системный установщик APK (Android).',
+      confirmLabel: 'Установить',
+    );
+    if (!ok || !context.mounted) return;
+    final res = await controller.installAvailableUpdate();
+    if (context.mounted) showSnack(context, res.message, error: !res.ok);
   }
 
   @override
@@ -147,6 +163,15 @@ class DashboardScreen extends StatelessWidget {
                         _MiniStat(icon: Icons.notifications_active_outlined, label: 'Напоминаний запланировано', value: '${controller.notificationsScheduled}', color: DocRadarColors.petrol),
                       ],
                     ),
+                    if (controller.availableUpdate != null) ...[
+                      const SizedBox(height: 12),
+                      _UpdateAvailableBanner(
+                        candidate: controller.availableUpdate!,
+                        installing: controller.updateChecking,
+                        onInstall: () => _installUpdate(context, controller),
+                        onSettings: () => context.go('/settings'),
+                      ),
+                    ],
                     if (controller.notificationPlan != null && (controller.notificationPlan!.overdue > 0 || controller.notificationPlan!.critical > 0)) ...[
                       const SizedBox(height: 16),
                       _AlertBanner(
@@ -198,6 +223,71 @@ class DashboardScreen extends StatelessWidget {
         ),
       );
     });
+  }
+}
+
+class _UpdateAvailableBanner extends StatelessWidget {
+  const _UpdateAvailableBanner({
+    required this.candidate,
+    required this.installing,
+    required this.onInstall,
+    required this.onSettings,
+  });
+  final UpdateCandidate candidate;
+  final bool installing;
+  final VoidCallback onInstall;
+  final VoidCallback onSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.primaryContainer.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: theme.colorScheme.primary.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SoftIcon(icon: Icons.system_update_rounded, size: 38, color: theme.colorScheme.primary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Доступно обновление DocRadar ${candidate.version}', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+                const SizedBox(height: 2),
+                Text(
+                  'Сборка ${candidate.buildNumber} · проверено по SHA-256 · ${candidate.spec.fileName}${candidate.notes.trim().isEmpty ? '' : ' · ${candidate.notes.trim()}'}',
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.35),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: installing ? null : onInstall,
+                      icon: const Icon(Icons.system_update_alt_rounded, size: 17),
+                      label: const Text('Установить'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: onSettings,
+                      icon: const Icon(Icons.tune_rounded, size: 16),
+                      label: const Text('Настройки обновлений'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

@@ -8,6 +8,7 @@ import '../../app/scope.dart';
 import '../../core/calendar/traffic_light_evaluator.dart';
 import '../../data/models.dart';
 import '../screens/inbox_screen.dart';
+import '../../services/update_service.dart';
 import 'common.dart';
 import 'document_files.dart';
 import 'new_document_dialog.dart';
@@ -100,6 +101,15 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
         if (host.mounted) {
           final bad = results.where((r) => !r.ok).length;
           showSnack(host, results.isEmpty ? 'Локальных резервных копий нет.' : 'Проверено копий: ${results.length}, ошибок: $bad.', error: bad > 0);
+        }
+      }),
+      _PaletteCommand('Проверить обновления (офлайн)', Icons.system_update_rounded, () async {
+        final res = await controller.checkForUpdates();
+        if (host.mounted) {
+          final err = res.status != UpdateCheckStatus.updateAvailable &&
+              res.status != UpdateCheckStatus.upToDate &&
+              res.status != UpdateCheckStatus.noManifest;
+          showSnack(host, res.message, error: err);
         }
       }),
     ];

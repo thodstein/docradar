@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -12,11 +13,13 @@ import 'package:path/path.dart' as p;
 import '../../app/app_controller.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
+import '../../core/app_version.dart';
 import '../../core/database/app_database.dart';
 import '../../core/utils/clipboard_guard.dart';
 import '../../core/utils/dr_date.dart';
 import '../../services/backup_service.dart';
 import '../../services/desktop_service.dart';
+import '../../services/update_service.dart';
 import '../../services/vault_health_service.dart';
 import '../widgets/common.dart';
 import '../widgets/pickers.dart';
@@ -35,6 +38,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _davFolder = TextEditingController();
   final _davPwd = TextEditingController();
   final _watchFolder = TextEditingController();
+  final _updateFolder = TextEditingController();
   int _davRetention = 7;
   bool _davPwdLoaded = false;
   bool _initializedFromSettings = false;
@@ -60,6 +64,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _davFolder.text = s.webdavFolder;
       _davRetention = s.webdavRetention.clamp(1, 60);
       _watchFolder.text = s.watchFolderPath;
+      _updateFolder.text = s.autoUpdateFolder;
       // ignore: discarded_futures
       _loadDavPassword();
       // ignore: discarded_futures
@@ -75,6 +80,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _davFolder.dispose();
     _davPwd.dispose();
     _watchFolder.dispose();
+    _updateFolder.dispose();
     super.dispose();
   }
 
@@ -190,6 +196,98 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) _say(done > 0 ? 'Распознавание завершено: обработано вложений — $done.' : 'Ожидающих распознавания вложений нет.');
     } finally {
       if (mounted) setState(() => _working = false);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Offline auto-update & calendar update
+  // ---------------------------------------------------------------------------
+
+  Future<void> _pickUpdateFolder() async {
+    try {
+      final dir = await FilePicker.getDirectoryPath(
+        dialogTitle: 'Выберите папку с обновлениями DocRadar (docradar_update.json + пакет)',
+        initialDirectory: _updateFolder.text.trim().isEmpty ? null : _updateFolder.text.trim(),
+      );
+      if (dir == null || !mounted) return;
+      _updateFolder.text = dir;
+      final controller = AppScope.read(context);
+      await controller.updateSettings((s) {
+        s.autoUpdateFolder = dir;
+        s.autoUpdateEnabled = true;
+      });
+      await _checkUpdates();
+    } catch (e) {
+      _say('Не удалось выбрать папку обновлений: $e', error: true);
+    }
+  }
+
+  Future<void> _saveUpdateFolder() async {
+    final controller = AppScope.read(context);
+    await controller.updateSettings((s) => s.autoUpdateFolder = _updateFolder.text.trim());
+    _say(_updateFolder.text.trim().isEmpty
+        ? 'Папка обновлений по умолчанию: ${controller.updateFolder.path}'
+        : 'Папка обновлений сохранена: ${_updateFolder.text.trim()}');
+  }
+
+  Future<void> _checkUpdates() async {
+    if (_working) return;
+    final controller = AppScope.read(context);
+    setState(() {
+      _working = true;
+      _message = null;
+    });
+    try {
+      final res = await controller.checkForUpdates();
+      if (!mounted) return;
+      final isError = res.status != UpdateCheckStatus.updateAvailable &&
+          res.status != UpdateCheckStatus.upToDate &&
+          res.status != UpdateCheckStatus.noManifest;
+      _say(res.message, error: isError);
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _installUpdate() async {
+    final controller = AppScope.read(context);
+    final cand = controller.availableUpdate;
+    if (cand == null) return;
+    final ok = await confirmAction(
+      context,
+      title: 'Установить обновление ${cand.version}?',
+      message: Platform.isWindows
+          ? 'Проверенный пакет ${cand.spec.fileName} будет применён: DocRadar закроет хранилище, завершит работу, обновит файлы и запустится заново. Данные хранилища и резервные копии не затрагиваются.'
+          : Platform.isAndroid
+              ? 'Проверенный APK ${cand.spec.fileName} будет передан системному установщику Android. Потребуется подтвердить установку; при первой установке разрешите DocRadar установку из неизвестных источников.'
+              : 'Установка обновлений поддерживается только на Windows и Android.',
+      confirmLabel: 'Установить',
+    );
+    if (!ok || !mounted) return;
+    await _guard(() async {
+      final res = await controller.installAvailableUpdate();
+      _say(res.message, error: !res.ok);
+    });
+  }
+
+  Future<void> _importCalendar() async {
+    if (_working) return;
+    final controller = AppScope.read(context);
+    final picked = await pickAndReadFile(
+      dialogTitle: 'Выберите файл производственного календаря (JSON)',
+      type: FileType.custom,
+      allowedExtensions: const ['json'],
+    );
+    if (picked == null || !mounted) return;
+    File? scratch;
+    try {
+      scratch = await writeScratchFile(picked.$1, picked.$2);
+      final err = await controller.importCalendarUpdate(scratch);
+      _say(err ?? 'Производственный календарь обновлён. Файл calendar_update.json сохранён в папке приложения и будет загружаться автоматически.');
+    } finally {
+      try {
+        if (scratch != null && scratch.existsSync()) await scratch.delete();
+      } catch (_) {}
     }
   }
 
@@ -912,6 +1010,119 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const SizedBox(height: 14),
                   ],
 
+                  // ---------------- Auto-update ----------------
+                  SectionCard(
+                    title: 'Автообновление (офлайн)',
+                    subtitle: 'Текущая версия: $appVersionName (сборка $appVersionCode). Обновления читаются только из локальной папки: docradar_update.json + пакет из GitHub Actions; сеть не используется',
+                    icon: Icons.system_update_rounded,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: s.autoUpdateEnabled,
+                          onChanged: _working
+                              ? null
+                              : (v) async {
+                                  await controller.updateSettings((x) => x.autoUpdateEnabled = v);
+                                  if (v) unawaited(_checkUpdates());
+                                },
+                          title: const Text('Автоматически проверять папку обновлений'),
+                          subtitle: Text('При разблокировке и каждые 6 часов, пока приложение открыто', style: theme.textTheme.labelSmall),
+                        ),
+                        Row(children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _updateFolder,
+                              enabled: !_working,
+                              decoration: InputDecoration(
+                                labelText: 'Папка обновлений',
+                                hintText: controller.updateFolder.path,
+                                prefixIcon: const Icon(Icons.folder_outlined, size: 18),
+                                isDense: true,
+                              ),
+                              onSubmitted: (_) => _saveUpdateFolder(),
+                            ),
+                          ),
+                          IconButton(tooltip: 'Выбрать папку', onPressed: _working ? null : _pickUpdateFolder, icon: const Icon(Icons.drive_folder_upload_outlined)),
+                          IconButton(tooltip: 'Сохранить папку', onPressed: _working ? null : _saveUpdateFolder, icon: const Icon(Icons.check_rounded)),
+                        ]),
+                        const SizedBox(height: 4),
+                        Text(
+                          'По умолчанию: ${controller.updateFolder.path}. Скопируйте сюда docradar_update.json и файл пакета (Windows — zip, Android — universal APK) из артефакта GitHub Actions или укажите общую/сетевую папку.',
+                          style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4),
+                        ),
+                        const SizedBox(height: 4),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: s.autoUpdateAutoInstall,
+                          onChanged: _working ? null : (v) => controller.updateSettings((x) => x.autoUpdateAutoInstall = v),
+                          title: const Text('Устанавливать автоматически после проверки SHA-256'),
+                          subtitle: Text('Только для доверенной локальной папки: манифест не подписан, проверяется целостность (SHA-256), но не авторство', style: theme.textTheme.labelSmall),
+                        ),
+                        const SizedBox(height: 4),
+                        Wrap(spacing: 8, runSpacing: 8, children: [
+                          OutlinedButton.icon(
+                            onPressed: _working || controller.updateChecking ? null : _checkUpdates,
+                            icon: controller.updateChecking ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh_rounded, size: 17),
+                            label: const Text('Проверить обновления'),
+                          ),
+                          if (controller.availableUpdate != null)
+                            FilledButton.icon(
+                              onPressed: _working ? null : _installUpdate,
+                              icon: const Icon(Icons.system_update_alt_rounded, size: 18),
+                              label: Text('Установить ${controller.availableUpdate!.version}'),
+                            ),
+                        ]),
+                        if (controller.availableUpdate != null) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(color: theme.colorScheme.primaryContainer.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(12)),
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(
+                                'Доступно обновление ${controller.availableUpdate!.version} (сборка ${controller.availableUpdate!.buildNumber})',
+                                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                              ),
+                              if (controller.availableUpdate!.releasedAt != null)
+                                Text('Опубликовано: ${formatDateTime(controller.availableUpdate!.releasedAt!.toLocal())}', style: theme.textTheme.labelSmall),
+                              if (controller.availableUpdate!.notes.trim().isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(controller.availableUpdate!.notes.trim(), style: theme.textTheme.bodySmall, maxLines: 6, overflow: TextOverflow.ellipsis),
+                              ],
+                              const SizedBox(height: 4),
+                              Text(
+                                'Пакет: ${controller.availableUpdate!.spec.fileName} · SHA-256 ${controller.availableUpdate!.spec.sha256.substring(0, 16)}…',
+                                style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                              ),
+                            ]),
+                          ),
+                        ],
+                        if (controller.updateCheck != null && controller.updateCheck!.status != UpdateCheckStatus.updateAvailable) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            controller.updateCheck!.message,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: controller.updateCheck!.status == UpdateCheckStatus.hashMismatch ||
+                                      controller.updateCheck!.status == UpdateCheckStatus.invalidManifest ||
+                                      controller.updateCheck!.status == UpdateCheckStatus.sizeMismatch ||
+                                      controller.updateCheck!.status == UpdateCheckStatus.error ||
+                                      controller.updateCheck!.status == UpdateCheckStatus.missingFile
+                                  ? theme.colorScheme.error
+                                  : theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                        if (controller.lastUpdateCheckAt != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text('Последняя проверка: ${formatDateTime(controller.lastUpdateCheckAt!)}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
                   // ---------------- Tools & OCR ----------------
                   SectionCard(
                     title: 'Инструменты и распознавание',
@@ -965,6 +1176,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           title: 'Справка и возможности',
                           subtitle: 'Горячие клавиши, статус движка OCR (Windows.Media.Ocr / Tesseract) и офлайн-безопасность',
                           action: OutlinedButton.icon(onPressed: () => context.go('/help'), icon: const Icon(Icons.arrow_forward_rounded, size: 17), label: const Text('Открыть')),
+                        ),
+                        const Divider(height: 1),
+                        _SettingRow(
+                          icon: Icons.calendar_month_outlined,
+                          title: 'Производственный календарь РФ',
+                          subtitle: 'Локальный импорт обновлений на будущие годы (JSON) — файл calendar_update.json загружается автоматически при запуске',
+                          action: OutlinedButton.icon(
+                            onPressed: _working ? null : _importCalendar,
+                            icon: const Icon(Icons.upload_file_rounded, size: 17),
+                            label: const Text('Импортировать JSON'),
+                          ),
                         ),
                       ],
                     ),

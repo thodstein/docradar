@@ -49,6 +49,7 @@ import '../services/sync/sync_log.dart';
 import '../services/sync/sync_remote_store.dart';
 import '../services/sync/sync_server.dart';
 import '../services/backup_service.dart' show BackupVerifyResult;
+import '../services/update_service.dart';
 import '../services/vault_health_service.dart';
 import '../services/watch_folder_service.dart';
 import 'secure_key_store.dart';
@@ -93,7 +94,8 @@ class AppController extends ChangeNotifier {
     SecureKeyStore? secureStore,
     this.kdfParams,
     this.useLocalAuth = true,
-  }) {
+    UpdateService? updateService,
+  }) : _updateService = updateService {
     cryptoService = crypto ?? DefaultCryptoService();
     this.secureStore = secureStore ?? FlutterSecureKeyStore();
   }
@@ -172,6 +174,16 @@ class AppController extends ChangeNotifier {
   bool _initialized = false;
   StreamSubscription<dynamic>? _linkSub;
 
+  // Offline auto-update state
+  UpdateService? _updateService;
+  UpdateService get updateService => _updateService ??= UpdateService();
+  UpdateCheckResult? updateCheck;
+  UpdateCandidate? availableUpdate;
+  bool updateChecking = false;
+  DateTime? lastUpdateCheckAt;
+  String? _autoInstallAttempted;
+  Timer? _updateTimer;
+
   // ---------------------------------------------------------------------------
   // Initialization
   // ---------------------------------------------------------------------------
@@ -187,6 +199,9 @@ class AppController extends ChangeNotifier {
       settings = AppSettings.load(settingsFile);
       vaultDir = Directory(p.join(appDir.path, 'vault'));
       syncLog = SyncLogStore(file: File(p.join(vaultDir.path, 'sync_log.json')));
+      try {
+        UpdateService.defaultFolder(appDir).createSync(recursive: true);
+      } catch (_) {}
       calendar = await _loadCalendar();
       templates = await DefaultTemplates.load();
       vault = VaultManager(
@@ -309,16 +324,55 @@ class AppController extends ChangeNotifier {
   }
 
   Future<WorkdayCalculator> _loadCalendar() async {
+    WorkdayCalculator base;
     try {
       final raw = await rootBundle.loadString('assets/calendars/ru_workdays_2025_2028.json');
-      return WorkdayCalculator.fromJsonString(raw);
+      base = WorkdayCalculator.fromJsonString(raw);
     } catch (_) {
-      try {
-        final raw = await rootBundle.loadString('assets/calendars/ru_workdays_2025_2028.json'.replaceFirst('legacy/', ''));
-        return WorkdayCalculator.fromJsonString(raw);
-      } catch (_) {
-        return WorkdayCalculator.empty();
+      base = WorkdayCalculator.empty();
+    }
+    // Optional local production-calendar update (`<appDir>/calendar_update.json`):
+    // extends the bundled calendar with future years without shipping a new app
+    // build (TZ §4.2).
+    try {
+      final extra = File(p.join(appDir.path, 'calendar_update.json'));
+      if (extra.existsSync()) {
+        final data = WorkdayCalendarData.fromFile(extra);
+        if (data.knownYears.isNotEmpty) {
+          return WorkdayCalculator(base.data.merge(data));
+        }
       }
+    } catch (_) {
+      SafeLog.warn('Calendar update file ignored (invalid JSON)', name: 'calendar');
+    }
+    return base;
+  }
+
+  /// Imports a local JSON production-calendar update, persists it next to the
+  /// app settings and reloads the calendar immediately. Returns an error text
+  /// or null on success.
+  Future<String?> importCalendarUpdate(File source) async {
+    try {
+      final raw = await source.readAsString();
+      final incoming = WorkdayCalendarData.fromJsonString(raw);
+      if (incoming.knownYears.isEmpty) return 'В файле календаря нет данных ни за один год.';
+      final target = File(p.join(appDir.path, 'calendar_update.json'));
+      var merged = incoming;
+      if (target.existsSync()) {
+        try {
+          merged = WorkdayCalendarData.fromFile(target).merge(incoming);
+        } catch (_) {}
+      }
+      final tmp = File('${target.path}.tmp');
+      await tmp.writeAsString(jsonEncode(merged.toJson()), flush: true);
+      if (target.existsSync()) await target.delete();
+      await tmp.rename(target.path);
+      calendar = await _loadCalendar();
+      SafeLog.info('Calendar update imported (${merged.knownYears.length} years)', name: 'calendar');
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return 'Не удалось импортировать календарь: $e';
     }
   }
 
@@ -619,6 +673,7 @@ class AppController extends ChangeNotifier {
     unawaited(applyDesktopSettings());
     unawaited(DesktopService.instance.updateTrayStatus(unlocked: true, summary: notificationPlan?.urgentSummary));
     _armWatchFolder();
+    _armAutoUpdate();
     // Scheduled local backup (if auto-backup is on and the interval elapsed).
     unawaited(runScheduledBackupIfDue());
     // Import files shared into the app while it was locked.
@@ -674,6 +729,91 @@ class AppController extends ChangeNotifier {
     if (svc != null) unawaited(svc.stop());
   }
 
+  // ---------------------------------------------------------------------------
+  // Offline auto-update
+  // ---------------------------------------------------------------------------
+
+  /// Folder scanned for `docradar_update.json` + package (default
+  /// `<appDir>/updates`).
+  Directory get updateFolder {
+    final custom = settings.autoUpdateFolder.trim();
+    if (custom.isNotEmpty) return Directory(custom);
+    return UpdateService.defaultFolder(appDir);
+  }
+
+  void _armAutoUpdate() {
+    _updateTimer?.cancel();
+    _updateTimer = null;
+    if (!settings.autoUpdateEnabled) return;
+    _updateTimer = Timer.periodic(const Duration(hours: 6), (_) {
+      if (isUnlocked && settings.autoUpdateEnabled) unawaited(checkForUpdates(silent: true));
+    });
+    unawaited(checkForUpdates(silent: true));
+  }
+
+  /// Checks [updateFolder] for a newer verified build. Never throws; when
+  /// `autoUpdateAutoInstall` is on, a verified update is installed once
+  /// automatically (per version/build).
+  Future<UpdateCheckResult> checkForUpdates({bool silent = false}) async {
+    if (updateChecking) {
+      return updateCheck ?? const UpdateCheckResult(status: UpdateCheckStatus.error, message: 'Проверка обновлений уже выполняется.');
+    }
+    updateChecking = true;
+    if (!silent) notifyListeners();
+    try {
+      final result = await updateService.checkFolder(updateFolder);
+      updateCheck = result;
+      availableUpdate = result.hasUpdate ? result.candidate : null;
+      lastUpdateCheckAt = DateTime.now();
+      if (result.hasUpdate) {
+        SafeLog.info('Update available: ${result.latestVersion} (${result.latestBuild})', name: 'update');
+      } else if (result.status != UpdateCheckStatus.noManifest && result.status != UpdateCheckStatus.upToDate) {
+        SafeLog.warn('Update check: ${result.status.name}', name: 'update');
+      }
+      final candidate = availableUpdate;
+      if (candidate != null && settings.autoUpdateAutoInstall) {
+        final key = '${candidate.version}+${candidate.buildNumber}';
+        if (_autoInstallAttempted != key) {
+          _autoInstallAttempted = key;
+          unawaited(Future<void>.microtask(installAvailableUpdate));
+        }
+      }
+      return result;
+    } finally {
+      updateChecking = false;
+      notifyListeners();
+    }
+  }
+
+  /// Installs [availableUpdate] (verified again before installation).
+  Future<UpdateInstallResult> installAvailableUpdate() async {
+    final candidate = availableUpdate;
+    if (candidate == null) {
+      return const UpdateInstallResult(ok: false, message: 'Нет проверенного обновления для установки. Сначала выполните проверку.');
+    }
+    try {
+      final result = await updateService.installUpdate(
+        candidate,
+        appDir: appDir,
+        beforeExit: () async {
+          // Close the encrypted vault and wipe secrets/temp files before the
+          // Windows updater replaces the executable and exits the process.
+          if (isUnlocked) await lock();
+        },
+      );
+      if (!result.ok) {
+        SafeLog.warn('Update install failed: ${result.permissionRequired ? 'permission_required' : 'error'}', name: 'update');
+      }
+      notifyListeners();
+      return result;
+    } catch (e) {
+      SafeLog.warn('Update install failed: ${e.runtimeType}', name: 'update');
+      final result = UpdateInstallResult(ok: false, message: 'Не удалось установить обновление: $e');
+      notifyListeners();
+      return result;
+    }
+  }
+
   Future<void> _autoSyncOnUnlock() async {
     try {
       final devices = await pairedDevices();
@@ -685,6 +825,12 @@ class AppController extends ChangeNotifier {
 
   Future<void> _closeVault({bool wipeTemp = true}) async {
     _refreshDebounce?.cancel();
+    _updateTimer?.cancel();
+    _updateTimer = null;
+    updateCheck = null;
+    availableUpdate = null;
+    updateChecking = false;
+    _autoInstallAttempted = null;
     _stopWatchFolder();
     _pendingSharedPaths = [];
     _scrubSharedTmp();
@@ -2719,6 +2865,8 @@ class AppController extends ChangeNotifier {
     _refreshDebounce?.cancel();
     _liveReconnect?.cancel();
     _linkSub?.cancel();
+    _updateTimer?.cancel();
+    _updateTimer = null;
     unawaited(_syncDiscovery.dispose());
     super.dispose();
   }

@@ -36,6 +36,9 @@ class AppSettings {
     this.watchFolderAction = 'move',
     this.syncFolderPath = '',
     this.syncDownloadPolicy = 'hybrid',
+    this.autoUpdateEnabled = true,
+    this.autoUpdateFolder = '',
+    this.autoUpdateAutoInstall = false,
     List<String>? registryColumns,
     this.registryGroupBy = 'none',
   }) : registryColumns = registryColumns ?? const [];
@@ -89,6 +92,16 @@ class AppSettings {
   /// Android blob download policy: full | hybrid | on_demand.
   String syncDownloadPolicy;
 
+  /// Offline auto-update (folder with `docradar_update.json` + package copied
+  /// from a GitHub Actions artifact/release or a synced folder/USB drive).
+  /// Empty [autoUpdateFolder] means `<appDir>/updates`.
+  bool autoUpdateEnabled;
+  String autoUpdateFolder;
+
+  /// When true, a verified update is installed automatically on check;
+  /// otherwise the UI offers an explicit «Установить» action.
+  bool autoUpdateAutoInstall;
+
   /// Registry table: visible column keys and row grouping
   /// (none | status | category | workspace | owner).
   List<String> registryColumns;
@@ -126,6 +139,9 @@ class AppSettings {
         'watch_folder_action': watchFolderAction,
         'sync_folder_path': syncFolderPath,
         'sync_download_policy': syncDownloadPolicy,
+        'auto_update_enabled': autoUpdateEnabled,
+        'auto_update_folder': autoUpdateFolder,
+        'auto_update_auto_install': autoUpdateAutoInstall,
         'registry_columns': registryColumns,
         'registry_group_by': registryGroupBy,
       };
@@ -162,6 +178,9 @@ class AppSettings {
         watchFolderAction: (json['watch_folder_action'] ?? 'move').toString(),
         syncFolderPath: (json['sync_folder_path'] ?? '').toString(),
         syncDownloadPolicy: (json['sync_download_policy'] ?? 'hybrid').toString(),
+        autoUpdateEnabled: json['auto_update_enabled'] != false,
+        autoUpdateFolder: (json['auto_update_folder'] ?? '').toString(),
+        autoUpdateAutoInstall: json['auto_update_auto_install'] == true,
         registryColumns: (json['registry_columns'] as List?)?.map((e) => e.toString()).toList(),
         registryGroupBy: (json['registry_group_by'] ?? 'none').toString(),
       );

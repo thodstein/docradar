@@ -3,6 +3,7 @@ name: Build Windows and Android
 on:
   workflow_dispatch:
   push:
+    branches: [ main ]
     tags:
       - 'v*'
 
@@ -42,7 +43,6 @@ jobs:
           $releaseDir = "build\windows\x64\runner\Release"
           if (-not (Test-Path $releaseDir)) { throw "Windows build output not found: $releaseDir" }
           Compress-Archive -Path "$releaseDir\*" -DestinationPath "dist\DocRadar-windows-x64-release.zip" -Force
-          Copy-Item "dist\DocRadar-windows-x64-release.zip" "dist\DocRadar-windows-x64-release.zip" -Force
           Get-ChildItem dist
 
       - name: Upload Windows artifact
@@ -51,12 +51,6 @@ jobs:
           name: DocRadar-windows-x64-release
           path: dist/DocRadar-windows-x64-release.zip
           if-no-files-found: error
-
-      - name: Attach to GitHub Release (tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/DocRadar-windows-x64-release.zip
 
   android:
     name: Android (debug + release APK + AAB)
@@ -119,7 +113,7 @@ jobs:
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist/DocRadar-android-release-armeabi-v7a.apk
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk dist/DocRadar-android-release-x86_64.apk
 
-          # Universal release APK (one file for all ABIs)
+          # Universal release APK (one file for all ABIs, used by offline auto-update)
           flutter build apk --release
           cp build/app/outputs/flutter-apk/app-release.apk dist/DocRadar-android-release-universal.apk
 
@@ -136,8 +130,95 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-      - name: Attach to GitHub Release (tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  publish:
+    name: Offline update package and GitHub Release
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
         with:
-          files: dist/*
+          name: DocRadar-windows-x64-release
+          path: staging/windows
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: DocRadar-android
+          path: staging/android
+
+      - name: Assemble offline update package and manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp staging/windows/DocRadar-windows-x64-release.zip dist/
+          cp staging/android/* dist/
+          VERSION_FULL=$(grep -E '^version:' pubspec.yaml | head -n1 | sed -E 's/^version:[[:space:]]*//' | tr -d '\r')
+          VERSION_NAME="${VERSION_FULL%%+*}"
+          BUILD_NUMBER="${VERSION_FULL##*+}"
+          if [ "$BUILD_NUMBER" = "$VERSION_FULL" ] || [ -z "$BUILD_NUMBER" ]; then BUILD_NUMBER=1; fi
+          export VERSION_NAME BUILD_NUMBER
+          python3 - <<'PY'
+          import datetime, hashlib, json, os
+
+          def entry(name):
+              path = os.path.join('dist', name)
+              data = open(path, 'rb').read()
+              return {'file_name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+
+          version = os.environ['VERSION_NAME']
+          build = int(os.environ['BUILD_NUMBER'])
+          sha = os.environ.get('GITHUB_SHA', '')[:7]
+          manifest = {
+              'format': 1,
+              'version': version,
+              'build_number': build,
+              'released_at': datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z'),
+              'notes': f'DocRadar {version} (сборка {build}) — автоматическая сборка {sha}',
+              'files': {
+                  'windows': entry('DocRadar-windows-x64-release.zip'),
+                  'android': entry('DocRadar-android-release-universal.apk'),
+              },
+          }
+          with open(os.path.join('dist', 'docradar_update.json'), 'w', encoding='utf-8') as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          PY
+          ls -lh dist
+
+      - name: Upload offline update package
+        uses: actions/upload-artifact@v4
+        with:
+          name: DocRadar-update-package
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish or update rolling prerelease (main)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="auto-latest"
+          BODY="Автоматическая сборка последнего коммита main (${GITHUB_SHA::7}). Скачайте docradar_update.json и нужный пакет в папку автообновления DocRadar (Настройки → Автообновление) или укажите общую папку."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "DocRadar auto-build (main)" --notes "$BODY" --prerelease
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --prerelease --target "$GITHUB_SHA" --title "DocRadar auto-build (main)" --notes "$BODY"
+          fi
+
+      - name: Publish GitHub Release for tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "DocRadar $TAG" --generate-notes
+          fi

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/scope.dart';
+import '../../core/app_version.dart';
 import '../../core/utils/app_help.dart';
 import '../widgets/common.dart';
 
@@ -171,6 +172,8 @@ class _HelpScreenState extends State<HelpScreen> {
                         _StatChip(label: 'Напоминаний запланировано', value: '${controller.notificationsScheduled}'),
                         _StatChip(label: 'Схема БД', value: 'v2 · SQLCipher + FTS5'),
                         _StatChip(label: 'Масштаб текста', value: '${(zoom * 100).round()}%'),
+                        _StatChip(label: 'Версия DocRadar', value: '$appVersionName (сборка $appVersionCode)'),
+                        _StatChip(label: 'Автообновление', value: controller.settings.autoUpdateEnabled ? 'включено (офлайн-папка)' : 'выключено'),
                       ],
                     ),
                   ),
