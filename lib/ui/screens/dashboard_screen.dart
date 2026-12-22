@@ -25,13 +25,17 @@ class DashboardScreen extends StatelessWidget {
     }
   }
 
-  Future<void> _installUpdate(BuildContext context, AppController controller) async {
+  Future<void> _installUpdate(
+    BuildContext context,
+    AppController controller,
+  ) async {
     final cand = controller.availableUpdate;
     if (cand == null) return;
     final ok = await confirmAction(
       context,
       title: 'Установить обновление ${cand.version}?',
-      message: 'Проверенный пакет ${cand.spec.fileName} будет установлен. DocRadar закроет хранилище и перезапустится (Windows) либо откроет системный установщик APK (Android).',
+      message:
+          'Проверенный пакет ${cand.spec.fileName} будет установлен. DocRadar закроет хранилище и перезапустится (Windows) либо откроет системный установщик APK (Android).',
       confirmLabel: 'Установить',
     );
     if (!ok || !context.mounted) return;
@@ -43,6 +47,7 @@ class DashboardScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
     final repo = controller.repo;
+    final theme = Theme.of(context);
     final views = controller.activeViews;
     final counts = repo.statusCounts(views);
     final overdue = counts[TrafficStatus.overdue] ?? 0;
@@ -52,177 +57,628 @@ class DashboardScreen extends StatelessWidget {
     final ok = counts[TrafficStatus.ok] ?? 0;
     final done = counts[TrafficStatus.done] ?? 0;
     final today = repo.today;
-    final urgent = views.where((v) => v.status == TrafficStatus.overdue || v.status == TrafficStatus.critical || v.status == TrafficStatus.warning || v.status == TrafficStatus.inProgress).toList();
-    final upcoming = views.where((v) => v.effectiveDueDate != null && v.status != TrafficStatus.done && v.status != TrafficStatus.archived).toList()
-      ..sort((a, b) => a.status == TrafficStatus.overdue && b.status != TrafficStatus.overdue ? -1 : (b.status == TrafficStatus.overdue && a.status != TrafficStatus.overdue ? 1 : a.effectiveDueDate!.compareTo(b.effectiveDueDate!)));
-    final totalBudget = views.where((v) => v.status != TrafficStatus.done && v.status != TrafficStatus.archived).fold<double>(0, (s, v) => s + (v.doc.estimatedCost ?? 0));
+    final urgent = views
+        .where(
+          (v) =>
+              v.status == TrafficStatus.overdue ||
+              v.status == TrafficStatus.critical ||
+              v.status == TrafficStatus.warning ||
+              v.status == TrafficStatus.inProgress,
+        )
+        .toList();
+    final upcoming =
+        views
+            .where(
+              (v) =>
+                  v.effectiveDueDate != null &&
+                  v.status != TrafficStatus.done &&
+                  v.status != TrafficStatus.archived,
+            )
+            .toList()
+          ..sort(
+            (a, b) =>
+                a.status == TrafficStatus.overdue &&
+                    b.status != TrafficStatus.overdue
+                ? -1
+                : (b.status == TrafficStatus.overdue &&
+                          a.status != TrafficStatus.overdue
+                      ? 1
+                      : a.effectiveDueDate!.compareTo(b.effectiveDueDate!)),
+          );
+    final totalBudget = views
+        .where(
+          (v) =>
+              v.status != TrafficStatus.done &&
+              v.status != TrafficStatus.archived,
+        )
+        .fold<double>(0, (s, v) => s + (v.doc.estimatedCost ?? 0));
+    final pinnedViews = controller.pinnedViews;
+    final pendingOcr = controller.pendingOcrAttachments;
+    final topUpcoming = upcoming.take(8).toList();
 
-    return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= 900;
-      final pad = wide ? 28.0 : 16.0;
-      final tileWidth = wide ? (constraints.maxWidth - pad * 2 - 48 - 48) / 4 : (constraints.maxWidth - pad * 2 - 12) / 2;
-      return RefreshIndicator(
-        onRefresh: () => controller.refresh(),
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(pad, pad, pad, 32),
-          children: [
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1280),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    PageHeader(
-                      title: 'Обзор',
-                      subtitle: '${formatDateLongRu(today)} · ${controller.device.name}',
-                      actions: [
-                        OutlinedButton.icon(onPressed: () => context.go('/scan'), icon: const Icon(Icons.document_scanner_outlined, size: 18), label: const Text('Сканер')),
-                        OutlinedButton.icon(onPressed: () => _newDocument(context), icon: const Icon(Icons.add_rounded, size: 18), label: const Text('Новый документ')),
-                        FilledButton.icon(onPressed: () => context.go('/inbox'), icon: const Icon(Icons.file_upload_outlined, size: 18), label: const Text('Загрузить файлы')),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    _HeroBanner(overdue: overdue, critical: critical, warning: warning, inbox: controller.inboxViews.length, total: views.length, onInbox: () => context.go('/inbox')),
-                    const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 12,
-                      children: [
-                        SizedBox(width: tileWidth, child: MetricTile(label: 'Просрочено', value: '$overdue', icon: Icons.error_rounded, color: DocRadarColors.trafficOverdue, caption: overdue > 0 ? 'Требуется немедленно' : 'Просрочек нет', onTap: () => context.go('/registry?filter=overdue'))),
-                        SizedBox(width: tileWidth, child: MetricTile(label: 'Критично', value: '$critical', icon: Icons.local_fire_department_rounded, color: DocRadarColors.trafficCritical, caption: 'Порог близко', onTap: () => context.go('/registry?filter=critical'))),
-                        SizedBox(width: tileWidth, child: MetricTile(label: 'Внимание', value: '$warning', icon: Icons.warning_amber_rounded, color: DocRadarColors.trafficWarning, caption: 'Скоро срок', onTap: () => context.go('/registry?filter=warning'))),
-                        SizedBox(width: tileWidth, child: MetricTile(label: 'В работе', value: '$inProgress', icon: Icons.hourglass_top_rounded, color: DocRadarColors.trafficInProgress, caption: 'Отмечено вами', onTap: () => context.go('/registry?filter=in_progress'))),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    AdaptiveTwoPane(
-                      breakpoint: 1040,
-                      leftFlex: 5,
-                      rightFlex: 6,
-                      left: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          SectionCard(
-                            title: 'Структура сроков',
-                            subtitle: 'Активные документы реестра',
-                            icon: Icons.donut_large_rounded,
-                            child: counts.values.every((c) => c == 0)
-                                ? const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: EmptyState(icon: Icons.traffic_rounded, title: 'Пока нет документов', message: 'Загрузите сканы или создайте первую карточку — светофор сам рассчитает сроки.'))
-                                : _StatusDonut(counts: counts, total: views.length),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 900;
+        final pad = wide ? 28.0 : 16.0;
+        final contentWidth = constraints.maxWidth > 1280
+            ? 1280.0
+            : constraints.maxWidth;
+        final tileWidth = wide
+            ? (contentWidth - pad * 2 - 36) / 4
+            : (contentWidth - pad * 2 - 12) / 2;
+        return RefreshIndicator(
+          onRefresh: () => controller.refresh(),
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(pad, pad, pad, 32),
+            children: [
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1280),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      PageHeader(
+                        title: 'Обзор',
+                        subtitle:
+                            '${formatDateLongRu(today)} · ${controller.device.name}',
+                        actions: [
+                          OutlinedButton.icon(
+                            onPressed: () => context.go('/scan'),
+                            icon: const Icon(
+                              Icons.document_scanner_outlined,
+                              size: 18,
+                            ),
+                            label: const Text('Сканер'),
                           ),
-                          const SizedBox(height: 16),
-                          SectionCard(
-                            title: 'Быстрые действия',
-                            icon: Icons.bolt_rounded,
-                            child: Wrap(
-                              spacing: 10,
-                              runSpacing: 10,
-                              children: [
-                                _QuickAction(icon: Icons.inbox_rounded, label: 'Разобрать входящие${controller.inboxViews.isEmpty ? '' : ' (${controller.inboxViews.length})'}', onTap: () => context.go('/inbox')),
-                                _QuickAction(icon: Icons.rule_folder_rounded, label: 'Досье и комплектность', onTap: () => context.go('/dossiers')),
-                                _QuickAction(icon: Icons.document_scanner_outlined, label: 'Сканер документов', onTap: () => context.go('/scan')),
-                                _QuickAction(icon: Icons.calculate_outlined, label: 'Калькулятор сроков', onTap: () => context.go('/calculator')),
-                                _QuickAction(icon: Icons.file_copy_outlined, label: 'Дубликаты', onTap: () => context.go('/duplicates')),
-                                _QuickAction(icon: Icons.bookmarks_outlined, label: 'Шаблоны карточек', onTap: () => context.go('/templates')),
-                                _QuickAction(icon: Icons.insert_chart_rounded, label: 'Отчёты XLSX / PDF / ICS', onTap: () => context.go('/reports')),
-                                _QuickAction(icon: Icons.history_rounded, label: 'Журнал действий', onTap: () => context.go('/audit')),
-                                _QuickAction(icon: Icons.sync_rounded, label: 'Синхронизация с телефоном', onTap: () => context.go('/sync')),
-                                _QuickAction(icon: Icons.settings_backup_restore_rounded, label: 'Резервные копии', onTap: () => context.go('/settings')),
-                                _QuickAction(icon: Icons.help_outline_rounded, label: 'Справка и OCR', onTap: () => context.go('/help')),
-                                _QuickAction(icon: Icons.lock_rounded, label: 'Panic Lock сейчас', onTap: controller.panicLock, danger: true),
-                              ],
+                          OutlinedButton.icon(
+                            onPressed: () => _newDocument(context),
+                            icon: const Icon(Icons.add_rounded, size: 18),
+                            label: const Text('Новый документ'),
+                          ),
+                          FilledButton.icon(
+                            onPressed: () => context.go('/inbox'),
+                            icon: const Icon(
+                              Icons.file_upload_outlined,
+                              size: 18,
+                            ),
+                            label: const Text('Загрузить файлы'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      _HeroBanner(
+                        overdue: overdue,
+                        critical: critical,
+                        warning: warning,
+                        inbox: controller.inboxViews.length,
+                        total: views.length,
+                        onInbox: () => context.go('/inbox'),
+                      ),
+                      const SizedBox(height: 16),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
+                        children: [
+                          SizedBox(
+                            width: tileWidth,
+                            child: MetricTile(
+                              label: 'Просрочено',
+                              value: '$overdue',
+                              icon: Icons.error_rounded,
+                              color: DocRadarColors.trafficOverdue,
+                              caption: overdue > 0
+                                  ? 'Требуется немедленно'
+                                  : 'Просрочек нет',
+                              onTap: () =>
+                                  context.go('/registry?filter=overdue'),
+                            ),
+                          ),
+                          SizedBox(
+                            width: tileWidth,
+                            child: MetricTile(
+                              label: 'Критично',
+                              value: '$critical',
+                              icon: Icons.local_fire_department_rounded,
+                              color: DocRadarColors.trafficCritical,
+                              caption: 'Порог близко',
+                              onTap: () =>
+                                  context.go('/registry?filter=critical'),
+                            ),
+                          ),
+                          SizedBox(
+                            width: tileWidth,
+                            child: MetricTile(
+                              label: 'Внимание',
+                              value: '$warning',
+                              icon: Icons.warning_amber_rounded,
+                              color: DocRadarColors.trafficWarning,
+                              caption: 'Скоро срок',
+                              onTap: () =>
+                                  context.go('/registry?filter=warning'),
+                            ),
+                          ),
+                          SizedBox(
+                            width: tileWidth,
+                            child: MetricTile(
+                              label: 'В работе',
+                              value: '$inProgress',
+                              icon: Icons.hourglass_top_rounded,
+                              color: DocRadarColors.trafficInProgress,
+                              caption: 'Отмечено вами',
+                              onTap: () =>
+                                  context.go('/registry?filter=in_progress'),
                             ),
                           ),
                         ],
                       ),
-                      right: SectionCard(
-                        title: 'Ближайшие сроки',
-                        subtitle: urgent.isEmpty ? 'Нет срочных задач — всё под контролем' : '${urgent.length} ${pluralRu(urgent.length, 'документ требует', 'документа требуют', 'документов требуют')} внимания',
-                        icon: Icons.schedule_rounded,
-                        trailing: upcoming.isEmpty ? null : TextButton(onPressed: () => context.go('/registry'), child: const Text('Весь реестр')),
-                        child: upcoming.isEmpty
-                            ? const EmptyState(icon: Icons.event_available_rounded, title: 'Сроки не назначены', message: 'Укажите дату срока в карточке документа, и он появится в этом списке.')
-                            : Column(
+                      const SizedBox(height: 16),
+                      AdaptiveTwoPane(
+                        breakpoint: 1040,
+                        leftFlex: 5,
+                        rightFlex: 6,
+                        left: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            SectionCard(
+                              title: 'Структура сроков',
+                              subtitle: 'Активные документы реестра',
+                              icon: Icons.donut_large_rounded,
+                              child: counts.values.every((c) => c == 0)
+                                  ? const Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        vertical: 16,
+                                      ),
+                                      child: EmptyState(
+                                        icon: Icons.traffic_rounded,
+                                        title: 'Пока нет документов',
+                                        message: 'Загрузите сканы или создайте первую карточку — светофор сам рассчитает сроки.',
+                                      ),
+                                    )
+                                  : _StatusDonut(
+                                      counts: counts,
+                                      total: views.length,
+                                    ),
+                            ),
+                            const SizedBox(height: 16),
+                            SectionCard(
+                              title: 'Быстрые действия',
+                              icon: Icons.bolt_rounded,
+                              child: Wrap(
+                                spacing: 10,
+                                runSpacing: 10,
                                 children: [
-                                  for (final v in upcoming.take(8)) ...[
-                                    _DeadlineRow(view: v, onTap: () => context.go('/doc/${v.id}')),
-                                    if (v != upcoming.take(8).last) const Divider(height: 1),
-                                  ],
+                                  _QuickAction(
+                                    icon: Icons.inbox_rounded,
+                                    label:
+                                        'Разобрать входящие${controller.inboxViews.isEmpty ? '' : ' (${controller.inboxViews.length})'}',
+                                    onTap: () => context.go('/inbox'),
+                                  ),
+                                  _QuickAction(
+                                    icon: Icons.rule_folder_rounded,
+                                    label: 'Досье и комплектность',
+                                    onTap: () => context.go('/dossiers'),
+                                  ),
+                                  _QuickAction(
+                                    icon: Icons.document_scanner_outlined,
+                                    label: 'Сканер документов',
+                                    onTap: () => context.go('/scan'),
+                                  ),
+                                  _QuickAction(
+                                    icon: Icons.calculate_outlined,
+                                    label: 'Калькулятор сроков',
+                                    onTap: () => context.go('/calculator'),
+                                  ),
+                                  _QuickAction(
+                                    icon: Icons.file_copy_outlined,
+                                    label: 'Дубликаты',
+                                    onTap: () => context.go('/duplicates'),
+                                  ),
+                                  _QuickAction(
+                                    icon: Icons.bookmarks_outlined,
+                                    label: 'Шаблоны карточек',
+                                    onTap: () => context.go('/templates'),
+                                  ),
+                                  _QuickAction(
+                                    icon: Icons.sell_outlined,
+                                    label: 'Теги и метки',
+                                    onTap: () => context.go('/tags'),
+                                  ),
+                                  _QuickAction(
+                                    icon: Icons.insert_chart_rounded,
+                                    label: 'Отчёты XLSX / PDF / ICS',
+                                    onTap: () => context.go('/reports'),
+                                  ),
+                                  _QuickAction(
+                                    icon: Icons.history_rounded,
+                                    label: 'Журнал действий',
+                                    onTap: () => context.go('/audit'),
+                                  ),
+                                  _QuickAction(
+                                    icon: Icons.sync_rounded,
+                                    label: 'Синхронизация с телефоном',
+                                    onTap: () => context.go('/sync'),
+                                  ),
+                                  _QuickAction(
+                                    icon: Icons.settings_backup_restore_rounded,
+                                    label: 'Резервные копии',
+                                    onTap: () => context.go('/settings'),
+                                  ),
+                                  _QuickAction(
+                                    icon: Icons.help_outline_rounded,
+                                    label: 'Справка и OCR',
+                                    onTap: () => context.go('/help'),
+                                  ),
+                                  _QuickAction(
+                                    icon: Icons.lock_rounded,
+                                    label: 'Panic Lock сейчас',
+                                    onTap: controller.panicLock,
+                                    danger: true,
+                                  ),
                                 ],
                               ),
+                            ),
+                          ],
+                        ),
+                        right: SectionCard(
+                          title: 'Ближайшие сроки',
+                          subtitle: urgent.isEmpty
+                              ? 'Нет срочных задач — всё под контролем'
+                              : '${urgent.length} ${pluralRu(urgent.length, 'документ требует', 'документа требуют', 'документов требуют')} внимания',
+                          icon: Icons.schedule_rounded,
+                          trailing: upcoming.isEmpty
+                              ? null
+                              : TextButton(
+                                  onPressed: () => context.go('/registry'),
+                                  child: const Text('Весь реестр'),
+                                ),
+                          child: upcoming.isEmpty
+                              ? const EmptyState(
+                                  icon: Icons.event_available_rounded,
+                                  title: 'Сроки не назначены',
+                                  message: 'Укажите дату срока в карточке документа, и он появится в этом списке.',
+                                )
+                              : Column(
+                                  children: [
+                                    for (final v in topUpcoming) ...[
+                                      _DeadlineRow(
+                                        view: v,
+                                        onTap: () => context.go('/doc/${v.id}'),
+                                      ),
+                                      if (v != topUpcoming.last)
+                                        const Divider(height: 1),
+                                    ],
+                                  ],
+                                ),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 12,
-                      children: [
-                        _MiniStat(icon: Icons.verified_rounded, label: 'В норме', value: '$ok', color: DocRadarColors.trafficOk),
-                        _MiniStat(icon: Icons.task_alt_rounded, label: 'Исполнено', value: '$done', color: DocRadarColors.trafficNeutral),
-                        _MiniStat(icon: Icons.payments_outlined, label: 'Оценочная стоимость активных', value: formatMoney(totalBudget), color: DocRadarColors.petrol),
-                        _MiniStat(icon: Icons.notifications_active_outlined, label: 'Напоминаний запланировано', value: '${controller.notificationsScheduled}', color: DocRadarColors.petrol),
+                      const SizedBox(height: 16),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
+                        children: [
+                          _MiniStat(
+                            icon: Icons.verified_rounded,
+                            label: 'В норме',
+                            value: '$ok',
+                            color: DocRadarColors.trafficOk,
+                          ),
+                          _MiniStat(
+                            icon: Icons.task_alt_rounded,
+                            label: 'Исполнено',
+                            value: '$done',
+                            color: DocRadarColors.trafficNeutral,
+                          ),
+                          _MiniStat(
+                            icon: Icons.payments_outlined,
+                            label: 'Оценочная стоимость активных',
+                            value: formatMoney(totalBudget),
+                            color: theme.colorScheme.primary,
+                          ),
+                          _MiniStat(
+                            icon: Icons.notifications_active_outlined,
+                            label: 'Напоминаний запланировано',
+                            value: '${controller.notificationsScheduled}',
+                            color: theme.colorScheme.primary,
+                          ),
+                        ],
+                      ),
+                      if (controller.availableUpdate != null) ...[
+                        const SizedBox(height: 12),
+                        _UpdateAvailableBanner(
+                          candidate: controller.availableUpdate!,
+                          installing: controller.updateChecking,
+                          onInstall: () => _installUpdate(context, controller),
+                          onSettings: () => context.go('/settings'),
+                        ),
                       ],
-                    ),
-                    if (controller.availableUpdate != null) ...[
-                      const SizedBox(height: 12),
-                      _UpdateAvailableBanner(
-                        candidate: controller.availableUpdate!,
-                        installing: controller.updateChecking,
-                        onInstall: () => _installUpdate(context, controller),
+                      if (pendingOcr.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        _PendingOcrBanner(
+                          count: pendingOcr.length,
+                          busy: controller.busy,
+                          onRun: () async {
+                            final done = await controller.runPendingOcr();
+                            if (context.mounted) {
+                              if (done > 0) {
+                                showSnack(
+                                  context,
+                                  'Распознано вложений: $done.',
+                                );
+                              } else if (controller.cancelRequested) {
+                                showSnack(
+                                  context,
+                                  'Распознавание отменено — прогресс сохранён.',
+                                );
+                              } else {
+                                showSnack(
+                                  context,
+                                  'Не удалось распознать вложения: проверьте OCR-движок в справке.',
+                                  error: true,
+                                );
+                              }
+                            }
+                          },
+                        ),
+                      ],
+                      if (controller.notificationPlan != null &&
+                          (controller.notificationPlan!.overdue > 0 ||
+                              controller.notificationPlan!.critical > 0)) ...[
+                        const SizedBox(height: 16),
+                        _AlertBanner(
+                          overdue: controller.notificationPlan!.overdue,
+                          critical: controller.notificationPlan!.critical,
+                          text:
+                              controller.notificationPlan!.urgentSummary ??
+                              'Есть документы, требующие внимания',
+                          onView: () => context.go('/registry?filter=overdue'),
+                        ),
+                      ],
+                      if (controller.lockedPrivateWorkspaces.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        _LockedWorkspacesCard(
+                          workspaces: controller.lockedPrivateWorkspaces,
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      _AttentionCard(
+                        views: views,
+                        today: today,
+                        custodyOverdue: views
+                            .where((v) => v.isCustodyReturnOverdue(today))
+                            .toList(),
+                        letters: views
+                            .where(
+                              (v) =>
+                                  v.doc.docType == 'correspondence' &&
+                                  v.status.isActive &&
+                                  v.status != TrafficStatus.overdue &&
+                                  v.doc.isInbox != 1,
+                            )
+                            .toList(),
+                        submissionWindow: views
+                            .where((v) => v.inSubmissionWindow)
+                            .toList(),
+                        next14:
+                            views.where((v) {
+                              final d = v.effectiveDueDate;
+                              if (d == null || !v.status.isActive) return false;
+                              final diff = calendarDaysBetween(today, d);
+                              return diff >= 0 && diff <= 14;
+                            }).toList()..sort(
+                              (a, b) => a.effectiveDueDate!.compareTo(
+                                b.effectiveDueDate!,
+                              ),
+                            ),
+                      ),
+                      const SizedBox(height: 16),
+                      if (pinnedViews.isNotEmpty) ...[
+                        _PinnedDocumentsCard(
+                          views: pinnedViews,
+                          onUnpin: (id) async {
+                            await controller.togglePinnedDocument(id);
+                            if (context.mounted) {
+                              showSnack(
+                                context,
+                                'Документ откреплён от обзора.',
+                              );
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+                      const _DeadlineCalendarCard(),
+                      const SizedBox(height: 16),
+                      const _HorizonCard(),
+                      const SizedBox(height: 16),
+                      _PinnedDossiersCard(
+                        dossiers: controller.dossiers
+                            .where((d) => d.isPinned == 1)
+                            .toList(),
+                      ),
+                      const SizedBox(height: 16),
+                      _SystemStatusCard(
+                        lastBackupAt: controller.settings.lastBackupAt,
+                        syncFolderSet: controller.settings.syncFolderPath
+                            .trim()
+                            .isNotEmpty,
+                        onSync: () => context.go('/sync'),
                         onSettings: () => context.go('/settings'),
                       ),
                     ],
-                    if (controller.notificationPlan != null && (controller.notificationPlan!.overdue > 0 || controller.notificationPlan!.critical > 0)) ...[
-                      const SizedBox(height: 16),
-                      _AlertBanner(
-                        overdue: controller.notificationPlan!.overdue,
-                        critical: controller.notificationPlan!.critical,
-                        text: controller.notificationPlan!.urgentSummary ?? 'Есть документы, требующие внимания',
-                        onView: () => context.go('/registry?filter=overdue'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _PendingOcrBanner extends StatelessWidget {
+  const _PendingOcrBanner({
+    required this.count,
+    required this.busy,
+    required this.onRun,
+  });
+  final int count;
+  final bool busy;
+  final Future<void> Function() onRun;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.primaryContainer.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: theme.colorScheme.primary.withValues(alpha: 0.3),
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final narrow = c.maxWidth < 560;
+          final text = Row(
+            children: [
+              SoftIcon(
+                icon: Icons.document_scanner_outlined,
+                size: 38,
+                color: theme.colorScheme.primary,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Ожидают распознавания: $count ${pluralRu(count, 'вложение', 'вложения', 'вложений')}',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
                       ),
-                    ],
-                    if (controller.lockedPrivateWorkspaces.isNotEmpty) ...[
-                      const SizedBox(height: 16),
-                      _LockedWorkspacesCard(workspaces: controller.lockedPrivateWorkspaces),
-                    ],
-                    const SizedBox(height: 16),
-                    _AttentionCard(
-                      views: views,
-                      today: today,
-                      custodyOverdue: views.where((v) => v.isCustodyReturnOverdue(today)).toList(),
-                      letters: views.where((v) => v.doc.docType == 'correspondence' && v.status.isActive && v.status != TrafficStatus.overdue && v.doc.isInbox != 1).toList(),
-                      submissionWindow: views.where((v) => v.inSubmissionWindow).toList(),
-                      next14: views
-                          .where((v) {
-                            final d = v.effectiveDueDate;
-                            if (d == null || !v.status.isActive) return false;
-                            final diff = calendarDaysBetween(today, d);
-                            return diff >= 0 && diff <= 14;
-                          })
-                          .toList()
-                        ..sort((a, b) => a.effectiveDueDate!.compareTo(b.effectiveDueDate!)),
                     ),
-                    const SizedBox(height: 16),
-                    const _DeadlineCalendarCard(),
-                    const SizedBox(height: 16),
-                    const _HorizonCard(),
-                    const SizedBox(height: 16),
-                    _PinnedDossiersCard(dossiers: controller.dossiers.where((d) => d.isPinned == 1).toList()),
-                    const SizedBox(height: 16),
-                    _SystemStatusCard(
-                      lastBackupAt: controller.settings.lastBackupAt,
-                      syncFolderSet: controller.settings.syncFolderPath.trim().isNotEmpty,
-                      onSync: () => context.go('/sync'),
-                      onSettings: () => context.go('/settings'),
+                    const SizedBox(height: 2),
+                    Text(
+                      'OCR выполняется офлайн и заполнит реквизиты карточки автоматически. Прогресс можно отменить в верхней полосе.',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+          final button = FilledButton.icon(
+            onPressed: busy ? null : onRun,
+            icon: busy
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.playlist_play_rounded, size: 18),
+            label: Text(busy ? 'Распознавание…' : 'Распознать'),
+          );
+          if (narrow) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [text, const SizedBox(height: 10), button],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: text),
+              const SizedBox(width: 12),
+              button,
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _PinnedDocumentsCard extends StatelessWidget {
+  const _PinnedDocumentsCard({required this.views, required this.onUnpin});
+  final List<DocumentView> views;
+  final Future<void> Function(String id) onUnpin;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final shown = views.take(8).toList();
+    return SectionCard(
+      title: 'Закреплённые документы',
+      subtitle: views.length > shown.length
+          ? 'Показаны первые ${shown.length} из ${views.length}'
+          : 'Быстрый доступ к важным карточкам — закрепляйте документы в меню «Ещё» карточки',
+      icon: Icons.push_pin_rounded,
+      trailing: Text(
+        '${views.length}',
+        style: theme.textTheme.labelLarge?.copyWith(
+          color: theme.colorScheme.primary,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < shown.length; i++) ...[
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => context.go('/doc/${shown[i].id}'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                child: Row(
+                  children: [
+                    SoftIcon(
+                      icon: docTypeIconData(shown[i].doc.docType),
+                      color: shown[i].status.color,
+                      size: 36,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            shown[i].title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            deadlineSummary(shown[i]),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    StatusPill(status: shown[i].status, compact: true),
+                    IconButton(
+                      tooltip: 'Открепить от обзора',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => onUnpin(shown[i].id),
+                      icon: const Icon(Icons.push_pin_rounded, size: 18),
                     ),
                   ],
                 ),
               ),
             ),
+            if (i < shown.length - 1) const Divider(height: 1),
           ],
-        ),
-      );
-    });
+        ],
+      ),
+    );
   }
 }
 
@@ -246,24 +702,38 @@ class _UpdateAvailableBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: theme.colorScheme.primaryContainer.withValues(alpha: 0.65),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: theme.colorScheme.primary.withValues(alpha: 0.35)),
+        border: Border.all(
+          color: theme.colorScheme.primary.withValues(alpha: 0.35),
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SoftIcon(icon: Icons.system_update_rounded, size: 38, color: theme.colorScheme.primary),
+          SoftIcon(
+            icon: Icons.system_update_rounded,
+            size: 38,
+            color: theme.colorScheme.primary,
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Доступно обновление DocRadar ${candidate.version}', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+                Text(
+                  'Доступно обновление DocRadar ${candidate.version}',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
                 const SizedBox(height: 2),
                 Text(
                   'Сборка ${candidate.buildNumber} · проверено по SHA-256 · ${candidate.spec.fileName}${candidate.notes.trim().isEmpty ? '' : ' · ${candidate.notes.trim()}'}',
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.35),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    height: 1.35,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -272,7 +742,10 @@ class _UpdateAvailableBanner extends StatelessWidget {
                   children: [
                     FilledButton.icon(
                       onPressed: installing ? null : onInstall,
-                      icon: const Icon(Icons.system_update_alt_rounded, size: 17),
+                      icon: const Icon(
+                        Icons.system_update_alt_rounded,
+                        size: 17,
+                      ),
                       label: const Text('Установить'),
                     ),
                     OutlinedButton.icon(
@@ -309,13 +782,14 @@ class _DeadlineCalendarCardState extends State<_DeadlineCalendarCard> {
   }
 
   static Color _colorFor(TrafficStatus status) => switch (status) {
-        TrafficStatus.overdue => DocRadarColors.trafficOverdue,
-        TrafficStatus.critical => DocRadarColors.trafficCritical,
-        TrafficStatus.warning => DocRadarColors.trafficWarning,
-        TrafficStatus.inProgress => DocRadarColors.trafficInProgress,
-        TrafficStatus.ok => DocRadarColors.trafficOk,
-        TrafficStatus.done || TrafficStatus.archived => DocRadarColors.trafficNeutral,
-      };
+    TrafficStatus.overdue => DocRadarColors.trafficOverdue,
+    TrafficStatus.critical => DocRadarColors.trafficCritical,
+    TrafficStatus.warning => DocRadarColors.trafficWarning,
+    TrafficStatus.inProgress => DocRadarColors.trafficInProgress,
+    TrafficStatus.ok => DocRadarColors.trafficOk,
+    TrafficStatus.done ||
+    TrafficStatus.archived => DocRadarColors.trafficNeutral,
+  };
 
   void _shift(int delta) {
     setState(() => _month = DeadlineCalendar.monthShift(_month, delta));
@@ -333,7 +807,12 @@ class _DeadlineCalendarCardState extends State<_DeadlineCalendarCard> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('${formatDateLongRu(day.date)} · ${day.docs.length} ${pluralRu(day.docs.length, 'срок', 'срока', 'сроков')}', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+              Text(
+                '${formatDateLongRu(day.date)} · ${day.docs.length} ${pluralRu(day.docs.length, 'срок', 'срока', 'сроков')}',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
               const SizedBox(height: 8),
               Flexible(
                 child: ListView(
@@ -342,9 +821,21 @@ class _DeadlineCalendarCardState extends State<_DeadlineCalendarCard> {
                     for (final v in day.docs)
                       ListTile(
                         contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.circle, size: 14, color: _colorFor(v.status)),
-                        title: Text(v.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text('${v.docTypeRu} · ${v.status.labelRu}${v.ownerLabel == '—' ? '' : ' · ${v.ownerLabel}'}', style: theme.textTheme.labelSmall),
+                        leading: Icon(
+                          Icons.circle,
+                          size: 14,
+                          color: _colorFor(v.status),
+                        ),
+                        title: Text(
+                          v.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text(
+                          '${v.docTypeRu} · ${v.status.labelRu}${v.ownerLabel == '—' ? '' : ' · ${v.ownerLabel}'}',
+                          style: theme.textTheme.labelSmall,
+                        ),
                         trailing: const Icon(Icons.chevron_right_rounded),
                         onTap: () {
                           Navigator.of(ctx).pop();
@@ -366,21 +857,35 @@ class _DeadlineCalendarCardState extends State<_DeadlineCalendarCard> {
     final controller = AppScope.of(context);
     final theme = Theme.of(context);
     final now = controller.repo.today;
-    final grid = DeadlineCalendar.buildMonth(controller.views, _month);
-    final monthCount = grid.where((d) => d.inMonth && d.hasDeadlines).fold<int>(0, (s, d) => s + d.docs.length);
+    final grid = DeadlineCalendar.buildMonth(controller.visibleViews, _month);
+    final monthCount = grid
+        .where((d) => d.inMonth && d.hasDeadlines)
+        .fold<int>(0, (s, d) => s + d.docs.length);
     return SectionCard(
       title: 'Календарь сроков',
-      subtitle: '${DeadlineCalendar.monthTitle(_month)} · дедлайнов в месяце: $monthCount. Нажмите на день, чтобы открыть список документов',
+      subtitle:
+          '${DeadlineCalendar.monthTitle(_month)} · дедлайнов в месяце: $monthCount. Нажмите на день, чтобы открыть список документов',
       icon: Icons.calendar_month_rounded,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          IconButton(tooltip: 'Предыдущий месяц', visualDensity: VisualDensity.compact, onPressed: () => _shift(-1), icon: const Icon(Icons.chevron_left_rounded)),
+          IconButton(
+            tooltip: 'Предыдущий месяц',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _shift(-1),
+            icon: const Icon(Icons.chevron_left_rounded),
+          ),
           TextButton(
-            onPressed: () => setState(() => _month = DateTime(now.year, now.month, 1)),
+            onPressed: () =>
+                setState(() => _month = DateTime(now.year, now.month, 1)),
             child: const Text('Сегодня'),
           ),
-          IconButton(tooltip: 'Следующий месяц', visualDensity: VisualDensity.compact, onPressed: () => _shift(1), icon: const Icon(Icons.chevron_right_rounded)),
+          IconButton(
+            tooltip: 'Следующий месяц',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _shift(1),
+            icon: const Icon(Icons.chevron_right_rounded),
+          ),
         ],
       ),
       child: Column(
@@ -391,7 +896,15 @@ class _DeadlineCalendarCardState extends State<_DeadlineCalendarCard> {
               for (final w in const ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'])
                 Expanded(
                   child: Center(
-                    child: Text(w, style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w800, color: w == 'Сб' || w == 'Вс' ? theme.colorScheme.error : theme.colorScheme.onSurfaceVariant)),
+                    child: Text(
+                      w,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: w == 'Сб' || w == 'Вс'
+                            ? theme.colorScheme.error
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                   ),
                 ),
             ],
@@ -401,18 +914,33 @@ class _DeadlineCalendarCardState extends State<_DeadlineCalendarCard> {
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             itemCount: grid.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 7, childAspectRatio: 1.05, mainAxisSpacing: 4, crossAxisSpacing: 4),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 7,
+              childAspectRatio: 1.05,
+              mainAxisSpacing: 4,
+              crossAxisSpacing: 4,
+            ),
             itemBuilder: (context, i) {
               final day = grid[i];
-              final isToday = day.date.year == now.year && day.date.month == now.month && day.date.day == now.day;
-              final color = day.worstStatus == null ? theme.colorScheme.primary : _colorFor(day.worstStatus!);
+              final isToday =
+                  day.date.year == now.year &&
+                  day.date.month == now.month &&
+                  day.date.day == now.day;
+              final color = day.worstStatus == null
+                  ? theme.colorScheme.primary
+                  : _colorFor(day.worstStatus!);
               return Material(
                 color: day.inMonth
-                    ? (day.hasDeadlines ? color.withValues(alpha: 0.12) : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.35))
+                    ? (day.hasDeadlines
+                          ? color.withValues(alpha: 0.12)
+                          : theme.colorScheme.surfaceContainerHighest
+                                .withValues(alpha: 0.35))
                     : Colors.transparent,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(9),
-                  side: isToday ? BorderSide(color: theme.colorScheme.primary, width: 1.6) : BorderSide.none,
+                  side: isToday
+                      ? BorderSide(color: theme.colorScheme.primary, width: 1.6)
+                      : BorderSide.none,
                 ),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(9),
@@ -423,8 +951,16 @@ class _DeadlineCalendarCardState extends State<_DeadlineCalendarCard> {
                       Text(
                         '${day.date.day}',
                         style: theme.textTheme.labelMedium?.copyWith(
-                          fontWeight: isToday ? FontWeight.w900 : FontWeight.w600,
-                          color: day.inMonth ? (isToday ? theme.colorScheme.primary : theme.colorScheme.onSurface) : theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
+                          fontWeight: isToday
+                              ? FontWeight.w900
+                              : FontWeight.w600,
+                          color: day.inMonth
+                              ? (isToday
+                                    ? theme.colorScheme.primary
+                                    : theme.colorScheme.onSurface)
+                              : theme.colorScheme.onSurfaceVariant.withValues(
+                                  alpha: 0.4,
+                                ),
                         ),
                       ),
                       if (day.hasDeadlines) ...[
@@ -432,11 +968,18 @@ class _DeadlineCalendarCardState extends State<_DeadlineCalendarCard> {
                         Wrap(
                           spacing: 2,
                           children: [
-                            for (var k = 0; k < (day.docs.length > 3 ? 3 : day.docs.length); k++)
+                            for (
+                              var k = 0;
+                              k < (day.docs.length > 3 ? 3 : day.docs.length);
+                              k++
+                            )
                               Container(
                                 width: 5,
                                 height: 5,
-                                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                                decoration: BoxDecoration(
+                                  color: color,
+                                  shape: BoxShape.circle,
+                                ),
                               ),
                           ],
                         ),
@@ -452,10 +995,19 @@ class _DeadlineCalendarCardState extends State<_DeadlineCalendarCard> {
             spacing: 12,
             runSpacing: 4,
             children: const [
-              _LegendDot(label: 'Просрочено', color: DocRadarColors.trafficOverdue),
-              _LegendDot(label: 'Критично', color: DocRadarColors.trafficCritical),
+              _LegendDot(
+                label: 'Просрочено',
+                color: DocRadarColors.trafficOverdue,
+              ),
+              _LegendDot(
+                label: 'Критично',
+                color: DocRadarColors.trafficCritical,
+              ),
               _LegendDot(label: 'Скоро', color: DocRadarColors.trafficWarning),
-              _LegendDot(label: 'В работе', color: DocRadarColors.trafficInProgress),
+              _LegendDot(
+                label: 'В работе',
+                color: DocRadarColors.trafficInProgress,
+              ),
               _LegendDot(label: 'В норме', color: DocRadarColors.trafficOk),
             ],
           ),
@@ -476,16 +1028,32 @@ class _LegendDot extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
         const SizedBox(width: 4),
-        Text(label, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
       ],
     );
   }
 }
 
 class _HeroBanner extends StatelessWidget {
-  const _HeroBanner({required this.overdue, required this.critical, required this.warning, required this.inbox, required this.total, required this.onInbox});
+  const _HeroBanner({
+    required this.overdue,
+    required this.critical,
+    required this.warning,
+    required this.inbox,
+    required this.total,
+    required this.onInbox,
+  });
 
   final int overdue;
   final int critical;
@@ -503,68 +1071,131 @@ class _HeroBanner extends StatelessWidget {
     final headline = total == 0
         ? 'Начните с загрузки первого документа'
         : problem == 0
-            ? 'Срочных проблем нет — держите руку на пульсе'
-            : '$problem ${pluralRu(problem, 'документ требует', 'документа требуют', 'документов требуют')} немедленного внимания';
+        ? 'Срочных проблем нет — держите руку на пульсе'
+        : '$problem ${pluralRu(problem, 'документ требует', 'документа требуют', 'документов требуют')} немедленного внимания';
     final sub = total == 0
         ? 'Перетащите PDF или сканы во «Входящие»: DocRadar распознает реквизиты офлайн и рассчитает срок по календарю РФ.'
         : 'Под контролем $total ${pluralRu(total, 'документ', 'документа', 'документов')} · просрочено $overdue · критично $critical · внимание $warning${inbox > 0 ? ' · во входящих $inbox' : ''}';
     return Container(
       padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
-        gradient: LinearGradient(colors: [base, Color.lerp(base, Colors.black, 0.35)!], begin: Alignment.topLeft, end: Alignment.bottomRight),
+        gradient: LinearGradient(
+          colors: [base, Color.lerp(base, Colors.black, 0.35)!],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
         borderRadius: BorderRadius.circular(22),
       ),
-      child: LayoutBuilder(builder: (context, c) {
-        final narrow = c.maxWidth < 640;
-        final text = Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(999)),
-                child: Row(mainAxisSize: MainAxisSize.min, children: const [
-                  Icon(Icons.wifi_off_rounded, size: 14, color: Colors.white),
-                  SizedBox(width: 6),
-                  Text('100% локально · без облака', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
-                ]),
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final narrow = c.maxWidth < 640;
+          final text = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: const [
+                          Icon(
+                            Icons.wifi_off_rounded,
+                            size: 14,
+                            color: Colors.white,
+                          ),
+                          SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              '100% локально · без облака',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ]),
-            const SizedBox(height: 12),
-            Text(headline, style: theme.textTheme.headlineSmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w800, height: 1.15)),
-            const SizedBox(height: 8),
-            Text(sub, style: theme.textTheme.bodyMedium?.copyWith(color: Colors.white.withValues(alpha: 0.82), height: 1.45)),
-            if (narrow) ...[
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              Text(
+                headline,
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
+                  height: 1.15,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                sub,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: Colors.white.withValues(alpha: 0.82),
+                  height: 1.45,
+                ),
+              ),
+              if (narrow) ...[
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: base,
+                  ),
+                  onPressed: onInbox,
+                  icon: const Icon(Icons.inbox_rounded, size: 18),
+                  label: const Text('Открыть входящие'),
+                ),
+              ],
+            ],
+          );
+          final radar = Container(
+            width: 86,
+            height: 86,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
+            ),
+            child: const Icon(
+              Icons.radar_rounded,
+              size: 46,
+              color: Colors.white,
+            ),
+          );
+          if (narrow) return text;
+          return Row(
+            children: [
+              Expanded(child: text),
+              const SizedBox(width: 16),
               FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: base),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: base,
+                ),
                 onPressed: onInbox,
                 icon: const Icon(Icons.inbox_rounded, size: 18),
                 label: const Text('Открыть входящие'),
               ),
+              const SizedBox(width: 12),
+              radar,
             ],
-          ],
-        );
-        final radar = Container(
-          width: 86,
-          height: 86,
-          decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.12), shape: BoxShape.circle, border: Border.all(color: Colors.white.withValues(alpha: 0.25))),
-          child: const Icon(Icons.radar_rounded, size: 46, color: Colors.white),
-        );
-        if (narrow) return text;
-        return Row(children: [
-          Expanded(child: text),
-          const SizedBox(width: 16),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: base),
-            onPressed: onInbox,
-            icon: const Icon(Icons.inbox_rounded, size: 18),
-            label: const Text('Открыть входящие'),
-          ),
-          const SizedBox(width: 12),
-          radar,
-        ]);
-      }),
+          );
+        },
+      ),
     );
   }
 }
@@ -589,59 +1220,106 @@ class _StatusDonut extends StatelessWidget {
     final theme = Theme.of(context);
     final present = _order.where((s) => (counts[s] ?? 0) > 0).toList();
     final sum = present.fold<int>(0, (a, s) => a + (counts[s] ?? 0));
-    return LayoutBuilder(builder: (context, c) {
-      final narrow = c.maxWidth < 380;
-      final chart = SizedBox(
-        width: 172,
-        height: 172,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            PieChart(PieChartData(
-              sectionsSpace: 2,
-              centerSpaceRadius: 54,
-              startDegreeOffset: -90,
-              sections: [
-                for (final s in present)
-                  PieChartSectionData(
-                    value: (counts[s] ?? 0).toDouble(),
-                    color: s.color,
-                    radius: 26,
-                    showTitle: false,
-                    cornerRadius: 4,
-                  ),
-              ],
-            )),
-            Column(mainAxisSize: MainAxisSize.min, children: [
-              Text('$sum', style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800, height: 1.0)),
-              Text('документов', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-            ]),
-          ],
-        ),
-      );
-      final legend = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final s in present)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(children: [
-                Container(width: 10, height: 10, decoration: BoxDecoration(color: s.color, shape: BoxShape.circle)),
-                const SizedBox(width: 8),
-                Expanded(child: Text(s.labelRu, style: theme.textTheme.bodySmall)),
-                Text('${counts[s]}', style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700)),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 42,
-                  child: Text('${sum == 0 ? 0 : ((counts[s] ?? 0) * 100 / sum).round()}%', textAlign: TextAlign.right, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+    return LayoutBuilder(
+      builder: (context, c) {
+        final narrow = c.maxWidth < 380;
+        final chart = SizedBox(
+          width: 172,
+          height: 172,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              PieChart(
+                PieChartData(
+                  sectionsSpace: 2,
+                  centerSpaceRadius: 54,
+                  startDegreeOffset: -90,
+                  sections: [
+                    for (final s in present)
+                      PieChartSectionData(
+                        value: (counts[s] ?? 0).toDouble(),
+                        color: s.color,
+                        radius: 26,
+                        showTitle: false,
+                        cornerRadius: 4,
+                      ),
+                  ],
                 ),
-              ]),
-            ),
-        ],
-      );
-      if (narrow) return Column(children: [chart, const SizedBox(height: 12), legend]);
-      return Row(children: [chart, const SizedBox(width: 18), Expanded(child: legend)]);
-    });
+              ),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$sum',
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      height: 1.0,
+                    ),
+                  ),
+                  Text(
+                    'документов',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+        final legend = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final s in present)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: s.color,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(s.labelRu, style: theme.textTheme.bodySmall),
+                    ),
+                    Text(
+                      '${counts[s]}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 42,
+                      child: Text(
+                        '${sum == 0 ? 0 : ((counts[s] ?? 0) * 100 / sum).round()}%',
+                        textAlign: TextAlign.right,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        );
+        if (narrow)
+          return Column(children: [chart, const SizedBox(height: 12), legend]);
+        return Row(
+          children: [
+            chart,
+            const SizedBox(width: 18),
+            Expanded(child: legend),
+          ],
+        );
+      },
+    );
   }
 }
 
@@ -661,26 +1339,53 @@ class _DeadlineRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
         child: Row(
           children: [
-            SoftIcon(icon: docTypeIconData(v.doc.docType), color: v.status.color, size: 38),
+            SoftIcon(
+              icon: docTypeIconData(v.doc.docType),
+              color: v.status.color,
+              size: 38,
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(v.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
+                  Text(
+                    v.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
+                  ),
                   const SizedBox(height: 2),
-                  Text('${v.docTypeRu}${(v.doc.docNumber ?? '').isNotEmpty ? ' · № ${v.doc.docNumber}' : ''}${(v.doc.ownerName ?? '').trim().isNotEmpty ? ' · ${v.doc.ownerName}' : ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                  Text(
+                    '${v.docTypeRu}${(v.doc.docNumber ?? '').isNotEmpty ? ' · № ${v.doc.docNumber}' : ''}${(v.doc.ownerName ?? '').trim().isNotEmpty ? ' · ${v.doc.ownerName}' : ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
                 ],
               ),
             ),
             const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                StatusPill(status: v.status, compact: true),
-                const SizedBox(height: 4),
-                Text(deadlineSummary(v), style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-              ],
+            SizedBox(
+              width: 136,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  StatusPill(status: v.status, compact: true),
+                  const SizedBox(height: 4),
+                  Text(
+                    deadlineSummary(v),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -690,7 +1395,12 @@ class _DeadlineRow extends StatelessWidget {
 }
 
 class _QuickAction extends StatelessWidget {
-  const _QuickAction({required this.icon, required this.label, required this.onTap, this.danger = false});
+  const _QuickAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.danger = false,
+  });
   final IconData icon;
   final String label;
   final VoidCallback onTap;
@@ -702,7 +1412,11 @@ class _QuickAction extends StatelessWidget {
     final color = danger ? theme.colorScheme.error : theme.colorScheme.primary;
     return OutlinedButton.icon(
       onPressed: onTap,
-      style: OutlinedButton.styleFrom(minimumSize: const Size(0, 42), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10), foregroundColor: theme.colorScheme.onSurface),
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, 42),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        foregroundColor: theme.colorScheme.onSurface,
+      ),
       icon: Icon(icon, size: 18, color: color),
       label: Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
     );
@@ -710,7 +1424,12 @@ class _QuickAction extends StatelessWidget {
 }
 
 class _MiniStat extends StatelessWidget {
-  const _MiniStat({required this.icon, required this.label, required this.value, required this.color});
+  const _MiniStat({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+  });
   final IconData icon;
   final String label;
   final String value;
@@ -722,20 +1441,55 @@ class _MiniStat extends StatelessWidget {
     return Container(
       constraints: const BoxConstraints(minWidth: 200),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerLowest, borderRadius: BorderRadius.circular(14), border: Border.all(color: theme.colorScheme.outlineVariant.withValues(alpha: 0.7))),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 18, color: color),
-        const SizedBox(width: 8),
-        Text(label, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-        const SizedBox(width: 10),
-        Text(value, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
-      ]),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
 class _SystemStatusCard extends StatelessWidget {
-  const _SystemStatusCard({required this.lastBackupAt, required this.syncFolderSet, required this.onSync, required this.onSettings});
+  const _SystemStatusCard({
+    required this.lastBackupAt,
+    required this.syncFolderSet,
+    required this.onSync,
+    required this.onSettings,
+  });
   final int? lastBackupAt;
   final bool syncFolderSet;
   final VoidCallback onSync;
@@ -752,29 +1506,64 @@ class _SystemStatusCard extends StatelessWidget {
         builder: (context, snap) {
           final devices = snap.data ?? const <PairedDevice>[];
           final active = devices.where((d) => d.isRevoked == 0).length;
-          final lastSync = devices.fold<int>(0, (m, d) => (d.lastSyncAt ?? 0) > m ? (d.lastSyncAt ?? 0) : m);
-          return Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            _MiniStat(
-              icon: Icons.devices_rounded,
-              label: 'Устройств сопряжено',
-              value: snap.connectionState == ConnectionState.waiting ? '…' : '$active',
-              color: active > 0 ? DocRadarColors.trafficOk : DocRadarColors.trafficNeutral,
-            ),
-            _MiniStat(
-              icon: Icons.sync_rounded,
-              label: 'Последняя синхронизация',
-              value: lastSync > 0 ? formatDateTime(DateTime.fromMillisecondsSinceEpoch(lastSync)) : (syncFolderSet ? 'папка настроена' : 'не выполнялась'),
-              color: lastSync > 0 || syncFolderSet ? DocRadarColors.petrol : DocRadarColors.trafficNeutral,
-            ),
-            _MiniStat(
-              icon: Icons.backup_outlined,
-              label: 'Последняя копия',
-              value: lastBackupAt != null && lastBackupAt! > 0 ? formatDateTime(DateTime.fromMillisecondsSinceEpoch(lastBackupAt!)) : 'не создавалась',
-              color: lastBackupAt != null && lastBackupAt! > 0 ? DocRadarColors.trafficOk : DocRadarColors.trafficWarning,
-            ),
-            OutlinedButton.icon(onPressed: onSync, icon: const Icon(Icons.lan_outlined, size: 17), label: const Text('Синхронизация')),
-            OutlinedButton.icon(onPressed: onSettings, icon: const Icon(Icons.settings_backup_restore_rounded, size: 17), label: const Text('Копии')),
-          ]);
+          final lastSync = devices.fold<int>(
+            0,
+            (m, d) => (d.lastSyncAt ?? 0) > m ? (d.lastSyncAt ?? 0) : m,
+          );
+          return Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _MiniStat(
+                icon: Icons.devices_rounded,
+                label: 'Устройств сопряжено',
+                value: snap.connectionState == ConnectionState.waiting
+                    ? '…'
+                    : '$active',
+                color: active > 0
+                    ? DocRadarColors.trafficOk
+                    : DocRadarColors.trafficNeutral,
+              ),
+              _MiniStat(
+                icon: Icons.sync_rounded,
+                label: 'Последняя синхронизация',
+                value: lastSync > 0
+                    ? formatDateTime(
+                        DateTime.fromMillisecondsSinceEpoch(lastSync),
+                      )
+                    : (syncFolderSet ? 'папка настроена' : 'не выполнялась'),
+                color: lastSync > 0 || syncFolderSet
+                    ? Theme.of(context).colorScheme.primary
+                    : DocRadarColors.trafficNeutral,
+              ),
+              _MiniStat(
+                icon: Icons.backup_outlined,
+                label: 'Последняя копия',
+                value: lastBackupAt != null && lastBackupAt! > 0
+                    ? formatDateTime(
+                        DateTime.fromMillisecondsSinceEpoch(lastBackupAt!),
+                      )
+                    : 'не создавалась',
+                color: lastBackupAt != null && lastBackupAt! > 0
+                    ? DocRadarColors.trafficOk
+                    : DocRadarColors.trafficWarning,
+              ),
+              OutlinedButton.icon(
+                onPressed: onSync,
+                icon: const Icon(Icons.lan_outlined, size: 17),
+                label: const Text('Синхронизация'),
+              ),
+              OutlinedButton.icon(
+                onPressed: onSettings,
+                icon: const Icon(
+                  Icons.settings_backup_restore_rounded,
+                  size: 17,
+                ),
+                label: const Text('Копии'),
+              ),
+            ],
+          );
         },
       ),
     );
@@ -804,13 +1593,21 @@ class _LockedWorkspacesCard extends StatelessWidget {
             autofocus: true,
             obscureText: true,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'PIN-код пространства'),
+            decoration: const InputDecoration(
+              labelText: 'PIN-код пространства',
+            ),
             onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()), child: const Text('Открыть')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('Открыть'),
+          ),
         ],
       ),
     );
@@ -823,24 +1620,51 @@ class _LockedWorkspacesCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
     if (workspaces.isEmpty) return const SizedBox.shrink();
     return Container(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(color: DocRadarColors.petrol.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(16), border: Border.all(color: DocRadarColors.petrol.withValues(alpha: 0.3))),
-      child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.lock_rounded, size: 18, color: DocRadarColors.petrol),
-          const SizedBox(width: 6),
-          Text('Приватные пространства', style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700, color: DocRadarColors.petrol)),
-        ]),
-        for (final w in workspaces)
-          OutlinedButton.icon(
-            onPressed: () => _unlock(context, w),
-            icon: const Icon(Icons.lock_open_rounded, size: 16),
-            label: Text(w.name),
+      decoration: BoxDecoration(
+        color: primary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: primary.withValues(alpha: 0.3)),
+      ),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.lock_rounded, size: 18, color: primary),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'Приватные пространства',
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: primary,
+                  ),
+                ),
+              ),
+            ],
           ),
-        Text('скрыты до разблокировки', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-      ]),
+          for (final w in workspaces)
+            OutlinedButton.icon(
+              onPressed: () => _unlock(context, w),
+              icon: const Icon(Icons.lock_open_rounded, size: 16),
+              label: Text(w.name),
+            ),
+          Text(
+            'скрыты до разблокировки',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -865,35 +1689,76 @@ class _AttentionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final total = custodyOverdue.length + letters.length + submissionWindow.length + next14.length;
+    final total =
+        custodyOverdue.length +
+        letters.length +
+        submissionWindow.length +
+        next14.length;
     if (total == 0) {
       return SectionCard(
         title: 'Требует внимания',
-        subtitle: 'Ближайшие 14 дней, письма без ответа, невозвращённые оригиналы',
+        subtitle:
+            'Ближайшие 14 дней, письма без ответа, невозвращённые оригиналы',
         icon: Icons.notifications_active_outlined,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Row(children: [
-            const Icon(Icons.check_circle_outline_rounded, size: 20, color: DocRadarColors.trafficOk),
-            const SizedBox(width: 10),
-            Expanded(child: Text('Сейчас ничего срочного нет.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))),
-          ]),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.check_circle_outline_rounded,
+                size: 20,
+                color: DocRadarColors.trafficOk,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Сейчас ничего срочного нет.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
-    Widget tile({required IconData icon, required Color color, required String label, required DocumentView v, String? trailing}) {
+    Widget tile({
+      required IconData icon,
+      required Color color,
+      required String label,
+      required DocumentView v,
+      String? trailing,
+    }) {
       return InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: () => context.go('/doc/${v.id}'),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
-          child: Row(children: [
-            Icon(icon, size: 18, color: color),
-            const SizedBox(width: 10),
-            Expanded(child: Text(v.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600))),
-            const SizedBox(width: 8),
-            Text(trailing ?? label, style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w700)),
-          ]),
+          child: Row(
+            children: [
+              Icon(icon, size: 18, color: color),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  v.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                trailing ?? label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -909,12 +1774,40 @@ class _AttentionCard extends StatelessWidget {
       title: 'Требует внимания',
       subtitle: 'Ближайшие 14 дней, письма без ответа, невозвращённые оригиналы и окна подачи',
       icon: Icons.notifications_active_outlined,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        for (final v in custodyOverdue.take(4)) tile(icon: Icons.assignment_return_outlined, color: DocRadarColors.trafficOverdue, label: 'оригинал не возвращён', v: v),
-        for (final v in submissionWindow.take(4)) tile(icon: Icons.outbox_outlined, color: DocRadarColors.trafficWarning, label: 'подать не позднее ${v.traffic.submitByDate == null ? '' : formatDate(v.traffic.submitByDate!)}', v: v),
-        for (final v in letters.take(4)) tile(icon: Icons.mail_outline_rounded, color: DocRadarColors.trafficWarning, label: 'письмо без ответа', v: v),
-        for (final v in next14.take(8)) tile(icon: Icons.event_rounded, color: v.status.color, label: deadlineTime(v), v: v),
-      ]),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final v in custodyOverdue.take(4))
+            tile(
+              icon: Icons.assignment_return_outlined,
+              color: DocRadarColors.trafficOverdue,
+              label: 'оригинал не возвращён',
+              v: v,
+            ),
+          for (final v in submissionWindow.take(4))
+            tile(
+              icon: Icons.outbox_outlined,
+              color: DocRadarColors.trafficWarning,
+              label:
+                  'подать не позднее ${v.traffic.submitByDate == null ? '' : formatDate(v.traffic.submitByDate!)}',
+              v: v,
+            ),
+          for (final v in letters.take(4))
+            tile(
+              icon: Icons.mail_outline_rounded,
+              color: DocRadarColors.trafficWarning,
+              label: 'письмо без ответа',
+              v: v,
+            ),
+          for (final v in next14.take(8))
+            tile(
+              icon: Icons.event_rounded,
+              color: v.status.color,
+              label: deadlineTime(v),
+              v: v,
+            ),
+        ],
+      ),
     );
   }
 }
@@ -929,13 +1822,32 @@ class _HorizonCard extends StatefulWidget {
 class _HorizonCardState extends State<_HorizonCard> {
   int _months = 6;
 
-  static const _monthShort = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+  static const _monthShort = [
+    'янв',
+    'фев',
+    'мар',
+    'апр',
+    'май',
+    'июн',
+    'июл',
+    'авг',
+    'сен',
+    'окт',
+    'ноя',
+    'дек',
+  ];
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final controller = AppScope.of(context);
-    final views = controller.activeViews.where((v) => v.status != TrafficStatus.archived && v.status != TrafficStatus.done).toList();
+    final views = controller.activeViews
+        .where(
+          (v) =>
+              v.status != TrafficStatus.archived &&
+              v.status != TrafficStatus.done,
+        )
+        .toList();
     final now = controller.repo.today;
     final buckets = List.generate(_months, (i) {
       final m = DateTime(now.year, now.month + i, 1);
@@ -946,7 +1858,11 @@ class _HorizonCardState extends State<_HorizonCard> {
       if (d == null) continue;
       final idx = (d.year - now.year) * 12 + (d.month - now.month);
       if (idx < 0 || idx >= _months) continue;
-      buckets[idx] = (month: buckets[idx].month, count: buckets[idx].count + 1, cost: buckets[idx].cost + (v.doc.estimatedCost ?? 0));
+      buckets[idx] = (
+        month: buckets[idx].month,
+        count: buckets[idx].count + 1,
+        cost: buckets[idx].cost + (v.doc.estimatedCost ?? 0),
+      );
     }
     final maxCount = buckets.fold<int>(0, (m, b) => b.count > m ? b.count : m);
     final totalCount = buckets.fold<int>(0, (m, b) => m + b.count);
@@ -954,11 +1870,15 @@ class _HorizonCardState extends State<_HorizonCard> {
     final primary = theme.colorScheme.primary;
     return SectionCard(
       title: 'Горизонт сроков и бюджета',
-      subtitle: 'Документы со сроком в ближайшие $_months мес. · $totalCount шт. · ${formatMoney(totalCost)}',
+      subtitle:
+          'Документы со сроком в ближайшие $_months мес. · $totalCount шт. · ${formatMoney(totalCost)}',
       icon: Icons.bar_chart_rounded,
       trailing: SegmentedButton<int>(
         showSelectedIcon: false,
-        style: ButtonStyle(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+        style: ButtonStyle(
+          visualDensity: VisualDensity.compact,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
         segments: const [
           ButtonSegment(value: 3, label: Text('3 мес.')),
           ButtonSegment(value: 6, label: Text('6 мес.')),
@@ -970,62 +1890,106 @@ class _HorizonCardState extends State<_HorizonCard> {
       child: totalCount == 0
           ? Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text('В этом горизонте нет документов со сроком.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              child: Text(
+                'В этом горизонте нет документов со сроком.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
             )
-          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              SizedBox(
-                height: 170,
-                child: BarChart(BarChartData(
-                  alignment: BarChartAlignment.spaceAround,
-                  maxY: (maxCount == 0 ? 1 : maxCount) * 1.2,
-                  barTouchData: BarTouchData(enabled: false),
-                  gridData: const FlGridData(show: false),
-                  borderData: FlBorderData(show: false),
-                  titlesData: FlTitlesData(
-                    leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                    rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                    topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                    bottomTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        reservedSize: 24,
-                        getTitlesWidget: (value, meta) {
-                          final i = value.toInt();
-                          if (i < 0 || i >= buckets.length) return const SizedBox.shrink();
-                          final m = buckets[i].month;
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text('${_monthShort[m.month - 1]}${_months > 6 && m.month == 1 ? '\n${m.year}' : ''}', textAlign: TextAlign.center, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontSize: 10)),
-                          );
-                        },
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: 170,
+                  child: BarChart(
+                    BarChartData(
+                      alignment: BarChartAlignment.spaceAround,
+                      maxY: (maxCount == 0 ? 1 : maxCount) * 1.2,
+                      barTouchData: BarTouchData(enabled: false),
+                      gridData: const FlGridData(show: false),
+                      borderData: FlBorderData(show: false),
+                      titlesData: FlTitlesData(
+                        leftTitles: const AxisTitles(
+                          sideTitles: SideTitles(showTitles: false),
+                        ),
+                        rightTitles: const AxisTitles(
+                          sideTitles: SideTitles(showTitles: false),
+                        ),
+                        topTitles: const AxisTitles(
+                          sideTitles: SideTitles(showTitles: false),
+                        ),
+                        bottomTitles: AxisTitles(
+                          sideTitles: SideTitles(
+                            showTitles: true,
+                            reservedSize: 24,
+                            getTitlesWidget: (value, meta) {
+                              final i = value.toInt();
+                              if (i < 0 || i >= buckets.length)
+                                return const SizedBox.shrink();
+                              final m = buckets[i].month;
+                              return Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  '${_monthShort[m.month - 1]}${_months > 6 && m.month == 1 ? '\n${m.year}' : ''}',
+                                  textAlign: TextAlign.center,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    fontSize: 10,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
                       ),
+                      barGroups: [
+                        for (var i = 0; i < buckets.length; i++)
+                          BarChartGroupData(
+                            x: i,
+                            barRods: [
+                              BarChartRodData(
+                                toY: buckets[i].count.toDouble(),
+                                width: _months > 6 ? 10 : 18,
+                                color: i == 0
+                                    ? DocRadarColors.trafficOverdue
+                                    : primary,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                            ],
+                          ),
+                      ],
                     ),
                   ),
-                  barGroups: [
-                    for (var i = 0; i < buckets.length; i++)
-                      BarChartGroupData(x: i, barRods: [
-                        BarChartRodData(
-                          toY: buckets[i].count.toDouble(),
-                          width: _months > 6 ? 10 : 18,
-                          color: i == 0 ? DocRadarColors.trafficOverdue : primary,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                      ]),
-                  ],
-                )),
-              ),
-              const SizedBox(height: 8),
-              if (totalCost > 0)
-                Wrap(spacing: 6, runSpacing: 6, children: [
-                  for (final b in buckets)
-                    if (b.cost > 0)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(8)),
-                        child: Text('${_monthShort[b.month.month - 1]}: ${formatMoney(b.cost)}', style: theme.textTheme.labelSmall?.copyWith(fontSize: 10)),
-                      ),
-                ]),
-            ]),
+                ),
+                const SizedBox(height: 8),
+                if (totalCost > 0)
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final b in buckets)
+                        if (b.cost > 0)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.surfaceContainerHigh,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '${_monthShort[b.month.month - 1]}: ${formatMoney(b.cost)}',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 10,
+                              ),
+                            ),
+                          ),
+                    ],
+                  ),
+              ],
+            ),
     );
   }
 }
@@ -1043,49 +2007,97 @@ class _PinnedDossiersCard extends StatelessWidget {
       title: 'Закреплённые досье',
       subtitle: 'Комплектность обязательных документов',
       icon: Icons.rule_folder_outlined,
-      trailing: TextButton(onPressed: () => context.go('/dossiers'), child: const Text('Все досье')),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        for (final d in dossiers)
-          FutureBuilder<DossierMatrix>(
-            future: controller.repo.computeDossierMatrix(d.id, allViews: controller.views),
-            builder: (context, snap) {
-              final m = snap.data;
-              final requiredTotal = m?.requiredTotal ?? 0;
-              final requiredPresent = m?.requiredPresent ?? 0;
-              final ratio = requiredTotal == 0 ? (m != null ? 1.0 : 0.0) : requiredPresent / requiredTotal;
-              final complete = m?.isComplete ?? false;
-              return InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () => context.go('/dossiers?open=${d.id}'),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Row(children: [
-                    SoftIcon(icon: Icons.folder_special_outlined, color: complete ? DocRadarColors.trafficOk : DocRadarColors.trafficWarning, size: 36),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(d.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
-                        const SizedBox(height: 4),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(4),
-                          child: LinearProgressIndicator(value: ratio.clamp(0.0, 1.0), minHeight: 6, color: complete ? DocRadarColors.trafficOk : DocRadarColors.trafficWarning, backgroundColor: theme.colorScheme.surfaceContainerHigh),
+      trailing: TextButton(
+        onPressed: () => context.go('/dossiers'),
+        child: const Text('Все досье'),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final d in dossiers)
+            FutureBuilder<DossierMatrix>(
+              future: controller.repo.computeDossierMatrix(
+                d.id,
+                allViews: controller.visibleViews,
+              ),
+              builder: (context, snap) {
+                final m = snap.data;
+                final requiredTotal = m?.requiredTotal ?? 0;
+                final requiredPresent = m?.requiredPresent ?? 0;
+                final ratio = requiredTotal == 0
+                    ? (m != null ? 1.0 : 0.0)
+                    : requiredPresent / requiredTotal;
+                final complete = m?.isComplete ?? false;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => context.go('/dossiers?open=${d.id}'),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(
+                      children: [
+                        SoftIcon(
+                          icon: Icons.folder_special_outlined,
+                          color: complete
+                              ? DocRadarColors.trafficOk
+                              : DocRadarColors.trafficWarning,
+                          size: 36,
                         ),
-                      ]),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                d.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleSmall,
+                              ),
+                              const SizedBox(height: 4),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(4),
+                                child: LinearProgressIndicator(
+                                  value: ratio.clamp(0.0, 1.0),
+                                  minHeight: 6,
+                                  color: complete
+                                      ? DocRadarColors.trafficOk
+                                      : DocRadarColors.trafficWarning,
+                                  backgroundColor:
+                                      theme.colorScheme.surfaceContainerHigh,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          m == null ? '…' : '$requiredPresent / $requiredTotal',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: complete
+                                ? DocRadarColors.trafficOk
+                                : DocRadarColors.trafficWarning,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 12),
-                    Text(m == null ? '…' : '$requiredPresent / $requiredTotal', style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w800, color: complete ? DocRadarColors.trafficOk : DocRadarColors.trafficWarning)),
-                  ]),
-                ),
-              );
-            },
-          ),
-      ]),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
     );
   }
 }
 
 class _AlertBanner extends StatelessWidget {
-  const _AlertBanner({required this.overdue, required this.critical, required this.text, required this.onView});
+  const _AlertBanner({
+    required this.overdue,
+    required this.critical,
+    required this.text,
+    required this.onView,
+  });
   final int overdue;
   final int critical;
   final String text;
@@ -1094,17 +2106,40 @@ class _AlertBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = overdue > 0 ? DocRadarColors.trafficOverdue : DocRadarColors.trafficCritical;
+    final color = overdue > 0
+        ? DocRadarColors.trafficOverdue
+        : DocRadarColors.trafficCritical;
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(16), border: Border.all(color: color.withValues(alpha: 0.35))),
-      child: Row(children: [
-        Icon(Icons.notifications_active_rounded, color: color),
-        const SizedBox(width: 12),
-        Expanded(child: Text(text, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600, height: 1.35))),
-        const SizedBox(width: 8),
-        FilledButton(style: FilledButton.styleFrom(backgroundColor: color), onPressed: onView, child: const Text('Показать')),
-      ]),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.notifications_active_rounded, color: color),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              text,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+                height: 1.35,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: color,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: onView,
+            child: const Text('Показать'),
+          ),
+        ],
+      ),
     );
   }
 }

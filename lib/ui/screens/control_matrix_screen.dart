@@ -32,7 +32,12 @@ class _ControlMatrixScreenState extends State<ControlMatrixScreen> {
   bool _working = false;
   String? _message;
 
-  static const _canonicalTypes = ['standard', 'prescription', 'correspondence', 'recurring'];
+  static const _canonicalTypes = [
+    'standard',
+    'prescription',
+    'correspondence',
+    'recurring',
+  ];
 
   String _dateStamp() {
     final n = DateTime.now();
@@ -40,7 +45,8 @@ class _ControlMatrixScreenState extends State<ControlMatrixScreen> {
   }
 
   int _rank(DocumentView v) {
-    final active = v.status != TrafficStatus.done && v.status != TrafficStatus.archived;
+    final active =
+        v.status != TrafficStatus.done && v.status != TrafficStatus.archived;
     final sev = switch (v.status) {
       TrafficStatus.overdue => 0,
       TrafficStatus.critical => 1,
@@ -55,7 +61,8 @@ class _ControlMatrixScreenState extends State<ControlMatrixScreen> {
 
   DocumentView? _pickBest(List<DocumentView> docs) {
     if (docs.isEmpty) return null;
-    final sorted = [...docs]..sort((a, b) {
+    final sorted = [...docs]
+      ..sort((a, b) {
         final r = _rank(a).compareTo(_rank(b));
         if (r != 0) return r;
         final da = a.effectiveDueDate;
@@ -92,12 +99,19 @@ class _ControlMatrixScreenState extends State<ControlMatrixScreen> {
     final ordered = <String>[
       for (final t in _canonicalTypes)
         if (present.contains(t)) t,
-      for (final t in present.where((t) => !_canonicalTypes.contains(t)).toList()..sort()) t,
+      for (final t
+          in present.where((t) => !_canonicalTypes.contains(t)).toList()
+            ..sort())
+        t,
     ];
     return ordered;
   }
 
-  Future<void> _openOrCreate(String owner, String docType, DocumentView? existing) async {
+  Future<void> _openOrCreate(
+    String owner,
+    String docType,
+    DocumentView? existing,
+  ) async {
     if (existing != null) {
       context.go('/doc/${existing.id}');
       return;
@@ -112,7 +126,11 @@ class _ControlMatrixScreenState extends State<ControlMatrixScreen> {
     }
   }
 
-  Future<void> _exportMatrix(List<_MatrixRow> rows, List<String> columns, String title) async {
+  Future<void> _exportMatrix(
+    List<_MatrixRow> rows,
+    List<String> columns,
+    String title,
+  ) async {
     setState(() {
       _working = true;
       _message = null;
@@ -145,138 +163,177 @@ class _ControlMatrixScreenState extends State<ControlMatrixScreen> {
       final ok = await saveBytesInteractive(
         fileName: 'Матрица_контроля_${_dateStamp()}.xlsx',
         bytes: bytes,
-        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        mimeType:
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         dialogTitle: 'Сохранить матрицу контроля (Excel)',
       );
       if (mounted) {
-        setState(() => _message = ok ? 'Матрица сохранена в файл XLSX (светофор и сводка сохранены).' : 'Сохранение отменено.');
+        setState(
+          () => _message = ok
+              ? 'Матрица сохранена в файл XLSX (светофор и сводка сохранены).'
+              : 'Сохранение отменено.',
+        );
       }
     } catch (e) {
-      if (mounted) setState(() => _message = 'Не удалось сформировать XLSX: $e');
+      if (mounted)
+        setState(() => _message = 'Не удалось сформировать XLSX: $e');
     } finally {
       if (mounted) setState(() => _working = false);
     }
   }
 
   Color _statusColor(TrafficStatus s) => switch (s) {
-        TrafficStatus.overdue => DocRadarColors.trafficOverdue,
-        TrafficStatus.critical => DocRadarColors.trafficWarning,
-        TrafficStatus.warning => DocRadarColors.trafficWarning,
-        TrafficStatus.inProgress => DocRadarColors.trafficInProgress,
-        TrafficStatus.ok => DocRadarColors.trafficOk,
-        TrafficStatus.done || TrafficStatus.archived => DocRadarColors.trafficNeutral,
-      };
+    TrafficStatus.overdue => DocRadarColors.trafficOverdue,
+    TrafficStatus.critical => DocRadarColors.trafficWarning,
+    TrafficStatus.warning => DocRadarColors.trafficWarning,
+    TrafficStatus.inProgress => DocRadarColors.trafficInProgress,
+    TrafficStatus.ok => DocRadarColors.trafficOk,
+    TrafficStatus.done ||
+    TrafficStatus.archived => DocRadarColors.trafficNeutral,
+  };
 
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
     final theme = Theme.of(context);
-    final docs = _matrixDocs(controller.views);
+    final docs = _matrixDocs(controller.activeViews);
     final rows = _buildRows(docs);
     final columns = _buildColumns(docs);
     final busy = _working || controller.busy;
 
-    return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= 900;
-      final pad = wide ? 28.0 : 16.0;
-      return ListView(
-        padding: EdgeInsets.fromLTRB(pad, pad, pad, 36),
-        children: [
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1320),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  PageHeader(
-                    title: 'Матрица контроля',
-                    subtitle: 'Сводная таблица «Владелец × Вид документа»: сроки окончания с цветом светофора. Клик по ячейке открывает документ или создаёт новый с предзаполненными полями',
-                    actions: [
-                      OutlinedButton.icon(
-                        onPressed: busy || rows.isEmpty ? null : () => _exportMatrix(rows, columns, 'Матрица контроля'),
-                        icon: const Icon(Icons.table_view_outlined, size: 18),
-                        label: const Text('Экспорт в Excel'),
-                      ),
-                      FilledButton.icon(
-                        onPressed: busy ? null : () async => showNewDocumentDialog(context),
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: const Text('Документ'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  if (_message != null) ...[
-                    Builder(builder: (context) {
-                      final isError = _message!.startsWith('Не удалось');
-                      return Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: (isError ? DocRadarColors.trafficOverdue : DocRadarColors.trafficOk).withValues(alpha: 0.10),
-                          borderRadius: BorderRadius.circular(12),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 900;
+        final pad = wide ? 28.0 : 16.0;
+        return ListView(
+          padding: EdgeInsets.fromLTRB(pad, pad, pad, 36),
+          children: [
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1320),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    PageHeader(
+                      title: 'Матрица контроля',
+                      subtitle: 'Сводная таблица «Владелец × Вид документа»: сроки окончания с цветом светофора. Клик по ячейке открывает документ или создаёт новый с предзаполненными полями',
+                      actions: [
+                        OutlinedButton.icon(
+                          onPressed: busy || rows.isEmpty
+                              ? null
+                              : () => _exportMatrix(
+                                  rows,
+                                  columns,
+                                  'Матрица контроля',
+                                ),
+                          icon: const Icon(Icons.table_view_outlined, size: 18),
+                          label: const Text('Экспорт в Excel'),
                         ),
-                        child: Text(_message!, style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
-                      );
-                    }),
-                    const SizedBox(height: 12),
-                  ],
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 6,
-                    children: [
-                      for (final s in const [
-                        TrafficStatus.overdue,
-                        TrafficStatus.critical,
-                        TrafficStatus.warning,
-                        TrafficStatus.inProgress,
-                        TrafficStatus.ok,
-                      ])
-                        _LegendChip(color: _statusColor(s), label: s.labelRu),
-                      const _LegendChip(color: DocRadarColors.trafficNeutral, label: 'отсутствует'),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  if (rows.isEmpty || columns.isEmpty)
-                    SectionCard(
-                      title: 'Пока нечего показать',
-                      icon: Icons.grid_on_rounded,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Text(
-                          'Добавьте документы с указанным владельцем в реестре — они появятся в матрице по строкам (владелец) и столбцам (вид документа).',
-                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                        FilledButton.icon(
+                          onPressed: busy
+                              ? null
+                              : () async => showNewDocumentDialog(context),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('Документ'),
                         ),
-                      ),
-                    )
-                  else
-                    Container(
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surface,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: theme.colorScheme.outlineVariant),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _headerRow(theme, columns),
-                            const Divider(height: 1),
-                            for (var r = 0; r < rows.length; r++) ...[
-                              _bodyRow(context, theme, rows[r], columns),
-                              if (r < rows.length - 1) const Divider(height: 1),
-                            ],
-                          ],
-                        ),
-                      ),
+                      ],
                     ),
-                ],
+                    const SizedBox(height: 12),
+                    if (_message != null) ...[
+                      Builder(
+                        builder: (context) {
+                          final isError = _message!.startsWith('Не удалось');
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color:
+                                  (isError
+                                          ? DocRadarColors.trafficOverdue
+                                          : DocRadarColors.trafficOk)
+                                      .withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              _message!,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 6,
+                      children: [
+                        for (final s in const [
+                          TrafficStatus.overdue,
+                          TrafficStatus.critical,
+                          TrafficStatus.warning,
+                          TrafficStatus.inProgress,
+                          TrafficStatus.ok,
+                        ])
+                          _LegendChip(color: _statusColor(s), label: s.labelRu),
+                        const _LegendChip(
+                          color: DocRadarColors.trafficNeutral,
+                          label: 'отсутствует',
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    if (rows.isEmpty || columns.isEmpty)
+                      SectionCard(
+                        title: 'Пока нечего показать',
+                        icon: Icons.grid_on_rounded,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Text(
+                            'Добавьте документы с указанным владельцем в реестре — они появятся в матрице по строкам (владелец) и столбцам (вид документа).',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      Container(
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surface,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: theme.colorScheme.outlineVariant,
+                          ),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _headerRow(theme, columns),
+                              const Divider(height: 1),
+                              for (var r = 0; r < rows.length; r++) ...[
+                                _bodyRow(context, theme, rows[r], columns),
+                                if (r < rows.length - 1)
+                                  const Divider(height: 1),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
-      );
-    });
+          ],
+        );
+      },
+    );
   }
 
   Widget _headerRow(ThemeData theme, List<String> columns) {
@@ -288,15 +345,28 @@ class _ControlMatrixScreenState extends State<ControlMatrixScreen> {
             width: 220,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: Text('Владелец / Вид документа', style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w800)),
+              child: Text(
+                'Владелец / Вид документа',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
             ),
           ),
           for (final col in columns)
             SizedBox(
               width: 148,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                child: Text(docTypeTitle(col), style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w800)),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 12,
+                ),
+                child: Text(
+                  docTypeTitle(col),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
               ),
             ),
         ],
@@ -304,7 +374,12 @@ class _ControlMatrixScreenState extends State<ControlMatrixScreen> {
     );
   }
 
-  Widget _bodyRow(BuildContext context, ThemeData theme, _MatrixRow row, List<String> columns) {
+  Widget _bodyRow(
+    BuildContext context,
+    ThemeData theme,
+    _MatrixRow row,
+    List<String> columns,
+  ) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -316,24 +391,37 @@ class _ControlMatrixScreenState extends State<ControlMatrixScreen> {
             row.owner,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
-        for (final col in columns) _cell(context, theme, row.owner, col, row.cells[col] ?? const []),
+        for (final col in columns)
+          _cell(context, theme, row.owner, col, row.cells[col] ?? const []),
       ],
     );
   }
 
-  Widget _cell(BuildContext context, ThemeData theme, String owner, String docType, List<DocumentView> docs) {
+  Widget _cell(
+    BuildContext context,
+    ThemeData theme,
+    String owner,
+    String docType,
+    List<DocumentView> docs,
+  ) {
     final best = _pickBest(docs);
     final due = best?.effectiveDueDate;
-    final color = best == null ? theme.colorScheme.outlineVariant : _statusColor(best.status);
-    final bg = best == null ? theme.colorScheme.surface : color.withValues(alpha: 0.16);
+    final color = best == null
+        ? theme.colorScheme.outlineVariant
+        : _statusColor(best.status);
+    final bg = best == null
+        ? theme.colorScheme.surface
+        : color.withValues(alpha: 0.16);
     final label = best == null
         ? '—'
         : due != null
-            ? formatDate(due)
-            : 'бессрочно';
+        ? formatDate(due)
+        : 'бессрочно';
     final tooltip = best == null
         ? 'Создать: ${docTypeTitle(docType)} · $owner'
         : '${best.title} · ${best.status.labelRu} · ${best.daysLeft} дн.${docs.length > 1 ? ' · всего документов: ${docs.length}' : ''}';
@@ -355,7 +443,11 @@ class _ControlMatrixScreenState extends State<ControlMatrixScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: best == null ? theme.colorScheme.outlineVariant : color.withValues(alpha: 0.55)),
+                  border: Border.all(
+                    color: best == null
+                        ? theme.colorScheme.outlineVariant
+                        : color.withValues(alpha: 0.55),
+                  ),
                 ),
                 alignment: Alignment.center,
                 child: Column(
@@ -365,16 +457,25 @@ class _ControlMatrixScreenState extends State<ControlMatrixScreen> {
                       label,
                       style: theme.textTheme.bodySmall?.copyWith(
                         fontWeight: FontWeight.w800,
-                        color: best == null ? theme.colorScheme.onSurfaceVariant : theme.colorScheme.onSurface,
+                        color: best == null
+                            ? theme.colorScheme.onSurfaceVariant
+                            : theme.colorScheme.onSurface,
                       ),
                     ),
                     if (best != null && docs.length > 1)
                       Text(
                         'всего: ${docs.length}',
-                        style: theme.textTheme.labelSmall?.copyWith(fontSize: 10, color: theme.colorScheme.onSurfaceVariant),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontSize: 10,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     if (best == null)
-                      Icon(Icons.add_rounded, size: 14, color: theme.colorScheme.onSurfaceVariant),
+                      Icon(
+                        Icons.add_rounded,
+                        size: 14,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                   ],
                 ),
               ),
@@ -400,10 +501,19 @@ class _LegendChip extends StatelessWidget {
         Container(
           width: 12,
           height: 12,
-          decoration: BoxDecoration(color: color.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(4), border: Border.all(color: color)),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: color),
+          ),
         ),
         const SizedBox(width: 6),
-        Text(label, style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w600)),
+        Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
       ],
     );
   }

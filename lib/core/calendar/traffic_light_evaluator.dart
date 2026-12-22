@@ -16,56 +16,57 @@ enum TrafficStatus {
 
 extension TrafficStatusX on TrafficStatus {
   String get dbValue => switch (this) {
-        TrafficStatus.archived => 'archived',
-        TrafficStatus.done => 'done',
-        TrafficStatus.ok => 'ok',
-        TrafficStatus.inProgress => 'in_progress',
-        TrafficStatus.warning => 'warning',
-        TrafficStatus.critical => 'critical',
-        TrafficStatus.overdue => 'overdue',
-      };
+    TrafficStatus.archived => 'archived',
+    TrafficStatus.done => 'done',
+    TrafficStatus.ok => 'ok',
+    TrafficStatus.inProgress => 'in_progress',
+    TrafficStatus.warning => 'warning',
+    TrafficStatus.critical => 'critical',
+    TrafficStatus.overdue => 'overdue',
+  };
 
   String get labelRu => switch (this) {
-        TrafficStatus.archived => 'В архиве',
-        TrafficStatus.done => 'Исполнено',
-        TrafficStatus.ok => 'В норме',
-        TrafficStatus.inProgress => 'В работе',
-        TrafficStatus.warning => 'Скоро истекает',
-        TrafficStatus.critical => 'Критично',
-        TrafficStatus.overdue => 'Просрочено',
-      };
+    TrafficStatus.archived => 'В архиве',
+    TrafficStatus.done => 'Исполнено',
+    TrafficStatus.ok => 'В норме',
+    TrafficStatus.inProgress => 'В работе',
+    TrafficStatus.warning => 'Скоро истекает',
+    TrafficStatus.critical => 'Критично',
+    TrafficStatus.overdue => 'Просрочено',
+  };
 
   String get shortLabelRu => switch (this) {
-        TrafficStatus.archived => 'Архив',
-        TrafficStatus.done => 'Готово',
-        TrafficStatus.ok => 'Норма',
-        TrafficStatus.inProgress => 'В работе',
-        TrafficStatus.warning => 'Скоро',
-        TrafficStatus.critical => 'Критично',
-        TrafficStatus.overdue => 'Просрочено',
-      };
+    TrafficStatus.archived => 'Архив',
+    TrafficStatus.done => 'Готово',
+    TrafficStatus.ok => 'Норма',
+    TrafficStatus.inProgress => 'В работе',
+    TrafficStatus.warning => 'Скоро',
+    TrafficStatus.critical => 'Критично',
+    TrafficStatus.overdue => 'Просрочено',
+  };
 
   Color get color => switch (this) {
-        TrafficStatus.archived => const Color(0xFF64748B),
-        TrafficStatus.done => const Color(0xFF64748B),
-        TrafficStatus.ok => const Color(0xFF16A34A),
-        TrafficStatus.inProgress => const Color(0xFF2563EB),
-        TrafficStatus.warning => const Color(0xFFD97706),
-        TrafficStatus.critical => const Color(0xFFEA580C),
-        TrafficStatus.overdue => const Color(0xFFDC2626),
-      };
+    TrafficStatus.archived => const Color(0xFF6B7280),
+    TrafficStatus.done => const Color(0xFF6B7280),
+    TrafficStatus.ok => const Color(0xFF2E7D4F),
+    TrafficStatus.inProgress => const Color(0xFF2B6CB0),
+    TrafficStatus.warning => const Color(0xFFB26A00),
+    TrafficStatus.critical => const Color(0xFFC2410C),
+    TrafficStatus.overdue => const Color(0xFFB42318),
+  };
 
   String get emoji => switch (this) {
-        TrafficStatus.archived => '⚫',
-        TrafficStatus.done => '⚫',
-        TrafficStatus.ok => '🟢',
-        TrafficStatus.inProgress => '🔵',
-        TrafficStatus.warning => '🟡',
-        TrafficStatus.critical => '🟠',
-        TrafficStatus.overdue => '🔴',
-      };
+    TrafficStatus.archived => '⚫',
+    TrafficStatus.done => '⚫',
+    TrafficStatus.ok => '🟢',
+    TrafficStatus.inProgress => '🔵',
+    TrafficStatus.warning => '🟡',
+    TrafficStatus.critical => '🟠',
+    TrafficStatus.overdue => '🔴',
+  };
 
-  bool get isActive => this != TrafficStatus.archived && this != TrafficStatus.done;
+  bool get isActive =>
+      this != TrafficStatus.archived && this != TrafficStatus.done;
 }
 
 class TrafficResult {
@@ -104,13 +105,25 @@ class TrafficResult {
     if (perpetual && status == TrafficStatus.ok) return 'Бессрочный';
     if (status == TrafficStatus.overdue) {
       final a = -daysLeft;
-      final unit = isWorkdaysMode ? pluralRu(a, 'рабочий день', 'рабочих дня', 'рабочих дней') : pluralRu(a, 'день', 'дня', 'дней');
+      final unit = isWorkdaysMode
+          ? pluralRu(a, 'рабочий день', 'рабочих дня', 'рабочих дней')
+          : pluralRu(a, 'день', 'дня', 'дней');
       return 'Просрочено на $a $unit';
+    }
+    if (daysLeft >= 999999 && !perpetual) {
+      return switch (status) {
+        TrafficStatus.done => 'Исполнено',
+        TrafficStatus.archived => 'В архиве',
+        _ => 'Срок не указан',
+      };
     }
     if (status == TrafficStatus.ok && daysLeft <= 0) return 'В норме';
     final unit = isWorkdaysMode ? 'раб. дн.' : 'дн.';
     return switch (status) {
-      TrafficStatus.warning => submissionWindowTriggered ? 'Пора подавать документы · $daysLeft $unit' : 'Осталось $daysLeft $unit',
+      TrafficStatus.warning =>
+        submissionWindowTriggered
+            ? 'Пора подавать документы · $daysLeft $unit'
+            : 'Осталось $daysLeft $unit',
       TrafficStatus.critical => 'Критично · осталось $daysLeft $unit',
       TrafficStatus.inProgress => 'В работе · осталось $daysLeft $unit',
       TrafficStatus.done => 'Исполнено',
@@ -144,7 +157,9 @@ class TrafficLightEvaluator {
     final warningThreshold = sorted.isEmpty ? 30 : sorted.first;
     final workdaysMode = deadlineMode == 'workdays';
     final criticalThreshold = criticalDays ?? (workdaysMode ? 2 : 7);
-    final effectiveWarning = warningThreshold > leadTimeDays ? warningThreshold : leadTimeDays;
+    final effectiveWarning = warningThreshold > leadTimeDays
+        ? warningThreshold
+        : leadTimeDays;
     final submitByDate = dueDate == null || leadTimeDays <= 0
         ? null
         : addCalendarDays(dueDate, -leadTimeDays);
@@ -173,7 +188,8 @@ class TrafficLightEvaluator {
     }
 
     // 2. Done explicitly or all prescription items are closed.
-    if (statusOverride == 'done' || (allActionItemsDone && statusOverride != 'in_progress')) {
+    if (statusOverride == 'done' ||
+        (allActionItemsDone && statusOverride != 'in_progress')) {
       return TrafficResult(
         status: TrafficStatus.done,
         daysLeft: daysLeft,
@@ -254,7 +270,8 @@ class TrafficLightEvaluator {
         criticalThreshold: criticalThreshold,
         effectiveWarning: effectiveWarning,
         warningThreshold: warningThreshold,
-        submissionWindowTriggered: leadTimeDays > warningThreshold && daysLeft <= leadTimeDays,
+        submissionWindowTriggered:
+            leadTimeDays > warningThreshold && daysLeft <= leadTimeDays,
         submitByDate: submitByDate,
         isWorkdaysMode: workdaysMode,
       );
@@ -276,9 +293,9 @@ class TrafficLightEvaluator {
 
 /// Lists every state (excluding special overrides) for dashboards and reports.
 List<TrafficStatus> get dashboardTrafficOrder => const [
-      TrafficStatus.overdue,
-      TrafficStatus.critical,
-      TrafficStatus.warning,
-      TrafficStatus.inProgress,
-      TrafficStatus.ok,
-    ];
+  TrafficStatus.overdue,
+  TrafficStatus.critical,
+  TrafficStatus.warning,
+  TrafficStatus.inProgress,
+  TrafficStatus.ok,
+];

@@ -16,30 +16,31 @@ import '../support/widget_harness.dart';
 
 Uint8List _zipBytes(Map<String, List<int>> files) {
   final archive = Archive();
-  files.forEach((name, bytes) => archive.addFile(ArchiveFile(name, bytes.length, bytes)));
+  files.forEach(
+    (name, bytes) => archive.addFile(ArchiveFile(name, bytes.length, bytes)),
+  );
   return Uint8List.fromList(ZipEncoder().encodeBytes(archive));
 }
 
 Map<String, dynamic> _entry(String name, List<int> bytes) => {
-      'file_name': name,
-      'size': bytes.length,
-      'sha256': sha256.convert(bytes).toString(),
-    };
+  'file_name': name,
+  'size': bytes.length,
+  'sha256': sha256.convert(bytes).toString(),
+};
 
 String _manifest({
   String version = '99.0.0',
   int build = 99,
   required Map<String, dynamic> files,
   String notes = 'Тестовое обновление',
-}) =>
-    jsonEncode({
-      'format': 1,
-      'version': version,
-      'build_number': build,
-      'released_at': '2026-12-22T10:00:00Z',
-      'notes': notes,
-      'files': files,
-    });
+}) => jsonEncode({
+  'format': 1,
+  'version': version,
+  'build_number': build,
+  'released_at': '2026-12-22T10:00:00Z',
+  'notes': notes,
+  'files': files,
+});
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -47,8 +48,15 @@ void main() {
   group('App version', () {
     test('app_version.dart matches pubspec.yaml version', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      final match = RegExp(r'^version:\s*([^\s+]+)\+(\d+)\s*$', multiLine: true).firstMatch(pubspec);
-      expect(match, isNotNull, reason: 'pubspec.yaml must contain version: X.Y.Z+N');
+      final match = RegExp(
+        r'^version:\s*([^\s+]+)\+(\d+)\s*$',
+        multiLine: true,
+      ).firstMatch(pubspec);
+      expect(
+        match,
+        isNotNull,
+        reason: 'pubspec.yaml must contain version: X.Y.Z+N',
+      );
       expect(match!.group(1), appVersionName);
       expect(int.parse(match.group(2)!), appVersionCode);
     });
@@ -57,20 +65,54 @@ void main() {
       expect(compareVersionNames('1.2.0', '1.10.0'), lessThan(0));
       expect(compareVersionNames('1.1.0', '1.1.0'), 0);
       expect(compareVersionNames('2.0.0', '1.9.9'), greaterThan(0));
-      expect(isNewerAppVersion(candidateVersion: '1.2.0', candidateBuild: 1), isTrue);
-      expect(isNewerAppVersion(candidateVersion: appVersionName, candidateBuild: appVersionCode + 1), isTrue);
-      expect(isNewerAppVersion(candidateVersion: appVersionName, candidateBuild: appVersionCode), isFalse);
-      expect(isNewerAppVersion(candidateVersion: '0.9.9', candidateBuild: 999), isFalse);
+      expect(
+        isNewerAppVersion(
+          candidateVersion: '1.2.0',
+          candidateBuild: 1,
+          currentVersion: '1.1.0',
+          currentBuild: 2,
+        ),
+        isTrue,
+      );
+      expect(
+        isNewerAppVersion(
+          candidateVersion: appVersionName,
+          candidateBuild: appVersionCode + 1,
+        ),
+        isTrue,
+      );
+      expect(
+        isNewerAppVersion(
+          candidateVersion: appVersionName,
+          candidateBuild: appVersionCode,
+        ),
+        isFalse,
+      );
+      expect(
+        isNewerAppVersion(candidateVersion: '0.9.9', candidateBuild: 999),
+        isFalse,
+      );
     });
   });
 
   group('UpdateManifest', () {
     test('parses valid manifest and rejects malformed or unsafe entries', () {
-      final zip = _zipBytes({'docradar.exe': [1, 2, 3]});
-      final good = UpdateManifest.tryParse(_manifest(files: {
-        'windows': _entry('DocRadar-windows-x64-release.zip', zip),
-        'android': _entry('DocRadar-android-release-universal.apk', [1, 2, 3, 4]),
-      }));
+      final zip = _zipBytes({
+        'docradar.exe': [1, 2, 3],
+      });
+      final good = UpdateManifest.tryParse(
+        _manifest(
+          files: {
+            'windows': _entry('DocRadar-windows-x64-release.zip', zip),
+            'android': _entry('DocRadar-android-release-universal.apk', [
+              1,
+              2,
+              3,
+              4,
+            ]),
+          },
+        ),
+      );
       expect(good, isNotNull);
       expect(good!.version, '99.0.0');
       expect(good.buildNumber, 99);
@@ -80,11 +122,64 @@ void main() {
 
       // Invalid format, version, hash, size or path traversal.
       expect(UpdateManifest.tryParse('not json'), isNull);
-      expect(UpdateManifest.tryParse(jsonEncode({'format': 2, 'version': '2.0.0', 'build_number': 1, 'files': {'windows': _entry('a.zip', [1])}})), isNull);
-      expect(UpdateManifest.tryParse(_manifest(version: 'two', files: {'windows': _entry('a.zip', [1])})), isNull);
-      expect(UpdateManifest.tryParse(_manifest(files: {'windows': {'file_name': '../evil.zip', 'sha256': 'a' * 64, 'size': 1}})), isNull);
-      expect(UpdateManifest.tryParse(_manifest(files: {'windows': {'file_name': 'a.zip', 'sha256': 'xyz', 'size': 1}})), isNull);
-      expect(UpdateManifest.tryParse(_manifest(files: {'windows': {'file_name': 'a.zip', 'sha256': 'a' * 64, 'size': -1}})), isNull);
+      expect(
+        UpdateManifest.tryParse(
+          jsonEncode({
+            'format': 2,
+            'version': '2.0.0',
+            'build_number': 1,
+            'files': {
+              'windows': _entry('a.zip', [1]),
+            },
+          }),
+        ),
+        isNull,
+      );
+      expect(
+        UpdateManifest.tryParse(
+          _manifest(
+            version: 'two',
+            files: {
+              'windows': _entry('a.zip', [1]),
+            },
+          ),
+        ),
+        isNull,
+      );
+      expect(
+        UpdateManifest.tryParse(
+          _manifest(
+            files: {
+              'windows': {
+                'file_name': '../evil.zip',
+                'sha256': 'a' * 64,
+                'size': 1,
+              },
+            },
+          ),
+        ),
+        isNull,
+      );
+      expect(
+        UpdateManifest.tryParse(
+          _manifest(
+            files: {
+              'windows': {'file_name': 'a.zip', 'sha256': 'xyz', 'size': 1},
+            },
+          ),
+        ),
+        isNull,
+      );
+      expect(
+        UpdateManifest.tryParse(
+          _manifest(
+            files: {
+              'windows': {'file_name': 'a.zip', 'sha256': 'a' * 64, 'size': -1},
+            },
+          ),
+        ),
+        isNull,
+      );
       expect(UpdateManifest.tryParse(_manifest(files: {})), isNull);
       expect(UpdateFileSpec.isSafeFileName('sub/dir.zip'), isFalse);
       expect(UpdateFileSpec.isSafeFileName('C:\\evil.zip'), isFalse);
@@ -99,14 +194,29 @@ void main() {
 
     setUp(() {
       root = Directory.systemTemp.createTempSync('docradar_update_test_');
-      folder = Directory(p.join(root.path, 'updates'))..createSync(recursive: true);
-      zipBytes = _zipBytes({'docradar.exe': [1, 2, 3, 4], 'data/flutter_assets/app.so': [5, 6, 7]});
-      File(p.join(folder.path, 'DocRadar-windows-x64-release.zip')).writeAsBytesSync(zipBytes);
-      File(p.join(folder.path, 'DocRadar-android-release-universal.apk')).writeAsBytesSync([9, 8, 7, 6]);
-      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(_manifest(files: {
-        'windows': _entry('DocRadar-windows-x64-release.zip', zipBytes),
-        'android': _entry('DocRadar-android-release-universal.apk', [9, 8, 7, 6]),
-      }));
+      folder = Directory(p.join(root.path, 'updates'))
+        ..createSync(recursive: true);
+      zipBytes = _zipBytes({
+        'docradar.exe': [1, 2, 3, 4],
+        'data/flutter_assets/app.so': [5, 6, 7],
+      });
+      File(p.join(folder.path, 'DocRadar-windows-x64-release.zip'))
+          .writeAsBytesSync(zipBytes);
+      File(p.join(folder.path, 'DocRadar-android-release-universal.apk'))
+          .writeAsBytesSync([9, 8, 7, 6]);
+      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(
+        _manifest(
+          files: {
+            'windows': _entry('DocRadar-windows-x64-release.zip', zipBytes),
+            'android': _entry('DocRadar-android-release-universal.apk', [
+              9,
+              8,
+              7,
+              6,
+            ]),
+          },
+        ),
+      );
     });
 
     tearDown(() {
@@ -128,7 +238,10 @@ void main() {
       // Android platform picks the APK entry.
       final android = UpdateService(platformKeyOverride: 'android');
       final androidRes = await android.checkFolder(folder);
-      expect(androidRes.candidate!.spec.fileName, 'DocRadar-android-release-universal.apk');
+      expect(
+        androidRes.candidate!.spec.fileName,
+        'DocRadar-android-release-universal.apk',
+      );
 
       // Unsupported platform.
       final linux = UpdateService(platformKeyOverride: 'linux');
@@ -136,136 +249,256 @@ void main() {
       expect(linuxRes.status, UpdateCheckStatus.unsupportedPlatform);
 
       // Current or older version -> upToDate.
-      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(_manifest(version: appVersionName, build: appVersionCode, files: {'windows': _entry('DocRadar-windows-x64-release.zip', zipBytes)}));
-      expect((await svc.checkFolder(folder)).status, UpdateCheckStatus.upToDate);
+      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(
+        _manifest(
+          version: appVersionName,
+          build: appVersionCode,
+          files: {
+            'windows': _entry('DocRadar-windows-x64-release.zip', zipBytes),
+          },
+        ),
+      );
+      expect(
+        (await svc.checkFolder(folder)).status,
+        UpdateCheckStatus.upToDate,
+      );
 
       // Missing file.
-      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(_manifest(files: {'windows': _entry('missing.zip', zipBytes)}));
-      expect((await svc.checkFolder(folder)).status, UpdateCheckStatus.missingFile);
+      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(
+        _manifest(files: {'windows': _entry('missing.zip', zipBytes)}),
+      );
+      expect(
+        (await svc.checkFolder(folder)).status,
+        UpdateCheckStatus.missingFile,
+      );
 
       // Size mismatch (manifest says 2 bytes, file is longer).
-      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(_manifest(files: {
-        'windows': {'file_name': 'DocRadar-windows-x64-release.zip', 'size': 2, 'sha256': sha256.convert(zipBytes).toString()},
-      }));
-      expect((await svc.checkFolder(folder)).status, UpdateCheckStatus.sizeMismatch);
+      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(
+        _manifest(
+          files: {
+            'windows': {
+              'file_name': 'DocRadar-windows-x64-release.zip',
+              'size': 2,
+              'sha256': sha256.convert(zipBytes).toString(),
+            },
+          },
+        ),
+      );
+      expect(
+        (await svc.checkFolder(folder)).status,
+        UpdateCheckStatus.sizeMismatch,
+      );
 
       // Hash mismatch (tampered file after manifest was created).
-      File(p.join(folder.path, 'DocRadar-windows-x64-release.zip')).writeAsBytesSync([...zipBytes, 0]);
-      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(_manifest(files: {
-        'windows': {'file_name': 'DocRadar-windows-x64-release.zip', 'size': zipBytes.length + 1, 'sha256': '0' * 64},
-      }));
-      expect((await svc.checkFolder(folder)).status, UpdateCheckStatus.hashMismatch);
+      File(p.join(folder.path, 'DocRadar-windows-x64-release.zip'))
+          .writeAsBytesSync([...zipBytes, 0]);
+      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(
+        _manifest(
+          files: {
+            'windows': {
+              'file_name': 'DocRadar-windows-x64-release.zip',
+              'size': zipBytes.length + 1,
+              'sha256': '0' * 64,
+            },
+          },
+        ),
+      );
+      expect(
+        (await svc.checkFolder(folder)).status,
+        UpdateCheckStatus.hashMismatch,
+      );
 
       // Invalid manifest / no manifest.
-      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync('{broken');
-      expect((await svc.checkFolder(folder)).status, UpdateCheckStatus.invalidManifest);
+      File(p.join(folder.path, updateManifestFileName))
+          .writeAsStringSync('{broken');
+      expect(
+        (await svc.checkFolder(folder)).status,
+        UpdateCheckStatus.invalidManifest,
+      );
       File(p.join(folder.path, updateManifestFileName)).deleteSync();
-      expect((await svc.checkFolder(folder)).status, UpdateCheckStatus.noManifest);
-      expect((await svc.checkFolder(Directory(p.join(root.path, 'absent')))).status, UpdateCheckStatus.noManifest);
+      expect(
+        (await svc.checkFolder(folder)).status,
+        UpdateCheckStatus.noManifest,
+      );
+      expect(
+        (await svc.checkFolder(Directory(p.join(root.path, 'absent')))).status,
+        UpdateCheckStatus.noManifest,
+      );
     });
 
-    test('re-checks SHA-256 before installation and rejects changed files', () async {
-      final svc = UpdateService(platformKeyOverride: 'windows', windowsUpdater: (c, d, p) async => true, exitApp: (_) {});
-      final res = await svc.checkFolder(folder);
-      final cand = res.candidate!;
-      File(p.join(folder.path, 'DocRadar-windows-x64-release.zip')).writeAsBytesSync([...zipBytes, 42]);
-      final out = await svc.installUpdate(cand, appDir: root, beforeExit: () async {});
-      expect(out.ok, isFalse);
-      expect(out.message, contains('изменился после проверки'));
-    });
+    test(
+      're-checks SHA-256 before installation and rejects changed files',
+      () async {
+        final svc = UpdateService(
+          platformKeyOverride: 'windows',
+          windowsUpdater: (c, d, p) async => true,
+          exitApp: (_) {},
+        );
+        final res = await svc.checkFolder(folder);
+        final cand = res.candidate!;
+        File(p.join(folder.path, 'DocRadar-windows-x64-release.zip'))
+            .writeAsBytesSync([...zipBytes, 42]);
+        final out = await svc.installUpdate(
+          cand,
+          appDir: root,
+          beforeExit: () async {},
+        );
+        expect(out.ok, isFalse);
+        expect(out.message, contains('изменился после проверки'));
+      },
+    );
   });
 
   group('Update installers', () {
-    test('Android install copies APK to cache folder and maps installer statuses', () async {
-      final root = Directory.systemTemp.createTempSync('docradar_update_android_');
-      final folder = Directory(p.join(root.path, 'updates'))..createSync(recursive: true);
-      final apk = [1, 2, 3, 4, 5];
-      File(p.join(folder.path, 'DocRadar-android-release-universal.apk')).writeAsBytesSync(apk);
-      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(_manifest(files: {
-        'android': _entry('DocRadar-android-release-universal.apk', apk),
-      }));
-      addTearDown(() {
-        try {
-          root.deleteSync(recursive: true);
-        } catch (_) {}
-        try {
-          Directory(p.join(Directory.systemTemp.path, 'docradar_updates')).deleteSync(recursive: true);
-        } catch (_) {}
-      });
+    test(
+      'Android install copies APK to cache folder and maps installer statuses',
+      () async {
+        final root = Directory.systemTemp.createTempSync(
+          'docradar_update_android_',
+        );
+        final folder = Directory(p.join(root.path, 'updates'))
+          ..createSync(recursive: true);
+        final apk = [1, 2, 3, 4, 5];
+        File(p.join(folder.path, 'DocRadar-android-release-universal.apk'))
+            .writeAsBytesSync(apk);
+        File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(
+          _manifest(
+            files: {
+              'android': _entry('DocRadar-android-release-universal.apk', apk),
+            },
+          ),
+        );
+        addTearDown(() {
+          try {
+            root.deleteSync(recursive: true);
+          } catch (_) {}
+          try {
+            Directory(p.join(Directory.systemTemp.path, 'docradar_updates'))
+                .deleteSync(recursive: true);
+          } catch (_) {}
+        });
 
-      String? invokedPath;
-      String reply = 'started';
-      final svc = UpdateService(
-        platformKeyOverride: 'android',
-        androidInstaller: (path) async {
-          invokedPath = path;
-          return reply;
-        },
-      );
-      final cand = (await svc.checkFolder(folder)).candidate!;
-      var beforeExitCalled = false;
-      final ok = await svc.installUpdate(cand, appDir: root, beforeExit: () async => beforeExitCalled = true);
-      expect(ok.ok, isTrue);
-      expect(ok.restarting, isFalse);
-      expect(invokedPath, isNotNull);
-      expect(p.basename(invokedPath!), 'DocRadar-android-release-universal.apk');
-      expect(p.basename(p.dirname(invokedPath!)), 'docradar_updates');
-      expect(File(invokedPath!).readAsBytesSync(), apk);
-      expect(beforeExitCalled, isFalse);
+        String? invokedPath;
+        String reply = 'started';
+        final svc = UpdateService(
+          platformKeyOverride: 'android',
+          androidInstaller: (path) async {
+            invokedPath = path;
+            return reply;
+          },
+        );
+        final cand = (await svc.checkFolder(folder)).candidate!;
+        var beforeExitCalled = false;
+        final ok = await svc.installUpdate(
+          cand,
+          appDir: root,
+          beforeExit: () async => beforeExitCalled = true,
+        );
+        expect(ok.ok, isTrue);
+        expect(ok.restarting, isFalse);
+        expect(invokedPath, isNotNull);
+        expect(
+          p.basename(invokedPath!),
+          'DocRadar-android-release-universal.apk',
+        );
+        expect(p.basename(p.dirname(invokedPath!)), 'docradar_updates');
+        expect(File(invokedPath!).readAsBytesSync(), apk);
+        expect(beforeExitCalled, isFalse);
 
-      reply = 'permission_required';
-      final perm = await svc.installUpdate(cand, appDir: root, beforeExit: () async {});
-      expect(perm.ok, isFalse);
-      expect(perm.permissionRequired, isTrue);
-      expect(perm.message, contains('неизвестных источников'));
+        reply = 'permission_required';
+        final perm = await svc.installUpdate(
+          cand,
+          appDir: root,
+          beforeExit: () async {},
+        );
+        expect(perm.ok, isFalse);
+        expect(perm.permissionRequired, isTrue);
+        expect(perm.message, contains('неизвестных источников'));
 
-      reply = 'error: boom';
-      final bad = await svc.installUpdate(cand, appDir: root, beforeExit: () async {});
-      expect(bad.ok, isFalse);
-      expect(bad.message, contains('boom'));
-    });
+        reply = 'error: boom';
+        final bad = await svc.installUpdate(
+          cand,
+          appDir: root,
+          beforeExit: () async {},
+        );
+        expect(bad.ok, isFalse);
+        expect(bad.message, contains('boom'));
+      },
+    );
 
-    test('Windows updater injects beforeExit/exit and unsafe ZIPs are rejected', () async {
-      final root = Directory.systemTemp.createTempSync('docradar_update_win_');
-      final folder = Directory(p.join(root.path, 'updates'))..createSync(recursive: true);
-      final zip = _zipBytes({'docradar.exe': [1, 2, 3]});
-      File(p.join(folder.path, 'DocRadar-windows-x64-release.zip')).writeAsBytesSync(zip);
-      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(_manifest(files: {
-        'windows': _entry('DocRadar-windows-x64-release.zip', zip),
-      }));
-      addTearDown(() {
-        try {
-          root.deleteSync(recursive: true);
-        } catch (_) {}
-      });
+    test(
+      'Windows updater injects beforeExit/exit and unsafe ZIPs are rejected',
+      () async {
+        final root = Directory.systemTemp.createTempSync(
+          'docradar_update_win_',
+        );
+        final folder = Directory(p.join(root.path, 'updates'))
+          ..createSync(recursive: true);
+        final zip = _zipBytes({
+          'docradar.exe': [1, 2, 3],
+        });
+        File(p.join(folder.path, 'DocRadar-windows-x64-release.zip'))
+            .writeAsBytesSync(zip);
+        File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(
+          _manifest(
+            files: {'windows': _entry('DocRadar-windows-x64-release.zip', zip)},
+          ),
+        );
+        addTearDown(() {
+          try {
+            root.deleteSync(recursive: true);
+          } catch (_) {}
+        });
 
-      expect(UpdateService.isSafeUpdateZip(zip), isTrue);
-      expect(UpdateService.isSafeUpdateZip(_zipBytes({'../evil.txt': [1]})), isFalse);
-      expect(UpdateService.isSafeUpdateZip(_zipBytes({'/abs.txt': [1]})), isFalse);
-      expect(UpdateService.isSafeUpdateZip(Uint8List.fromList([1, 2, 3])), isFalse);
+        expect(UpdateService.isSafeUpdateZip(zip), isTrue);
+        expect(
+          UpdateService.isSafeUpdateZip(
+            _zipBytes({
+              '../evil.txt': [1],
+            }),
+          ),
+          isFalse,
+        );
+        expect(
+          UpdateService.isSafeUpdateZip(
+            _zipBytes({
+              '/abs.txt': [1],
+            }),
+          ),
+          isFalse,
+        );
+        expect(
+          UpdateService.isSafeUpdateZip(Uint8List.fromList([1, 2, 3])),
+          isFalse,
+        );
 
-      var updaterCalled = false;
-      var exitedWith = -1;
-      var beforeExitCalled = false;
-      final svc = UpdateService(
-        platformKeyOverride: 'windows',
-        windowsUpdater: (candidate, appDir, processId) async {
-          updaterCalled = true;
-          expect(candidate.version, '99.0.0');
-          expect(appDir.path, root.path);
-          return true;
-        },
-        exitApp: (code) => exitedWith = code,
-      );
-      final cand = (await svc.checkFolder(folder)).candidate!;
-      final res = await svc.installUpdate(cand, appDir: root, beforeExit: () async => beforeExitCalled = true);
-      expect(res.ok, isTrue);
-      expect(res.restarting, isTrue);
-      expect(updaterCalled, isTrue);
-      expect(beforeExitCalled, isTrue);
-      expect(exitedWith, 0);
-      expect(UpdateService.windowsUpdaterEncodedCommand, isNotEmpty);
-    });
+        var updaterCalled = false;
+        var exitedWith = -1;
+        var beforeExitCalled = false;
+        final svc = UpdateService(
+          platformKeyOverride: 'windows',
+          windowsUpdater: (candidate, appDir, processId) async {
+            updaterCalled = true;
+            expect(candidate.version, '99.0.0');
+            expect(appDir.path, root.path);
+            return true;
+          },
+          exitApp: (code) => exitedWith = code,
+        );
+        final cand = (await svc.checkFolder(folder)).candidate!;
+        final res = await svc.installUpdate(
+          cand,
+          appDir: root,
+          beforeExit: () async => beforeExitCalled = true,
+        );
+        expect(res.ok, isTrue);
+        expect(res.restarting, isTrue);
+        expect(updaterCalled, isTrue);
+        expect(beforeExitCalled, isTrue);
+        expect(exitedWith, 0);
+        expect(UpdateService.windowsUpdaterEncodedCommand, isNotEmpty);
+      },
+    );
   });
 
   group('AppController offline auto-update and calendar update', () {
@@ -273,12 +506,18 @@ void main() {
 
     test('auto-check on unlock finds verified update, installs with fake Windows updater and locks vault', () async {
       final root = Directory.systemTemp.createTempSync('docradar_ctrl_update_');
-      final folder = Directory(p.join(root.path, 'incoming_updates'))..createSync(recursive: true);
-      final zip = _zipBytes({'docradar.exe': [1, 2, 3, 4]});
-      File(p.join(folder.path, 'DocRadar-windows-x64-release.zip')).writeAsBytesSync(zip);
-      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(_manifest(files: {
-        'windows': _entry('DocRadar-windows-x64-release.zip', zip),
-      }));
+      final folder = Directory(p.join(root.path, 'incoming_updates'))
+        ..createSync(recursive: true);
+      final zip = _zipBytes({
+        'docradar.exe': [1, 2, 3, 4],
+      });
+      File(p.join(folder.path, 'DocRadar-windows-x64-release.zip'))
+          .writeAsBytesSync(zip);
+      File(p.join(folder.path, updateManifestFileName)).writeAsStringSync(
+        _manifest(
+          files: {'windows': _entry('DocRadar-windows-x64-release.zip', zip)},
+        ),
+      );
 
       var updaterCalled = false;
       var exitedWith = -1;
@@ -318,7 +557,8 @@ void main() {
 
       // Wait for the automatic check scheduled by _afterUnlock.
       final sw = Stopwatch()..start();
-      while (controller.availableUpdate == null && sw.elapsed < const Duration(seconds: 5)) {
+      while (controller.availableUpdate == null &&
+          sw.elapsed < const Duration(seconds: 5)) {
         await Future<void>.delayed(const Duration(milliseconds: 25));
       }
       expect(controller.availableUpdate, isNotNull);
@@ -331,14 +571,23 @@ void main() {
       expect(result.restarting, isTrue);
       expect(updaterCalled, isTrue);
       expect(exitedWith, 0);
-      expect(controller.isUnlocked, isFalse, reason: 'vault is locked before the updater restarts the app');
+      expect(
+        controller.isUnlocked,
+        isFalse,
+        reason: 'vault is locked before the updater restarts the app',
+      );
     });
 
     test('imports local production calendar update and auto-loads calendar_update.json', () async {
-      final root = Directory.systemTemp.createTempSync('docradar_calendar_update_');
-      final appDir = Directory(p.join(root.path, 'DocRadar'))..createSync(recursive: true);
-      const initialJson = '{"country":"RU","years":{"2029":{"holidays":["2029-01-09"],"working_weekends":["2029-04-28"],"short_days":[]}}}';
-      File(p.join(appDir.path, 'calendar_update.json')).writeAsStringSync(initialJson);
+      final root = Directory.systemTemp.createTempSync(
+        'docradar_calendar_update_',
+      );
+      final appDir = Directory(p.join(root.path, 'DocRadar'))
+        ..createSync(recursive: true);
+      const initialJson =
+          '{"country":"RU","years":{"2029":{"holidays":["2029-01-09"],"working_weekends":["2029-04-28"],"short_days":[]}}}';
+      File(p.join(appDir.path, 'calendar_update.json'))
+          .writeAsStringSync(initialJson);
 
       final controller = AppController(
         rootDirOverride: root,
@@ -361,23 +610,36 @@ void main() {
       expect(controller.calendar.isHoliday(DateTime(2029, 1, 9)), isTrue);
       expect(controller.calendar.isWorkday(DateTime(2029, 4, 28)), isTrue);
 
-      const nextJson = '{"country":"RU","years":{"2030":{"holidays":["2030-01-07"],"working_weekends":[],"short_days":[]}}}';
-      final source = File(p.join(root.path, 'next_calendar.json'))..writeAsStringSync(nextJson);
+      const nextJson =
+          '{"country":"RU","years":{"2030":{"holidays":["2030-01-07"],"working_weekends":[],"short_days":[]}}}';
+      final source = File(p.join(root.path, 'next_calendar.json'))
+        ..writeAsStringSync(nextJson);
       final err = await controller.importCalendarUpdate(source);
       expect(err, isNull);
       expect(controller.calendar.hasYear(2030), isTrue);
       expect(controller.calendar.isHoliday(DateTime(2030, 1, 7)), isTrue);
-      expect(controller.calendar.hasYear(2029), isTrue, reason: 'bundled/previous years are preserved by merge');
+      expect(
+        controller.calendar.hasYear(2029),
+        isTrue,
+        reason: 'bundled/previous years are preserved by merge',
+      );
 
-      final bad = File(p.join(root.path, 'bad_calendar.json'))..writeAsStringSync('{"country":"RU","years":{}}');
+      final bad = File(p.join(root.path, 'bad_calendar.json'))
+        ..writeAsStringSync('{"country":"RU","years":{}}');
       final badErr = await controller.importCalendarUpdate(bad);
       expect(badErr, isNotNull);
-      final broken = File(p.join(root.path, 'broken.json'))..writeAsStringSync('not json');
-      expect(await controller.importCalendarUpdate(broken), contains('Не удалось'));
+      final broken = File(p.join(root.path, 'broken.json'))
+        ..writeAsStringSync('not json');
+      expect(
+        await controller.importCalendarUpdate(broken),
+        contains('Не удалось'),
+      );
     });
 
     test('settings persist offline auto-update preferences', () async {
-      final root = Directory.systemTemp.createTempSync('docradar_settings_update_');
+      final root = Directory.systemTemp.createTempSync(
+        'docradar_settings_update_',
+      );
       addTearDown(() {
         try {
           root.deleteSync(recursive: true);

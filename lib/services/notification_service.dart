@@ -76,7 +76,8 @@ class NotificationService {
   static const String _guid = '2f8f6f0e-4d1b-4f0e-9a7a-0d5d7c0f1a11';
   static const String digestPayload = 'docradar://dashboard';
 
-  final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  final FlutterLocalNotificationsPlugin _plugin =
+      FlutterLocalNotificationsPlugin();
   bool _initialized = false;
   bool _initTried = false;
   void Function(String? payload)? _onTap;
@@ -84,7 +85,11 @@ class NotificationService {
 
   bool get isInitialized => _initialized;
 
-  Future<void> init({void Function(String? payload)? onTap, void Function(String actionId, String? payload)? onAction, Directory? stateDir}) async {
+  Future<void> init({
+    void Function(String? payload)? onTap,
+    void Function(String actionId, String? payload)? onAction,
+    Directory? stateDir,
+  }) async {
     _onTap = onTap ?? _onTap;
     _onAction = onAction ?? _onAction;
     _stateDir = stateDir ?? _stateDir;
@@ -100,12 +105,18 @@ class NotificationService {
         appUserModelId: 'ru.docradar.docradar',
         guid: _guid,
       );
-      const settings = InitializationSettings(android: android, windows: windows);
+      const settings = InitializationSettings(
+        android: android,
+        windows: windows,
+      );
       await _plugin.initialize(
         settings: settings,
         onDidReceiveNotificationResponse: (response) {
           final action = response.actionId;
-          if (action != null && action.isNotEmpty && action != 'open' && _onAction != null) {
+          if (action != null &&
+              action.isNotEmpty &&
+              action != 'open' &&
+              _onAction != null) {
             _onAction!(action, response.payload);
           } else {
             _onTap?.call(response.payload);
@@ -114,7 +125,10 @@ class NotificationService {
       );
       _initialized = true;
     } catch (e) {
-      SafeLog.warn('Notification init failed: ${e.runtimeType}', name: 'notify');
+      SafeLog.warn(
+        'Notification init failed: ${e.runtimeType}',
+        name: 'notify',
+      );
     }
   }
 
@@ -124,29 +138,52 @@ class NotificationService {
   Future<void> requestPermissions() async {
     if (!Platform.isAndroid) return;
     try {
-      final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      final android = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       await android?.requestNotificationsPermission();
       await android?.requestExactAlarmsPermission();
     } catch (e) {
-      SafeLog.warn('Notification permission request failed: ${e.runtimeType}', name: 'notify');
+      SafeLog.warn(
+        'Notification permission request failed: ${e.runtimeType}',
+        name: 'notify',
+      );
     }
   }
 
   /// Notification details. With [withActions] Android adds the inline
   /// `Открыть` / `Отложить` / `В работу` buttons (section 7 of the spec).
-  NotificationDetails _details({bool withActions = false}) => NotificationDetails(
+  NotificationDetails _details({bool withActions = false}) =>
+      NotificationDetails(
         android: AndroidNotificationDetails(
           'docradar_deadlines',
           'Сроки документов',
-          channelDescription: 'Напоминания о сроках, сводка и срочные уведомления DocRadar',
+          channelDescription:
+              'Напоминания о сроках, сводка и срочные уведомления DocRadar',
           importance: Importance.high,
           priority: Priority.high,
           category: AndroidNotificationCategory.reminder,
           actions: withActions
               ? const [
-                  AndroidNotificationAction('open', 'Открыть', showsUserInterface: true, cancelNotification: true),
-                  AndroidNotificationAction('snooze', 'Отложить', showsUserInterface: true, cancelNotification: true),
-                  AndroidNotificationAction('in_work', 'В работу', showsUserInterface: true, cancelNotification: true),
+                  AndroidNotificationAction(
+                    'open',
+                    'Открыть',
+                    showsUserInterface: true,
+                    cancelNotification: true,
+                  ),
+                  AndroidNotificationAction(
+                    'snooze',
+                    'Отложить',
+                    showsUserInterface: true,
+                    cancelNotification: true,
+                  ),
+                  AndroidNotificationAction(
+                    'in_work',
+                    'В работу',
+                    showsUserInterface: true,
+                    cancelNotification: true,
+                  ),
                 ]
               : null,
         ),
@@ -155,7 +192,12 @@ class NotificationService {
 
   /// Whether [at] falls inside the configured quiet hours. Handles windows
   /// that cross midnight (e.g. 23:00–08:00).
-  static bool isQuiet(DateTime at, {bool enabled = false, int startHour = 23, int endHour = 8}) {
+  static bool isQuiet(
+    DateTime at, {
+    bool enabled = false,
+    int startHour = 23,
+    int endHour = 8,
+  }) {
     if (!enabled || startHour == endHour) return false;
     final h = at.hour;
     if (startHour < endHour) return h >= startHour && h < endHour;
@@ -164,8 +206,14 @@ class NotificationService {
 
   /// Moves a notification that falls into quiet hours to the end of the quiet
   /// window (leaves other times untouched).
-  static DateTime adjustForQuiet(DateTime at, {bool enabled = false, int startHour = 23, int endHour = 8}) {
-    if (!isQuiet(at, enabled: enabled, startHour: startHour, endHour: endHour)) return at;
+  static DateTime adjustForQuiet(
+    DateTime at, {
+    bool enabled = false,
+    int startHour = 23,
+    int endHour = 8,
+  }) {
+    if (!isQuiet(at, enabled: enabled, startHour: startHour, endHour: endHour))
+      return at;
     final candidate = DateTime(at.year, at.month, at.day, endHour, 0);
     if (candidate.isAfter(at)) return candidate;
     return candidate.add(const Duration(days: 1));
@@ -185,23 +233,55 @@ class NotificationService {
     bool quietHoursEnabled = false,
     int quietStartHour = 23,
     int quietEndHour = 8,
+    bool hideNotificationTitles = false,
+    Map<String, int> snoozedUntil = const {},
   }) {
-    DateTime quiet(DateTime at) => adjustForQuiet(at, enabled: quietHoursEnabled, startHour: quietStartHour, endHour: quietEndHour);
+    DateTime quiet(DateTime at) => adjustForQuiet(
+      at,
+      enabled: quietHoursEnabled,
+      startHour: quietStartHour,
+      endHour: quietEndHour,
+    );
     final cal = calendar ?? WorkdayCalculator.empty();
     final today = dateOnly(now);
-    final active = views.where((v) => v.doc.isDeleted == 0 && v.doc.isInbox != 1).toList();
+    final nowMs = now.millisecondsSinceEpoch;
+    final snoozedIds = snoozedUntil.entries
+        .where((e) => e.value > nowMs)
+        .map((e) => e.key)
+        .toSet();
+    final active = views
+        .where(
+          (v) =>
+              v.doc.isDeleted == 0 &&
+              v.doc.isInbox != 1 &&
+              !snoozedIds.contains(v.id),
+        )
+        .toList();
     int count(TrafficStatus s) => active.where((v) => v.status == s).length;
     final overdue = count(TrafficStatus.overdue);
     final critical = count(TrafficStatus.critical);
     final warning = count(TrafficStatus.warning);
     final items = <PlannedNotification>[];
-    final overdueCustody = active.where((v) => v.isCustodyReturnOverdue(today)).length;
+    final overdueCustody = active
+        .where((v) => v.isCustodyReturnOverdue(today))
+        .length;
     final unansweredLetters = active
-        .where((v) => v.doc.docType == 'correspondence' && v.status.isActive && v.status != TrafficStatus.overdue)
+        .where(
+          (v) =>
+              v.doc.docType == 'correspondence' &&
+              v.status.isActive &&
+              v.status != TrafficStatus.overdue,
+        )
         .length;
 
     DateTime nextDaily(int hour, int minute, {int? addDays}) {
-      var candidate = DateTime(now.year, now.month, now.day + (addDays ?? 0), hour, minute);
+      var candidate = DateTime(
+        now.year,
+        now.month,
+        now.day + (addDays ?? 0),
+        hour,
+        minute,
+      );
       if (addDays == null && !candidate.isAfter(now)) {
         candidate = candidate.add(const Duration(days: 1));
       }
@@ -224,17 +304,25 @@ class NotificationService {
       var scheduledWorkdays = 0;
       var offset = 0;
       while (scheduledWorkdays < 21 && offset < 60) {
-        final candidate = DateTime(cursor.year, cursor.month, cursor.day + offset, digestHour, digestMinute);
+        final candidate = DateTime(
+          cursor.year,
+          cursor.month,
+          cursor.day + offset,
+          digestHour,
+          digestMinute,
+        );
         offset++;
         if (!candidate.isAfter(now)) continue;
         if (!cal.isWorkday(candidate)) continue;
-        items.add(PlannedNotification(
-          id: digestId + scheduledWorkdays,
-          at: quiet(candidate),
-          title: 'DocRadar · сводка по срокам',
-          body: parts.join(' · '),
-          payload: digestPayload,
-        ));
+        items.add(
+          PlannedNotification(
+            id: digestId + scheduledWorkdays,
+            at: quiet(candidate),
+            title: 'DocRadar · сводка по срокам',
+            body: parts.join(' · '),
+            payload: digestPayload,
+          ),
+        );
         scheduledWorkdays++;
       }
       cursor = now;
@@ -255,13 +343,22 @@ class NotificationService {
       return id;
     }
 
+    String displayTitle(DocumentView v) =>
+        hideNotificationTitles ? 'Документ без названия' : v.title;
+
     String what(DocumentView v) {
       final due = v.effectiveDueDate;
+      if (hideNotificationTitles) {
+        return due == null
+            ? v.docTypeRu
+            : '${v.docTypeRu} · срок ${formatDate(due)}';
+      }
       if (due == null) return v.title;
       return '${v.title} · срок ${formatDate(due)}';
     }
 
-    final deadlineSorted = [...active]..sort((a, b) {
+    final deadlineSorted = [...active]
+      ..sort((a, b) {
         final ad = a.effectiveDueDate;
         final bd = b.effectiveDueDate;
         if (ad == null && bd == null) return 0;
@@ -274,76 +371,123 @@ class NotificationService {
       if (items.length >= 48) break;
       final due = v.effectiveDueDate;
       if (due == null) continue;
-      if (v.status == TrafficStatus.archived || v.status == TrafficStatus.done) continue;
+      if (v.status == TrafficStatus.archived || v.status == TrafficStatus.done)
+        continue;
 
       // 1) Due-day notification at 09:00 local time.
-      final dueMorning = nextDaily(digestHour, digestMinute, addDays: calendarDaysBetween(now, due));
+      final dueMorning = nextDaily(
+        digestHour,
+        digestMinute,
+        addDays: calendarDaysBetween(now, due),
+      );
       if (dueMorning.isAfter(now)) {
-        items.add(PlannedNotification(
-          id: stableId(v.id, 18000),
-          at: quiet(dueMorning),
-          title: v.status == TrafficStatus.overdue ? 'Срок истёк: ${v.title}' : 'Срок сегодня: ${v.title}',
-          body: v.status == TrafficStatus.overdue
-              ? daysLeftRu(v.traffic.daysLeft)
-              : '${v.docTypeRu}${(v.doc.docNumber ?? '').isNotEmpty ? ' · № ${v.doc.docNumber}' : ''}',
-          payload: 'docradar://doc/${v.id}',
-        ));
+        items.add(
+          PlannedNotification(
+            id: stableId(v.id, 18000),
+            at: quiet(dueMorning),
+            title: v.status == TrafficStatus.overdue
+                ? 'Срок истёк: ${displayTitle(v)}'
+                : 'Срок сегодня: ${displayTitle(v)}',
+            body: v.status == TrafficStatus.overdue
+                ? daysLeftRu(v.traffic.daysLeft)
+                : hideNotificationTitles
+                ? v.docTypeRu
+                : '${v.docTypeRu}${(v.doc.docNumber ?? '').isNotEmpty ? ' · № ${v.doc.docNumber}' : ''}',
+            payload: 'docradar://doc/${v.id}',
+          ),
+        );
       }
 
       // 2) Advance reminder N days before the deadline (not for overdue docs).
       if (reminder > 0 && v.status != TrafficStatus.overdue) {
         final remindDay = addCalendarDays(due, -reminder);
-        final remindAt = nextDaily(digestHour, digestMinute, addDays: calendarDaysBetween(now, remindDay));
+        final remindAt = nextDaily(
+          digestHour,
+          digestMinute,
+          addDays: calendarDaysBetween(now, remindDay),
+        );
         if (remindAt.isAfter(now) && remindAt.isBefore(dueMorning)) {
-          items.add(PlannedNotification(
-            id: stableId(v.id, 10000),
-            at: quiet(remindAt),
-            title: 'Напоминание о сроке: ${v.title}',
-            body: 'Осталось $reminder ${pluralRu(reminder, 'день', 'дня', 'дней')} · ${what(v)}',
-            payload: 'docradar://doc/${v.id}',
-          ));
+          items.add(
+            PlannedNotification(
+              id: stableId(v.id, 10000),
+              at: quiet(remindAt),
+              title: 'Напоминание о сроке: ${displayTitle(v)}',
+              body:
+                  'Осталось $reminder ${pluralRu(reminder, 'день', 'дня', 'дней')} · ${what(v)}',
+              payload: 'docradar://doc/${v.id}',
+            ),
+          );
         }
       }
 
       // 3) Lead-time reminder: "Подать не позднее <submitByDate>".
-      if (leadTimeAlerts && v.doc.leadTimeDays > 0 && v.traffic.submitByDate != null && v.status != TrafficStatus.overdue) {
+      if (leadTimeAlerts &&
+          v.doc.leadTimeDays > 0 &&
+          v.traffic.submitByDate != null &&
+          v.status != TrafficStatus.overdue) {
         final submitBy = v.traffic.submitByDate!;
-        final submitAt = nextDaily(digestHour, digestMinute, addDays: calendarDaysBetween(now, submitBy));
+        final submitAt = nextDaily(
+          digestHour,
+          digestMinute,
+          addDays: calendarDaysBetween(now, submitBy),
+        );
         if (submitAt.isAfter(now) && submitAt.isBefore(dueMorning)) {
-          items.add(PlannedNotification(
-            id: stableId(v.id, 25000),
-            at: quiet(submitAt),
-            title: 'Пора подать документ: ${v.title}',
-            body: 'Подать не позднее ${formatDate(submitBy)} (запас ${v.doc.leadTimeDays} ${pluralRu(v.doc.leadTimeDays, 'день', 'дня', 'дней')})',
-            payload: 'docradar://doc/${v.id}',
-          ));
+          items.add(
+            PlannedNotification(
+              id: stableId(v.id, 25000),
+              at: quiet(submitAt),
+              title: 'Пора подать документ: ${displayTitle(v)}',
+              body:
+                  'Подать не позднее ${formatDate(submitBy)} (запас ${v.doc.leadTimeDays} ${pluralRu(v.doc.leadTimeDays, 'день', 'дня', 'дней')})',
+              payload: 'docradar://doc/${v.id}',
+            ),
+          );
         }
       }
 
       // 4) Custody return reminder for handed-out paper originals.
-      if (custodyAlerts && v.isHandedOut && v.custodyReturnDate != null && v.status != TrafficStatus.archived) {
+      if (custodyAlerts &&
+          v.isHandedOut &&
+          v.custodyReturnDate != null &&
+          v.status != TrafficStatus.archived) {
         final ret = v.custodyReturnDate!;
         final retDay = calendarDaysBetween(now, ret) < 0 ? today : ret;
-        final retAt = nextDaily(digestHour, digestMinute, addDays: calendarDaysBetween(now, retDay));
+        final retAt = nextDaily(
+          digestHour,
+          digestMinute,
+          addDays: calendarDaysBetween(now, retDay),
+        );
         if (retAt.isAfter(now)) {
           final holder = (v.doc.custodyHolder ?? '').trim();
-          items.add(PlannedNotification(
-            id: stableId(v.id, 32000),
-            at: quiet(retAt),
-            title: v.isCustodyReturnOverdue(today) ? 'Просрочен возврат оригинала: ${v.title}' : 'Верните оригинал: ${v.title}',
-            body: '${holder.isEmpty ? 'Оригинал выдан' : 'У: $holder'} · вернуть ${formatDate(ret)}',
-            payload: 'docradar://doc/${v.id}',
-          ));
+          items.add(
+            PlannedNotification(
+              id: stableId(v.id, 32000),
+              at: quiet(retAt),
+              title: v.isCustodyReturnOverdue(today)
+                  ? 'Просрочен возврат оригинала: ${displayTitle(v)}'
+                  : 'Верните оригинал: ${displayTitle(v)}',
+              body:
+                  '${holder.isEmpty ? 'Оригинал выдан' : 'У: $holder'} · вернуть ${formatDate(ret)}',
+              payload: 'docradar://doc/${v.id}',
+            ),
+          );
         }
       }
     }
     if (items.length > 80) items.removeRange(80, items.length);
     final nearest = deadlineSorted
-        .where((v) => v.effectiveDueDate != null && v.status != TrafficStatus.done && v.status != TrafficStatus.archived)
+        .where(
+          (v) =>
+              v.effectiveDueDate != null &&
+              v.status != TrafficStatus.done &&
+              v.status != TrafficStatus.archived,
+        )
         .take(3)
         .map((v) {
           final dl = v.traffic.daysLeft;
-          final tail = dl < 0 ? 'просрочено на ${-dl} дн.' : (dl == 0 ? 'сегодня' : 'через $dl дн.');
+          final tail = dl < 0
+              ? 'просрочено на ${-dl} дн.'
+              : (dl == 0 ? 'сегодня' : 'через $dl дн.');
           return '${formatDate(v.effectiveDueDate!)} · $tail';
         })
         .toList();
@@ -362,7 +506,18 @@ class NotificationService {
   Future<int> applyPlan(NotificationPlan plan) async {
     if (!_initialized) return 0;
     try {
-      await _plugin.cancelAll();
+      // Preserve postponed reminders (ids 100000..899999) while rescheduling
+      // the regular plan.
+      List<PendingNotificationRequest> pending = const [];
+      try {
+        pending = await _plugin.pendingNotificationRequests();
+      } catch (_) {
+        await _plugin.cancelAll();
+      }
+      for (final request in pending) {
+        if (request.id >= 100000 && request.id < 900000) continue;
+        await _plugin.cancel(id: request.id);
+      }
       var scheduled = 0;
       for (final p in plan.items) {
         try {
@@ -371,14 +526,21 @@ class NotificationService {
             title: p.title,
             body: p.body,
             scheduledDate: tz.TZDateTime.from(p.at.toUtc(), tz.UTC),
-            notificationDetails: _details(withActions: p.payload.startsWith('docradar://doc/')),
+            notificationDetails: _details(
+              withActions: p.payload.startsWith('docradar://doc/'),
+            ),
             androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
             payload: p.payload,
-            matchDateTimeComponents: p.repeatDaily ? DateTimeComponents.time : null,
+            matchDateTimeComponents: p.repeatDaily
+                ? DateTimeComponents.time
+                : null,
           );
           scheduled++;
         } catch (e) {
-          SafeLog.warn('Scheduling failed for ${p.id}: ${e.runtimeType}', name: 'notify');
+          SafeLog.warn(
+            'Scheduling failed for ${p.id}: ${e.runtimeType}',
+            name: 'notify',
+          );
         }
       }
       return scheduled;
@@ -398,7 +560,9 @@ class NotificationService {
     try {
       final dir = _stateDir;
       if (dir != null) {
-        final file = File('${dir.path}${Platform.pathSeparator}last_urgent.txt');
+        final file = File(
+          '${dir.path}${Platform.pathSeparator}last_urgent.txt',
+        );
         if (file.existsSync() && file.readAsStringSync().trim() == key) return;
         if (!dir.existsSync()) dir.createSync(recursive: true);
         file.writeAsStringSync(key);
@@ -411,7 +575,10 @@ class NotificationService {
         payload: 'docradar://registry?filter=urgent',
       );
     } catch (e) {
-      SafeLog.warn('Urgent notification failed: ${e.runtimeType}', name: 'notify');
+      SafeLog.warn(
+        'Urgent notification failed: ${e.runtimeType}',
+        name: 'notify',
+      );
     }
   }
 
@@ -429,18 +596,31 @@ class NotificationService {
     } catch (_) {}
   }
 
+  static int snoozeNotificationId(String payload) {
+    var h = 0;
+    for (final unit in payload.codeUnits) {
+      h = (h * 31 + unit) & 0x7fffffff;
+    }
+    return 100000 + (h % 800000);
+  }
+
   /// Reschedules the notification for [payload] one hour from now (the
   /// `Отложить` inline action).
-  Future<void> snooze(String? payload, {Duration delay = const Duration(hours: 1)}) async {
+  Future<void> snooze(
+    String? payload, {
+    Duration delay = const Duration(hours: 1),
+  }) async {
     if (!_initialized || payload == null || payload.isEmpty) return;
     try {
       final at = tz.TZDateTime.now(tz.UTC).add(delay);
       await _plugin.zonedSchedule(
-        id: 9004,
+        id: snoozeNotificationId(payload),
         title: 'DocRadar · напоминание отложено',
         body: 'Вернитесь к документу и проверьте срок.',
         scheduledDate: at,
-        notificationDetails: _details(withActions: payload.startsWith('docradar://doc/')),
+        notificationDetails: _details(
+          withActions: payload.startsWith('docradar://doc/'),
+        ),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         payload: payload,
       );
@@ -463,12 +643,24 @@ class NotificationService {
       await HomeWidget.saveWidgetData<int>('overdue', plan.overdue);
       await HomeWidget.saveWidgetData<int>('critical', plan.critical);
       await HomeWidget.saveWidgetData<int>('warning', plan.warning);
-      await HomeWidget.saveWidgetData<int>('updated', DateTime.now().millisecondsSinceEpoch);
-      await HomeWidget.saveWidgetData<String>('summary', _homeWidgetSummary(plan));
-      await HomeWidget.saveWidgetData<String>('nearest', plan.nearest.join('\n'));
+      await HomeWidget.saveWidgetData<int>(
+        'updated',
+        DateTime.now().millisecondsSinceEpoch,
+      );
+      await HomeWidget.saveWidgetData<String>(
+        'summary',
+        _homeWidgetSummary(plan),
+      );
+      await HomeWidget.saveWidgetData<String>(
+        'nearest',
+        plan.nearest.join('\n'),
+      );
       await HomeWidget.updateWidget(androidName: 'DocRadarWidgetProvider');
     } catch (e) {
-      SafeLog.warn('Home widget update failed: ${e.runtimeType}', name: 'notify');
+      SafeLog.warn(
+        'Home widget update failed: ${e.runtimeType}',
+        name: 'notify',
+      );
     }
   }
 
@@ -496,7 +688,10 @@ class NotificationService {
         constraints: Constraints(networkType: NetworkType.notRequired),
       );
     } catch (e) {
-      SafeLog.warn('WorkManager registration failed: ${e.runtimeType}', name: 'notify');
+      SafeLog.warn(
+        'WorkManager registration failed: ${e.runtimeType}',
+        name: 'notify',
+      );
     }
   }
 }
@@ -508,7 +703,9 @@ void notificationCallbackDispatcher() {
       tzdata.initializeTimeZones();
       final plugin = FlutterLocalNotificationsPlugin();
       const android = AndroidInitializationSettings('@mipmap/ic_launcher');
-      await plugin.initialize(settings: const InitializationSettings(android: android));
+      await plugin.initialize(
+        settings: const InitializationSettings(android: android),
+      );
       await plugin.show(
         id: 9003,
         title: 'DocRadar',
@@ -530,4 +727,5 @@ void notificationCallbackDispatcher() {
 }
 
 /// Small helper to encode a notification payload for tests/logging.
-String encodeNotificationPayload(Map<String, Object?> payload) => jsonEncode(payload);
+String encodeNotificationPayload(Map<String, Object?> payload) =>
+    jsonEncode(payload);

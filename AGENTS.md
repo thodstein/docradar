@@ -37,3 +37,20 @@ flutter test
 - `project_learn_config` — включить/выключить автообучение после сессий.
 - Команда `/learn` — ручная дистилляция сессии; навык `self-learning` объясняет,
   что писать в память, навык или `AGENTS.md`.
+
+## Максимальное выполнение (`/max`)
+
+- Команда `/max <задача>` запускает полный цикл: обязательные субагенты
+  (`researcher`/`explore`, `implementer`/`general`, затем `reviewer` и
+  `verifier`), план в `todowrite`, реализация, форматирование, анализ, тесты,
+  сборки/CI, уборка временных файлов, обновление `PROGRESS.md`/`README.md` и
+  памяти. Скиллы: `max-execution`, `flutter-quality`, `ci-triage`,
+  `web-research`, `self-learning`.
+- Окружение: `D:\tools\flutter\bin` (Flutter/Dart), `D:\tools\jdk-21` (JDK 21),
+  `C:\Users\thods\.local\bin` (`jq`, `clang-format`, `ktlint` при наличии,
+  обёртки `dart.cmd`/`flutter.cmd`/`java.cmd`), глобальный `prettier`.
+  Автоформатирование и веб-поиск настроены в `.opencode/opencode.jsonc` и
+  глобальном `~/.config/opencode/opencode.jsonc` (провайдер `websearch` —
+  Bing HTML без API-ключа).
+- Не заканчивай задачу, пока все доступные проверки не прошли и не осталось
+  незакоммиченных/незапушенных остатков, если пуш был запрошен.

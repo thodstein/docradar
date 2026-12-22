@@ -41,7 +41,12 @@ class SyncFolderResult {
 }
 
 class DeltaImportResult {
-  const DeltaImportResult({required this.total, required this.applied, required this.conflicts, required this.skipped});
+  const DeltaImportResult({
+    required this.total,
+    required this.applied,
+    required this.conflicts,
+    required this.skipped,
+  });
   final int total;
   final int applied;
   final int conflicts;
@@ -82,7 +87,8 @@ class SyncFolderTransport {
   List<int> get _aad => utf8.encode('drdelta:$vaultId');
 
   /// Folder-safe representation of an HLC batch id (`:` is illegal on NTFS).
-  static String hlcFileStem(String hlc) => hlc.replaceAll(':', '-').replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '_');
+  static String hlcFileStem(String hlc) =>
+      hlc.replaceAll(':', '-').replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '_');
 
   File get _stateFile {
     final vaultDir = repo.blobs.blobsDir.parent;
@@ -108,7 +114,10 @@ class SyncFolderTransport {
       if (f.existsSync()) await f.delete();
       await tmp.rename(f.path);
     } catch (e) {
-      SafeLog.warn('Transport state save failed: ${e.runtimeType}', name: 'sync');
+      SafeLog.warn(
+        'Transport state save failed: ${e.runtimeType}',
+        name: 'sync',
+      );
     }
   }
 
@@ -128,21 +137,29 @@ class SyncFolderTransport {
       'entity_type': row['entity_type'].toString(),
       'entity_id': row['entity_id'].toString(),
       'operation': row['operation'].toString(),
-      'payload': payload is Map ? Map<String, dynamic>.from(payload) : <String, dynamic>{},
+      'payload': payload is Map
+          ? Map<String, dynamic>.from(payload)
+          : <String, dynamic>{},
       'origin_device_id': row['origin_device_id'].toString(),
     };
   }
 
-  Future<List<ChangelogEntry>> _collectEntries(String sinceHlc, {String? originDeviceId, int limit = batchSize}) async {
-    final rows = await repo.db.customSelect(
-      originDeviceId == null
-          ? 'SELECT * FROM sync_changelog WHERE hlc_ts > ? ORDER BY hlc_ts ASC LIMIT $limit'
-          : 'SELECT * FROM sync_changelog WHERE hlc_ts > ? AND origin_device_id = ? ORDER BY hlc_ts ASC LIMIT $limit',
-      variables: [
-        d.Variable(sinceHlc),
-        if (originDeviceId != null) d.Variable(originDeviceId),
-      ],
-    ).get();
+  Future<List<ChangelogEntry>> _collectEntries(
+    String sinceHlc, {
+    String? originDeviceId,
+    int limit = batchSize,
+  }) async {
+    final rows = await repo.db
+        .customSelect(
+          originDeviceId == null
+              ? 'SELECT * FROM sync_changelog WHERE hlc_ts > ? ORDER BY hlc_ts ASC LIMIT $limit'
+              : 'SELECT * FROM sync_changelog WHERE hlc_ts > ? AND origin_device_id = ? ORDER BY hlc_ts ASC LIMIT $limit',
+          variables: [
+            d.Variable(sinceHlc),
+            if (originDeviceId != null) d.Variable(originDeviceId),
+          ],
+        )
+        .get();
     final out = <ChangelogEntry>[];
     for (final r in rows) {
       try {
@@ -152,40 +169,53 @@ class SyncFolderTransport {
     return out;
   }
 
-  Future<Uint8List> _encodeEnvelope(List<ChangelogEntry> entries, {String? kind}) async {
-    final body = utf8.encode(jsonEncode({
-      'v': 1,
-      'kind': kind ?? 'delta',
-      'vault_id': vaultId,
-      'device_id': repo.deviceId,
-      'device_name': deviceName,
-      'entries': entries.map((e) => e.toJson()).toList(),
-    }));
+  Future<Uint8List> _encodeEnvelope(
+    List<ChangelogEntry> entries, {
+    String? kind,
+  }) async {
+    final body = utf8.encode(
+      jsonEncode({
+        'v': 1,
+        'kind': kind ?? 'delta',
+        'vault_id': vaultId,
+        'device_id': repo.deviceId,
+        'device_name': deviceName,
+        'entries': entries.map((e) => e.toJson()).toList(),
+      }),
+    );
     return _crypto.encryptBytes(Uint8List.fromList(body), syncKey, aad: _aad);
   }
 
-  Future<({List<ChangelogEntry> entries, String deviceId, String deviceName})> _decodeEnvelopeBytes(Uint8List encrypted) async {
+  Future<({List<ChangelogEntry> entries, String deviceId, String deviceName})>
+  _decodeEnvelopeBytes(Uint8List encrypted) async {
     Uint8List clear;
     try {
       clear = await _crypto.decryptBytes(encrypted, syncKey, aad: _aad);
     } on CryptoException {
-      throw const SyncFolderException('Не удалось расшифровать пакет изменений: файл повреждён или из другого хранилища.');
+      throw const SyncFolderException(
+        'Не удалось расшифровать пакет изменений: файл повреждён или из другого хранилища.',
+      );
     }
     final map = (jsonDecode(utf8.decode(clear)) as Map).cast<String, dynamic>();
     if ((map['vault_id'] ?? '') != vaultId) {
-      throw const SyncFolderException('Пакет относится к другому хранилищу (vault_id не совпадает).');
+      throw const SyncFolderException(
+        'Пакет относится к другому хранилищу (vault_id не совпадает).',
+      );
     }
     final raw = (map['entries'] as List?) ?? const [];
     final entries = <ChangelogEntry>[];
     for (final e in raw) {
       try {
-        entries.add(ChangelogEntry.fromJson((e as Map).cast<String, dynamic>()));
+        entries.add(
+          ChangelogEntry.fromJson((e as Map).cast<String, dynamic>()),
+        );
       } catch (_) {}
     }
     return (
       entries: entries,
       deviceId: (map['device_id'] ?? '').toString(),
-      deviceName: (map['device_name'] ?? 'Синхронизируемое устройство').toString(),
+      deviceName: (map['device_name'] ?? 'Синхронизируемое устройство')
+          .toString(),
     );
   }
 
@@ -193,10 +223,16 @@ class SyncFolderTransport {
   // Folder sync
   // ---------------------------------------------------------------------------
 
-  Future<Map<String, dynamic>> _storeState(Map<String, dynamic> state, String key) async {
-    final folders = (state['folders'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+  Future<Map<String, dynamic>> _storeState(
+    Map<String, dynamic> state,
+    String key,
+  ) async {
+    final folders =
+        (state['folders'] as Map?)?.cast<String, dynamic>() ??
+        <String, dynamic>{};
     state['folders'] = folders;
-    if (folders[key] is! Map) folders[key] = <String, dynamic>{'published': '', 'applied': <String>[]};
+    if (folders[key] is! Map)
+      folders[key] = <String, dynamic>{'published': '', 'applied': <String>[]};
     return (folders[key] as Map).cast<String, dynamic>();
   }
 
@@ -212,9 +248,13 @@ class SyncFolderTransport {
     final existingText = await store.readText('vault_manifest.json');
     if (existingText != null) {
       try {
-        final existing = (jsonDecode(existingText) as Map).cast<String, dynamic>();
-        if ((existing['vault_id'] ?? '') != vaultId || (existing['vault_kcv'] ?? '') != vaultKcv) {
-          throw const SyncFolderException('Папка синхронизации уже привязана к другому хранилищу. Укажите отдельную папку.');
+        final existing = (jsonDecode(existingText) as Map)
+            .cast<String, dynamic>();
+        if ((existing['vault_id'] ?? '') != vaultId ||
+            (existing['vault_kcv'] ?? '') != vaultKcv) {
+          throw const SyncFolderException(
+            'Папка синхронизации уже привязана к другому хранилищу. Укажите отдельную папку.',
+          );
         }
         manifest = existing;
       } on SyncFolderException {
@@ -228,28 +268,44 @@ class SyncFolderTransport {
     manifest['vault_kcv'] = vaultKcv;
     manifest['schema_version'] = schemaVersion;
     manifest['updated_at'] = DateTime.now().millisecondsSinceEpoch;
-    final devices = ((manifest['devices'] as Map?) ?? const {}).cast<String, dynamic>();
+    final devices = ((manifest['devices'] as Map?) ?? const {})
+        .cast<String, dynamic>();
     devices[repo.deviceId] = {
       'device_name': deviceName,
       'platform': Platform.operatingSystem,
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     };
     manifest['devices'] = devices;
-    await store.putBytes('vault_manifest.json', Uint8List.fromList(utf8.encode(jsonEncode(manifest))));
+    await store.putBytes(
+      'vault_manifest.json',
+      Uint8List.fromList(utf8.encode(jsonEncode(manifest))),
+    );
   }
 
   /// Synchronises through a local shared folder (Syncthing / NAS / cloud
   /// drive). Only encrypted deltas, blobs and a non-sensitive manifest are
   /// written.
-  Future<SyncFolderResult> syncFolder(Directory folder, {void Function(SyncProgress progress)? onProgress, String downloadPolicy = 'hybrid'}) {
-    return syncStore(LocalDirSyncStore(folder), onProgress: onProgress, downloadPolicy: downloadPolicy);
+  Future<SyncFolderResult> syncFolder(
+    Directory folder, {
+    void Function(SyncProgress progress)? onProgress,
+    String downloadPolicy = 'hybrid',
+  }) {
+    return syncStore(
+      LocalDirSyncStore(folder),
+      onProgress: onProgress,
+      downloadPolicy: downloadPolicy,
+    );
   }
 
   /// Synchronises through any [SyncRemoteStore] (local folder or WebDAV).
   /// The protocol is identical for every store: publish local deltas and
   /// encrypted blobs, pull and merge remote deltas, then download blobs
   /// allowed by [downloadPolicy].
-  Future<SyncFolderResult> syncStore(SyncRemoteStore store, {void Function(SyncProgress progress)? onProgress, String downloadPolicy = 'hybrid'}) async {
+  Future<SyncFolderResult> syncStore(
+    SyncRemoteStore store, {
+    void Function(SyncProgress progress)? onProgress,
+    String downloadPolicy = 'hybrid',
+  }) async {
     try {
       onProgress?.call(const SyncProgress(0.05, 'Подготовка синхронизации'));
       await store.prepare(repo.deviceId);
@@ -263,7 +319,10 @@ class SyncFolderTransport {
       var pushed = 0;
       var batches = 0;
       while (true) {
-        final entries = await _collectEntries(publishedCursor, originDeviceId: repo.deviceId);
+        final entries = await _collectEntries(
+          publishedCursor,
+          originDeviceId: repo.deviceId,
+        );
         if (entries.isEmpty) break;
         final bytes = await _encodeEnvelope(entries);
         final stem = hlcFileStem(entries.last.hlcTs);
@@ -272,7 +331,12 @@ class SyncFolderTransport {
         pushed += entries.length;
         batches++;
         publishedCursor = entries.last.hlcTs;
-        onProgress?.call(SyncProgress(0.15 + (batches % 5) * 0.01, 'Публикация изменений: $pushed'));
+        onProgress?.call(
+          SyncProgress(
+            0.15 + (batches % 5) * 0.01,
+            'Публикация изменений: $pushed',
+          ),
+        );
         if (entries.length < batchSize) break;
       }
       fstate['published'] = publishedCursor;
@@ -281,6 +345,7 @@ class SyncFolderTransport {
       final atts = await repo.db.select(repo.db.attachments).get();
       var blobsUploaded = 0;
       for (final att in atts) {
+        if (att.isDeleted != 0) continue;
         final src = repo.blobs.blobFile(att.blobUuid);
         if (!src.existsSync()) continue;
         final rel = 'blobs/${att.blobUuid}.enc';
@@ -289,12 +354,17 @@ class SyncFolderTransport {
           await store.putFile(rel, src);
           blobsUploaded++;
         } catch (e) {
-          SafeLog.warn('Sync folder blob publish failed: ${e.runtimeType}', name: 'sync');
+          SafeLog.warn(
+            'Sync folder blob publish failed: ${e.runtimeType}',
+            name: 'sync',
+          );
         }
       }
 
       // 3) Pull remote deltas from other devices.
-      final applied = ((fstate['applied'] as List?) ?? const []).map((e) => e.toString()).toSet();
+      final applied = ((fstate['applied'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .toSet();
       final engine = SyncMergeEngine();
       var pulled = 0;
       var appliedCount = 0;
@@ -306,18 +376,23 @@ class SyncFolderTransport {
         try {
           final bytes = await store.readBytes(rel);
           if (bytes == null) {
-            SafeLog.warn('Sync delta could not be read; retrying next time', name: 'sync');
+            SafeLog.warn(
+              'Sync delta could not be read; retrying next time',
+              name: 'sync',
+            );
             continue;
           }
           final decoded = await _decodeEnvelopeBytes(bytes);
           if (decoded.entries.isNotEmpty) {
-            final result = await repo.db.transaction(() => engine.applyEntries(
-                  repo.db,
-                  decoded.entries,
-                  localDeviceId: repo.deviceId,
-                  remoteDeviceName: decoded.deviceName,
-                  clock: repo.clock,
-                ));
+            final result = await repo.db.transaction(
+              () => engine.applyEntries(
+                repo.db,
+                decoded.entries,
+                localDeviceId: repo.deviceId,
+                remoteDeviceName: decoded.deviceName,
+                clock: repo.clock,
+              ),
+            );
             appliedCount += result.appliedCount;
             conflicts += result.conflictCount;
             pulled += decoded.entries.length;
@@ -326,12 +401,22 @@ class SyncFolderTransport {
         } on SyncFolderException catch (e) {
           SafeLog.warn('Sync folder delta skipped: ${e.message}', name: 'sync');
         } catch (e) {
-          SafeLog.warn('Sync folder delta failed: ${e.runtimeType}', name: 'sync');
+          SafeLog.warn(
+            'Sync folder delta failed: ${e.runtimeType}',
+            name: 'sync',
+          );
         }
-        onProgress?.call(SyncProgress(0.3 + 0.25 * (i + 1) / deltaFiles.length, 'Импорт изменений: $pulled'));
+        onProgress?.call(
+          SyncProgress(
+            0.3 + 0.25 * (i + 1) / deltaFiles.length,
+            'Импорт изменений: $pulled',
+          ),
+        );
       }
       if (applied.length > _appliedCap) {
-        fstate['applied'] = applied.toList().sublist(applied.length - _appliedCap);
+        fstate['applied'] = applied.toList().sublist(
+          applied.length - _appliedCap,
+        );
       } else {
         fstate['applied'] = applied.toList();
       }
@@ -345,14 +430,17 @@ class SyncFolderTransport {
       // Re-read attachments: step 3 may have just merged remote attachment rows
       // whose blobs must be pulled in this same pass.
       final pullAtts = await repo.db.select(repo.db.attachments).get();
-      if (!repo.blobs.blobsDir.existsSync()) repo.blobs.blobsDir.createSync(recursive: true);
+      if (!repo.blobs.blobsDir.existsSync())
+        repo.blobs.blobsDir.createSync(recursive: true);
       for (final att in pullAtts) {
         if (att.isDeleted != 0) continue;
         final dst = repo.blobs.blobFile(att.blobUuid);
         if (dst.existsSync() && att.localState == 'available') continue;
         if (!dst.existsSync() && !allowBlob(att.blobUuid)) {
           if (att.localState != 'missing') {
-            await (repo.db.update(repo.db.attachments)..where((t) => t.id.equals(att.id))).write(
+            await (repo.db.update(
+              repo.db.attachments,
+            )..where((t) => t.id.equals(att.id))).write(
               const AttachmentsCompanion(localState: d.Value('missing')),
             );
           }
@@ -364,7 +452,11 @@ class SyncFolderTransport {
             blobsFailed++;
             continue;
           }
-          if (bytes.length < 21 || bytes[0] != 0x44 || bytes[1] != 0x52 || bytes[2] != 0x42 || bytes[3] != 0x31) {
+          if (bytes.length < 21 ||
+              bytes[0] != 0x44 ||
+              bytes[1] != 0x52 ||
+              bytes[2] != 0x42 ||
+              bytes[3] != 0x31) {
             blobsFailed++;
             continue;
           }
@@ -373,8 +465,14 @@ class SyncFolderTransport {
           if (dst.existsSync()) await dst.delete();
           await tmp.rename(dst.path);
           // Integrity: decrypt and compare SHA-256 with the expected hash.
-          await repo.blobs.decryptBytes(att.blobUuid, repo.dek, expectedSha256: att.sha256Hash);
-          await (repo.db.update(repo.db.attachments)..where((t) => t.id.equals(att.id))).write(
+          await repo.blobs.decryptBytes(
+            att.blobUuid,
+            repo.dek,
+            expectedSha256: att.sha256Hash,
+          );
+          await (repo.db.update(
+            repo.db.attachments,
+          )..where((t) => t.id.equals(att.id))).write(
             const AttachmentsCompanion(localState: d.Value('available')),
           );
           blobsDownloaded++;
@@ -385,7 +483,10 @@ class SyncFolderTransport {
           } catch (_) {}
         } catch (e) {
           blobsFailed++;
-          SafeLog.warn('Sync folder blob pull failed: ${e.runtimeType}', name: 'sync');
+          SafeLog.warn(
+            'Sync folder blob pull failed: ${e.runtimeType}',
+            name: 'sync',
+          );
         }
       }
 
@@ -396,7 +497,9 @@ class SyncFolderTransport {
         } catch (_) {}
         repo.notifyExternalChange();
       }
-      onProgress?.call(const SyncProgress(1.0, 'Синхронизация папки завершена'));
+      onProgress?.call(
+        const SyncProgress(1.0, 'Синхронизация папки завершена'),
+      );
       return SyncFolderResult(
         pushedEntries: pushed,
         pulledEntries: pulled,
@@ -406,12 +509,16 @@ class SyncFolderTransport {
         blobsDownloaded: blobsDownloaded,
         blobsFailed: blobsFailed,
         finishedAt: DateTime.now(),
-        warning: blobsFailed > 0 ? 'Не удалось перенести файлов: $blobsFailed.' : null,
+        warning: blobsFailed > 0
+            ? 'Не удалось перенести файлов: $blobsFailed.'
+            : null,
       );
     } on SyncFolderException {
       rethrow;
     } on FileSystemException catch (e) {
-      throw SyncFolderException('Нет доступа к папке синхронизации: ${e.message}');
+      throw SyncFolderException(
+        'Нет доступа к папке синхронизации: ${e.message}',
+      );
     }
   }
 
@@ -423,7 +530,8 @@ class SyncFolderTransport {
   /// previous export cursor when omitted) into an encrypted `.drsync` file.
   Future<File> exportDeltaArchive(File target, {String? sinceHlc}) async {
     final state = await _loadState();
-    final drsync = ((state['drsync'] as Map?) ?? const {}).cast<String, dynamic>();
+    final drsync = ((state['drsync'] as Map?) ?? const {})
+        .cast<String, dynamic>();
     final cursor = sinceHlc ?? (drsync['last_export'] ?? '').toString();
     final entries = <ChangelogEntry>[];
     var c = cursor;
@@ -435,10 +543,14 @@ class SyncFolderTransport {
       if (batch.length < batchSize) break;
     }
     final bytes = await _encodeEnvelope(entries, kind: 'drsync');
-    if (target.parent.existsSync() == false) target.parent.createSync(recursive: true);
+    if (target.parent.existsSync() == false)
+      target.parent.createSync(recursive: true);
     await target.writeAsBytes(bytes, flush: true);
     if (entries.isNotEmpty) {
-      state['drsync'] = {'last_export': c, 'last_export_at': DateTime.now().millisecondsSinceEpoch};
+      state['drsync'] = {
+        'last_export': c,
+        'last_export_at': DateTime.now().millisecondsSinceEpoch,
+      };
       await _saveState(state);
     }
     return target;
@@ -448,16 +560,23 @@ class SyncFolderTransport {
   Future<DeltaImportResult> importDeltaArchive(File source) async {
     final decoded = await _decodeEnvelopeBytes(await source.readAsBytes());
     if (decoded.entries.isEmpty) {
-      return const DeltaImportResult(total: 0, applied: 0, conflicts: 0, skipped: 0);
+      return const DeltaImportResult(
+        total: 0,
+        applied: 0,
+        conflicts: 0,
+        skipped: 0,
+      );
     }
     final engine = SyncMergeEngine();
-    final result = await repo.db.transaction(() => engine.applyEntries(
-          repo.db,
-          decoded.entries,
-          localDeviceId: repo.deviceId,
-          remoteDeviceName: decoded.deviceName,
-          clock: repo.clock,
-        ));
+    final result = await repo.db.transaction(
+      () => engine.applyEntries(
+        repo.db,
+        decoded.entries,
+        localDeviceId: repo.deviceId,
+        remoteDeviceName: decoded.deviceName,
+        clock: repo.clock,
+      ),
+    );
     try {
       await repo.db.rebuildFts();
     } catch (_) {}

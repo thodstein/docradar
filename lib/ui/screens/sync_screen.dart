@@ -49,7 +49,9 @@ class _SyncScreenState extends State<SyncScreen> {
     super.initState();
     final controller = AppScope.read(context);
     _folderCtrl = TextEditingController(text: _safeSyncFolder(controller));
-    _webdavFolderCtrl = TextEditingController(text: _safeWebDavFolder(controller));
+    _webdavFolderCtrl = TextEditingController(
+      text: _safeWebDavFolder(controller),
+    );
     // ignore: discarded_futures
     _reload();
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -113,7 +115,12 @@ class _SyncScreenState extends State<SyncScreen> {
   Future<void> _pickSyncFolder() async {
     final controller = AppScope.read(context);
     try {
-      final dir = await FilePicker.getDirectoryPath(dialogTitle: 'Выберите папку синхронизации (Syncthing, NAS, облако)', initialDirectory: _folderCtrl.text.trim().isEmpty ? null : _folderCtrl.text.trim());
+      final dir = await FilePicker.getDirectoryPath(
+        dialogTitle: 'Выберите папку синхронизации (Syncthing, NAS, облако)',
+        initialDirectory: _folderCtrl.text.trim().isEmpty
+            ? null
+            : _folderCtrl.text.trim(),
+      );
       if (dir == null || !mounted) return;
       _folderCtrl.text = dir;
       await controller.updateSettings((s) => s.syncFolderPath = dir);
@@ -125,7 +132,9 @@ class _SyncScreenState extends State<SyncScreen> {
 
   Future<void> _saveSyncFolder() async {
     final controller = AppScope.read(context);
-    await controller.updateSettings((s) => s.syncFolderPath = _folderCtrl.text.trim());
+    await controller.updateSettings(
+      (s) => s.syncFolderPath = _folderCtrl.text.trim(),
+    );
     _say('Папка синхронизации сохранена.');
   }
 
@@ -147,16 +156,26 @@ class _SyncScreenState extends State<SyncScreen> {
     setState(() {
       _lastRunSummary = null;
       _message = null;
+      _messageIsError = false;
     });
-    await controller.updateSettings((s) => s.syncFolderPath = _folderCtrl.text.trim());
+    await controller.updateSettings(
+      (s) => s.syncFolderPath = _folderCtrl.text.trim(),
+    );
     final res = await controller.syncWithFolder();
     if (!mounted) return;
     if (res == null) {
-      _say(controller.errorMessage ?? 'Синхронизация через папку не удалась.', error: true);
+      _say(
+        controller.errorMessage ?? 'Синхронизация через папку не удалась.',
+        error: true,
+      );
     } else {
       setState(() {
         _message = null;
-        _lastRunSummary = _formatFolderSummary(res, 'Синхронизация через папку');
+        _messageIsError = false;
+        _lastRunSummary = _formatFolderSummary(
+          res,
+          'Синхронизация через папку',
+        );
       });
     }
     await _reload();
@@ -164,7 +183,9 @@ class _SyncScreenState extends State<SyncScreen> {
 
   Future<void> _saveWebDavFolder() async {
     final controller = AppScope.read(context);
-    final folder = _webdavFolderCtrl.text.trim().isEmpty ? 'docradar-sync' : _webdavFolderCtrl.text.trim();
+    final folder = _webdavFolderCtrl.text.trim().isEmpty
+        ? 'docradar-sync'
+        : _webdavFolderCtrl.text.trim();
     _webdavFolderCtrl.text = folder;
     await controller.updateSettings((s) => s.webdavSyncFolder = folder);
     _say('Папка WebDAV-синхронизации сохранена: $folder');
@@ -175,18 +196,28 @@ class _SyncScreenState extends State<SyncScreen> {
     setState(() {
       _lastRunSummary = null;
       _message = null;
+      _messageIsError = false;
     });
-    final folder = _webdavFolderCtrl.text.trim().isEmpty ? 'docradar-sync' : _webdavFolderCtrl.text.trim();
+    final folder = _webdavFolderCtrl.text.trim().isEmpty
+        ? 'docradar-sync'
+        : _webdavFolderCtrl.text.trim();
     _webdavFolderCtrl.text = folder;
     await controller.updateSettings((s) => s.webdavSyncFolder = folder);
     final res = await controller.syncWithWebDav();
     if (!mounted) return;
     if (res == null) {
-      _say(controller.errorMessage ?? 'Синхронизация через WebDAV не удалась.', error: true);
+      _say(
+        controller.errorMessage ?? 'Синхронизация через WebDAV не удалась.',
+        error: true,
+      );
     } else {
       setState(() {
         _message = null;
-        _lastRunSummary = _formatFolderSummary(res, 'Синхронизация через WebDAV');
+        _messageIsError = false;
+        _lastRunSummary = _formatFolderSummary(
+          res,
+          'Синхронизация через WebDAV',
+        );
       });
     }
     await _reload();
@@ -199,12 +230,19 @@ class _SyncScreenState extends State<SyncScreen> {
       final stamp = formatIsoDate(DateTime.now()).replaceAll('-', '');
       // Export to an isolated scratch file first, then hand the bytes to the
       // system save dialog (works on desktop and mobile).
-      final scratchDir = Directory('${controller.vaultDir.path}${Platform.pathSeparator}tmp${Platform.pathSeparator}drsync_export');
-      scratch = File('${scratchDir.path}${Platform.pathSeparator}docradar_$stamp.drsync');
+      final scratchDir = Directory(
+        '${controller.vaultDir.path}${Platform.pathSeparator}tmp${Platform.pathSeparator}drsync_export',
+      );
+      scratch = File(
+        '${scratchDir.path}${Platform.pathSeparator}docradar_$stamp.drsync',
+      );
       final out = await controller.exportDeltaArchive(scratch);
       if (!mounted) return;
       if (out == null) {
-        _say(controller.errorMessage ?? 'Не удалось экспортировать дельта-архив.', error: true);
+        _say(
+          controller.errorMessage ?? 'Не удалось экспортировать дельта-архив.',
+          error: true,
+        );
         return;
       }
       final bytes = await out.readAsBytes();
@@ -217,13 +255,16 @@ class _SyncScreenState extends State<SyncScreen> {
       if (!saved) {
         _say('Экспорт отменён.');
       } else {
-        _say('Дельта-архив .drsync сохранён. Перенесите его на другое устройство любым способом и импортируйте там.');
+        _say(
+          'Дельта-архив .drsync сохранён. Перенесите его на другое устройство любым способом и импортируйте там.',
+        );
       }
     } catch (e) {
       _say('Не удалось экспортировать дельта-архив: $e', error: true);
     } finally {
       try {
-        if (scratch != null && scratch.parent.existsSync()) await scratch.parent.delete(recursive: true);
+        if (scratch != null && scratch.parent.existsSync())
+          await scratch.parent.delete(recursive: true);
       } catch (_) {}
     }
     await _reload();
@@ -233,15 +274,25 @@ class _SyncScreenState extends State<SyncScreen> {
     final controller = AppScope.read(context);
     File? scratch;
     try {
-      final picked = await pickAndReadFile(dialogTitle: 'Выберите файл .drsync');
+      final picked = await pickAndReadFile(
+        dialogTitle: 'Выберите файл .drsync',
+      );
       if (picked == null || !mounted) return;
-      scratch = await writeScratchFile(picked.$1.endsWith('.drsync') ? picked.$1 : '${picked.$1}.drsync', picked.$2);
+      scratch = await writeScratchFile(
+        picked.$1.endsWith('.drsync') ? picked.$1 : '${picked.$1}.drsync',
+        picked.$2,
+      );
       final res = await controller.importDeltaArchive(scratch);
       if (!mounted) return;
       if (res == null) {
-        _say(controller.errorMessage ?? 'Не удалось импортировать дельта-архив.', error: true);
+        _say(
+          controller.errorMessage ?? 'Не удалось импортировать дельта-архив.',
+          error: true,
+        );
       } else {
-        _say('Импорт завершён: записей ${res.total}, применено ${res.applied}${res.conflicts > 0 ? ', конфликтов ${res.conflicts}' : ''}.');
+        _say(
+          'Импорт завершён: записей ${res.total}, применено ${res.applied}${res.conflicts > 0 ? ', конфликтов ${res.conflicts}' : ''}.',
+        );
       }
     } catch (e) {
       _say('Не удалось импортировать дельта-архив: $e', error: true);
@@ -255,7 +306,13 @@ class _SyncScreenState extends State<SyncScreen> {
 
   Future<void> _clearLog() async {
     final controller = AppScope.read(context);
-    final ok = await confirmAction(context, title: 'Очистить журнал синхронизации?', message: 'История запусков синхронизации на этом устройстве будет удалена.', confirmLabel: 'Очистить');
+    final ok = await confirmAction(
+      context,
+      title: 'Очистить журнал синхронизации?',
+      message:
+          'История запусков синхронизации на этом устройстве будет удалена.',
+      confirmLabel: 'Очистить',
+    );
     if (!ok || !mounted) return;
     await controller.clearSyncLog();
     await _reload();
@@ -266,20 +323,22 @@ class _SyncScreenState extends State<SyncScreen> {
     setState(() {
       _working = true;
       _message = null;
+      _messageIsError = false;
     });
     final err = await controller.startSyncServer();
     if (!mounted) return;
-    setState(() {
-      _working = false;
-      _message = err ?? 'Сервер синхронизации запущен на этом устройстве.';
-    });
+    setState(() => _working = false);
+    _say(
+      err ?? 'Сервер синхронизации запущен на этом устройстве.',
+      error: err != null,
+    );
     await _reload();
   }
 
   Future<void> _stopServer() async {
     final controller = AppScope.read(context);
     await controller.stopSyncServer();
-    if (mounted) setState(() => _message = 'Сервер синхронизации остановлен.');
+    _say('Сервер синхронизации остановлен.');
     await _reload();
   }
 
@@ -288,13 +347,17 @@ class _SyncScreenState extends State<SyncScreen> {
     setState(() {
       _working = true;
       _message = null;
+      _messageIsError = false;
     });
     final session = await controller.createPairing();
     if (!mounted) return;
-    setState(() {
-      _working = false;
-      if (session == null) _message = controller.errorMessage ?? 'Не удалось создать код сопряжения.';
-    });
+    setState(() => _working = false);
+    if (session == null) {
+      _say(
+        controller.errorMessage ?? 'Не удалось создать код сопряжения.',
+        error: true,
+      );
+    }
   }
 
   Future<void> _syncNow(PairedDevice device) async {
@@ -303,10 +366,11 @@ class _SyncScreenState extends State<SyncScreen> {
     final result = await controller.syncWithDevice(device);
     if (!mounted) return;
     if (result == null) {
-      setState(() => _message = controller.errorMessage ?? 'Синхронизация не удалась.');
+      _say(controller.errorMessage ?? 'Синхронизация не удалась.', error: true);
     } else {
       setState(() {
         _message = null;
+        _messageIsError = false;
         _lastRunSummary = _describeRun(result);
       });
     }
@@ -333,11 +397,18 @@ class _SyncScreenState extends State<SyncScreen> {
     if (enable) {
       await controller.connectLiveSync();
       if (!mounted) return;
-      setState(() => _message = controller.liveConnected ? 'Живая синхронизация подключена.' : 'Нет доступного устройства для живой синхронизации. Проверьте адрес и запущенный сервер.');
+      if (controller.liveConnected) {
+        _say('Живая синхронизация подключена.');
+      } else {
+        _say(
+          'Нет доступного устройства для живой синхронизации. Проверьте адрес и запущенный сервер.',
+          error: true,
+        );
+      }
     } else {
       await controller.disconnectLiveSync();
       if (!mounted) return;
-      setState(() => _message = 'Живая синхронизация отключена.');
+      _say('Живая синхронизация отключена.');
     }
   }
 
@@ -347,16 +418,18 @@ class _SyncScreenState extends State<SyncScreen> {
       final ok = await confirmAction(
         context,
         title: 'Восстановить доступ устройства?',
-        message: 'Устройство «${device.deviceName}» снова сможет синхронизироваться с этим хранилищем.',
+        message:
+            'Устройство «${device.deviceName}» снова сможет синхронизироваться с этим хранилищем.',
         confirmLabel: 'Восстановить',
-        destructive: true,
+        destructive: false,
       );
       if (!ok || !mounted) return;
     } else {
       final ok = await confirmAction(
         context,
         title: 'Отозвать устройство?',
-        message: 'Устройство «${device.deviceName}» потеряет доступ к хранилищу. Его ключ сопряжения будет отклоняться сервером.',
+        message:
+            'Устройство «${device.deviceName}» потеряет доступ к хранилищу. Его ключ сопряжения будет отклоняться сервером.',
         confirmLabel: 'Отозвать',
         destructive: true,
       );
@@ -371,7 +444,8 @@ class _SyncScreenState extends State<SyncScreen> {
     final ok = await confirmAction(
       context,
       title: 'Удалить устройство?',
-      message: 'Запись о сопряжении с «${device.deviceName}» будет удалена. Для повторной синхронизации потребуется новое сопряжение по QR-коду.',
+      message:
+          'Запись о сопряжении с «${device.deviceName}» будет удалена. Для повторной синхронизации потребуется новое сопряжение по QR-коду.',
       confirmLabel: 'Удалить',
       destructive: true,
     );
@@ -387,7 +461,9 @@ class _SyncScreenState extends State<SyncScreen> {
       _scanningNearby = true;
       _scannedNearby = false;
     });
-    final found = await controller.discoverSyncDevices(timeout: const Duration(seconds: 4));
+    final found = await controller.discoverSyncDevices(
+      timeout: const Duration(seconds: 4),
+    );
     if (!mounted) return;
     setState(() {
       _nearby = found;
@@ -395,17 +471,29 @@ class _SyncScreenState extends State<SyncScreen> {
       _scannedNearby = true;
     });
     if (found.isEmpty) {
-      _say('Устройства DocRadar в локальной сети не найдены. Проверьте Wi-Fi и запущенный сервер на другом устройстве или укажите IP-адрес вручную.', error: true);
+      _say(
+        'Устройства DocRadar в локальной сети не найдены. Проверьте Wi-Fi и запущенный сервер на другом устройстве или укажите IP-адрес вручную.',
+        error: true,
+      );
     } else {
       _say('Найдено устройств: ${found.length}.');
     }
   }
 
-  Future<void> _applyNearbyAddress(PairedDevice device, SyncDiscoveredDevice found) async {
+  Future<void> _applyNearbyAddress(
+    PairedDevice device,
+    SyncDiscoveredDevice found,
+  ) async {
     final controller = AppScope.read(context);
-    await controller.updatePairedDeviceAddress(device, host: found.host, port: found.port);
+    await controller.updatePairedDeviceAddress(
+      device,
+      host: found.host,
+      port: found.port,
+    );
     await _reload();
-    _say('Адрес устройства «${device.deviceName}» обновлён: ${found.host}:${found.port}');
+    _say(
+      'Адрес устройства «${device.deviceName}» обновлён: ${found.host}:${found.port}',
+    );
   }
 
   PairedDevice? _pairedForNearby(SyncDiscoveredDevice found) {
@@ -422,18 +510,25 @@ class _SyncScreenState extends State<SyncScreen> {
       builder: (_) => _AddressDialog(device: device),
     );
     if (result == null || !mounted) return;
-    await controller.updatePairedDeviceAddress(device, host: result.host, port: result.port);
+    await controller.updatePairedDeviceAddress(
+      device,
+      host: result.host,
+      port: result.port,
+    );
     await _reload();
-    if (mounted) setState(() => _message = 'Адрес устройства сохранён.');
+    _say('Адрес устройства сохранён.');
   }
 
-  Future<void> _resolve(SyncConflictRow conflict, {required bool useRemote}) async {
+  Future<void> _resolve(
+    SyncConflictRow conflict, {
+    required bool useRemote,
+  }) async {
     final controller = AppScope.read(context);
     try {
       await controller.resolveConflict(conflict, useRemote: useRemote);
-      if (mounted) setState(() => _message = 'Конфликт отмечен как решённый.');
+      _say('Конфликт отмечен как решённый.');
     } catch (e) {
-      if (mounted) setState(() => _message = 'Не удалось решить конфликт: $e');
+      _say('Не удалось решить конфликт: $e', error: true);
     }
     await _reload();
   }
@@ -448,453 +543,859 @@ class _SyncScreenState extends State<SyncScreen> {
     final sessionActive = session != null && !session.isExpired;
     final conflicts = _conflicts.where((c) => !c.isResolved).toList();
     final conflictTotal = _conflicts.length;
-    final visibleConflicts = _showAllConflicts ? conflicts : conflicts.take(5).toList();
+    final visibleConflicts = _showAllConflicts
+        ? conflicts
+        : conflicts.take(5).toList();
     final busy = _working || controller.syncing;
-    final hasAddressable = _devices.any((d) => d.isRevoked == 0 && (d.lastKnownIp ?? '').isNotEmpty && (d.lastKnownPort ?? 0) > 0);
+    final hasAddressable = _devices.any(
+      (d) =>
+          d.isRevoked == 0 &&
+          (d.lastKnownIp ?? '').isNotEmpty &&
+          (d.lastKnownPort ?? 0) > 0,
+    );
 
-    return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= 940;
-      final pad = wide ? 28.0 : 16.0;
-      return ListView(
-        padding: EdgeInsets.fromLTRB(pad, pad, pad, 36),
-        children: [
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1240),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const PageHeader(
-                    title: 'Синхронизация Windows ↔ Android',
-                    subtitle: 'Прямой обмен по локальной сети без облака: изменения передаются в зашифрованном виде, файлы — уже зашифрованными блоками',
-                  ),
-                  const SizedBox(height: 14),
-                  _StatusBanner(
-                    serverRunning: serverRunning,
-                    liveConnected: controller.liveConnected,
-                    pending: _pending,
-                    deviceCount: _devices.length,
-                    syncing: controller.syncing,
-                    progress: controller.syncProgress,
-                  ),
-                  if (_message != null) ...[
-                    const SizedBox(height: 10),
-                    _MessageBar(text: _message!, isError: _messageIsError),
-                  ],
-                  if (_lastRunSummary != null) ...[
-                    const SizedBox(height: 10),
-                    _MessageBar(text: _lastRunSummary!, isError: false),
-                  ],
-                  const SizedBox(height: 16),
-                  AdaptiveTwoPane(
-                    breakpoint: 1000,
-                    leftFlex: 5,
-                    rightFlex: 6,
-                    left: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SectionCard(
-                          title: 'Это устройство как сервер',
-                          subtitle: serverRunning ? 'Принимает сопряжённые устройства в локальной сети' : 'Запустите сервер, чтобы принимать другие устройства',
-                          icon: Icons.dns_outlined,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(children: [
-                                SoftIcon(icon: serverRunning ? Icons.wifi_tethering_rounded : Icons.wifi_tethering_off_rounded, color: serverRunning ? DocRadarColors.trafficOk : DocRadarColors.trafficNeutral, size: 40),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                    Text(serverRunning ? 'Сервер работает' : 'Сервер остановлен', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      serverRunning
-                                          ? 'Порт ${actualPort ?? controller.settings.syncPort} · имя хоста: ${controller.device.name} · устройств в сети: ${_devices.where((d) => d.isRevoked == 0).length}'
-                                          : 'Настройки порта: ${controller.settings.syncPort} (изменяются в разделе «Настройки»). windows-брандмауэр может запросить разрешение для приложения.',
-                                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.35),
-                                    ),
-                                  ]),
-                                ),
-                              ]),
-                              const SizedBox(height: 12),
-                              Wrap(spacing: 8, runSpacing: 8, children: [
-                                if (!serverRunning)
-                                  FilledButton.icon(
-                                    onPressed: busy ? null : _startServer,
-                                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                                    label: const Text('Запустить сервер'),
-                                  )
-                                else ...[
-                                  OutlinedButton.icon(
-                                    onPressed: busy ? null : _stopServer,
-                                    icon: const Icon(Icons.stop_rounded, size: 18),
-                                    label: const Text('Остановить'),
-                                  ),
-                                  FilledButton.icon(
-                                    onPressed: busy ? null : _newPairing,
-                                    icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                                    label: Text(sessionActive ? 'Новый QR-код' : 'Сопрячь устройство по QR'),
-                                  ),
-                                ],
-                              ]),
-                              const SizedBox(height: 10),
-                              Text(
-                                'Сопряжение: на Android-устройстве откройте DocRadar → «Присоединиться к хранилищу» → сканирование QR и введите пароль хранилища. Код действует 2 минуты. Обмен идёт только по локальной сети.',
-                                style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.45),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        if (sessionActive)
-                          SectionCard(
-                            title: 'Код сопряжения',
-                            subtitle: 'Отсканируйте QR-код на Android-устройстве в том же Wi-Fi',
-                            icon: Icons.qr_code_rounded,
-                            trailing: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                              decoration: BoxDecoration(color: DocRadarColors.trafficWarning.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(8)),
-                              child: Text('действует ${_remaining(session.expiresAt)}', style: theme.textTheme.labelSmall?.copyWith(color: DocRadarColors.trafficWarning, fontWeight: FontWeight.w800)),
-                            ),
-                            child: Center(
-                              child: Column(
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
-                                    child: QrImageView(
-                                      data: session.payloadJson,
-                                      version: QrVersions.auto,
-                                      size: 236,
-                                      backgroundColor: Colors.white,
-                                      eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: Colors.black),
-                                      dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: Colors.black),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                                    Text('Код: ', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-                                    SelectableText(session.code, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800, letterSpacing: 2)),
-                                  ]),
-                                  const SizedBox(height: 4),
-                                  Text('Адрес сервера: ${session.host}:${session.port}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-                                  const SizedBox(height: 8),
-                                  Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
-                                    OutlinedButton.icon(
-                                      onPressed: () async {
-                                        await ClipboardGuard.copy(session.payloadJson);
-                                        if (context.mounted) showSnack(context, 'Ссылка сопряжения скопирована в буфер обмена.');
-                                      },
-                                      icon: const Icon(Icons.copy_rounded, size: 16),
-                                      label: const Text('Копировать ссылку'),
-                                    ),
-                                  ]),
-                                ],
-                              ),
-                            ),
-                          )
-                        else if (session != null)
-                          SectionCard(
-                            title: 'Код сопряжения истёк',
-                            subtitle: 'Создайте новый QR-код — он действует 2 минуты',
-                            icon: Icons.timer_off_outlined,
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: FilledButton.tonalIcon(onPressed: busy ? null : _newPairing, icon: const Icon(Icons.refresh_rounded, size: 18), label: const Text('Создать новый QR-код')),
-                            ),
-                          ),
-                        const SizedBox(height: 14),
-                        SectionCard(
-                          title: 'Живая синхронизация',
-                          subtitle: 'Автоматически подтягивать изменения, пока сервер доступен',
-                          icon: Icons.swap_horiz_rounded,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                value: controller.liveConnected,
-                                onChanged: busy || !hasAddressable ? null : _toggleLive,
-                                title: const Text('Подключить живую синхронизацию'),
-                                subtitle: Text(
-                                  !hasAddressable
-                                      ? 'Нет устройства с известным адресом. Выполните сопряжение или укажите адрес вручную.'
-                                      : (controller.liveConnected ? 'Подключено: изменения синхронизируются автоматически' : 'Использует первое активное устройство с известным адресом'),
-                                  style: theme.textTheme.labelSmall,
-                                ),
-                              ),
-                              if (controller.syncing && controller.syncProgress != null) ...[
-                                const SizedBox(height: 6),
-                                ClipRRect(borderRadius: BorderRadius.circular(99), child: LinearProgressIndicator(value: controller.syncProgress!.fraction, minHeight: 7)),
-                                const SizedBox(height: 6),
-                                Text('${controller.syncProgress!.stage} · ${(controller.syncProgress!.fraction * 100).round()}%', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        SectionCard(
-                          title: 'Папка синхронизации (Syncthing / NAS / облако)',
-                          subtitle: 'Только зашифрованные файлы: deltas/*.drdelta, blobs/*.enc и vault_manifest.json без имён документов',
-                          icon: Icons.folder_shared_outlined,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _folderCtrl,
-                                    enabled: !busy,
-                                    decoration: const InputDecoration(labelText: 'Локальная папка', prefixIcon: Icon(Icons.folder_outlined, size: 19)),
-                                    onSubmitted: (_) => _saveSyncFolder(),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                IconButton(tooltip: 'Выбрать папку', onPressed: busy ? null : _pickSyncFolder, icon: const Icon(Icons.drive_folder_upload_outlined)),
-                              ]),
-                              const SizedBox(height: 10),
-                              Wrap(spacing: 8, runSpacing: 8, children: [
-                                FilledButton.icon(
-                                  onPressed: busy ? null : _syncFolder,
-                                  icon: controller.syncing && controller.syncProgress != null
-                                      ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
-                                      : const Icon(Icons.sync_rounded, size: 18),
-                                  label: const Text('Синхронизировать через папку'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: busy ? null : _exportDelta,
-                                  icon: const Icon(Icons.file_upload_outlined, size: 18),
-                                  label: const Text('Экспорт .drsync'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: busy ? null : _importDelta,
-                                  icon: const Icon(Icons.file_download_outlined, size: 18),
-                                  label: const Text('Импорт .drsync'),
-                                ),
-                              ]),
-                              const SizedBox(height: 8),
-                              Text(
-                                'Папка может синхронизироваться через Syncthing, NAS или облачный диск. Обмен по USB/без сети — через зашифрованный дельта-архив .drsync (только изменения с последнего экспорта).',
-                                style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4),
-                              ),
-                              const SizedBox(height: 10),
-                              Row(children: [
-                                Expanded(
-                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                    const Text('Политика загрузки файлов'),
-                                    Text('Какие оригиналы скачивать автоматически при синхронизации', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-                                  ]),
-                                ),
-                                const SizedBox(width: 10),
-                                DropdownButton<String>(
-                                  value: const {'full', 'hybrid', 'on_demand'}.contains(controller.settings.syncDownloadPolicy) ? controller.settings.syncDownloadPolicy : 'hybrid',
-                                  items: const [
-                                    DropdownMenuItem(value: 'full', child: Text('Полная офлайн-копия')),
-                                    DropdownMenuItem(value: 'hybrid', child: Text('Гибридная')),
-                                    DropdownMenuItem(value: 'on_demand', child: Text('По требованию')),
-                                  ],
-                                  onChanged: busy ? null : (v) => controller.updateSettings((s) => s.syncDownloadPolicy = v ?? 'hybrid'),
-                                ),
-                              ]),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Гибридная: оригиналы срочных и активных документов скачиваются сразу, остальные — при открытии. По требованию: только при открытии документа.',
-                                style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        SectionCard(
-                          title: 'WebDAV-синхронизация (Nextcloud / NAS / облако)',
-                          subtitle: 'Тот же зашифрованный формат, что и в папке: сервер видит только deltas/*.drdelta, blobs/*.enc и vault_manifest.json',
-                          icon: Icons.cloud_sync_outlined,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _webdavFolderCtrl,
-                                    enabled: !busy,
-                                    decoration: const InputDecoration(labelText: 'Папка на WebDAV-сервере', prefixIcon: Icon(Icons.folder_outlined, size: 19)),
-                                    onSubmitted: (_) => _saveWebDavFolder(),
-                                  ),
-                                ),
-                              ]),
-                              const SizedBox(height: 10),
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: FilledButton.icon(
-                                  onPressed: busy ? null : _syncWebDav,
-                                  icon: controller.syncing && controller.syncProgress != null
-                                      ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
-                                      : const Icon(Icons.cloud_sync_outlined, size: 18),
-                                  label: const Text('Синхронизировать через WebDAV'),
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                controller.settings.webdavUrl.trim().isEmpty
-                                    ? 'Адрес WebDAV, логин и пароль задаются в разделе «Настройки → Резервные копии». Там же эти данные используются для резервных копий.'
-                                    : 'Сервер: ${controller.settings.webdavUrl.trim()}${controller.settings.webdavUser.trim().isEmpty ? '' : ' · логин: ${controller.settings.webdavUser.trim()}'}. Зашифрованные данные хранятся в папке «${controller.settings.webdavSyncFolder}».',
-                                style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 940;
+        final pad = wide ? 28.0 : 16.0;
+        return ListView(
+          padding: EdgeInsets.fromLTRB(pad, pad, pad, 36),
+          children: [
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1240),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const PageHeader(
+                      title: 'Синхронизация Windows ↔ Android',
+                      subtitle: 'Прямой обмен по локальной сети без облака: изменения передаются в зашифрованном виде, файлы — уже зашифрованными блоками',
                     ),
-                    right: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SectionCard(
-                          title: 'Поиск устройств в локальной сети',
-                          subtitle: 'Автоматическое обнаружение серверов DocRadar по mDNS (_docradar._tcp)',
-                          icon: Icons.radar_rounded,
-                          trailing: TextButton.icon(
-                            onPressed: busy || _scanningNearby ? null : _scanNearby,
-                            icon: _scanningNearby
-                                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                                : const Icon(Icons.wifi_find_rounded, size: 18),
-                            label: Text(_scanningNearby ? 'Поиск…' : 'Найти устройства'),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (_nearby.isEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(vertical: 8),
-                                  child: Text(
-                                    _scanningNearby
-                                        ? 'Идёт поиск устройств в сети…'
-                                        : _scannedNearby
-                                            ? 'Устройства не найдены. Если сервер запущен, укажите IP-адрес и порт устройства вручную в списке сопряжённых устройств.'
-                                            : 'Нажмите «Найти устройства», чтобы обнаружить серверы DocRadar в той же сети. Ручной ввод IP-адреса и сопряжение по QR-коду остаются доступны всегда.',
-                                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4),
-                                  ),
-                                )
-                              else
-                                for (var i = 0; i < _nearby.length; i++) ...[
-                                  Builder(builder: (context) {
-                                    final found = _nearby[i];
-                                    final paired = _pairedForNearby(found);
-                                    return ListTile(
-                                      contentPadding: EdgeInsets.zero,
-                                      leading: SoftIcon(icon: Icons.laptop_rounded, color: paired != null ? DocRadarColors.trafficOk : DocRadarColors.petrol, size: 36),
-                                      title: Text(found.name, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-                                      subtitle: Text(
-                                        '${found.host}:${found.port}${paired != null ? (paired.isRevoked == 0 ? ' · сопряжено' : ' · доступ отозван') : ' · не сопряжено'}',
-                                        style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                                      ),
-                                      trailing: paired != null
-                                          ? (paired.isRevoked == 0
-                                              ? OutlinedButton(
-                                                  onPressed: busy ? null : () => _applyNearbyAddress(paired, found),
-                                                  child: const Text('Обновить адрес'),
-                                                )
-                                              : null)
-                                          : Tooltip(
-                                              message: 'Чтобы подключить это устройство, отсканируйте его QR-код при присоединении к хранилищу',
-                                              child: Icon(Icons.qr_code_scanner_rounded, size: 20, color: theme.colorScheme.onSurfaceVariant),
-                                            ),
-                                    );
-                                  }),
-                                  if (i < _nearby.length - 1) const Divider(height: 1),
-                                ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        SectionCard(
-                          title: 'Сопряжённые устройства · ${_devices.length}',
-                          subtitle: 'Каждое устройство имеет свой ключ; отозванные не могут обмениваться данными',
-                          icon: Icons.devices_rounded,
-                          trailing: IconButton(tooltip: 'Обновить список', onPressed: busy ? null : _reload, icon: const Icon(Icons.refresh_rounded, size: 20)),
-                          child: _loading
-                              ? const Padding(padding: EdgeInsets.symmetric(vertical: 24), child: Center(child: CircularProgressIndicator()))
-                              : _devices.isEmpty
-                                  ? const Padding(
-                                      padding: EdgeInsets.symmetric(vertical: 14),
-                                      child: EmptyState(
-                                        icon: Icons.devices_other_rounded,
-                                        title: 'Сопряжённых устройств пока нет',
-                                        message: 'Запустите сервер и покажите QR-код на Android-устройстве, либо присоединитесь к хранилищу на другом устройстве с помощью его кода.',
-                                      ),
-                                    )
-                                  : Column(
-                                      children: [
-                                        for (var i = 0; i < _devices.length; i++) ...[
-                                          _DeviceTile(
-                                            device: _devices[i],
-                                            syncing: controller.syncing,
-                                            onSync: () => _syncNow(_devices[i]),
-                                            onRevoke: () => _revoke(_devices[i], _devices[i].isRevoked == 0),
-                                            onRemove: () => _removeDevice(_devices[i]),
-                                            onEditAddress: () => _editAddress(_devices[i]),
-                                          ),
-                                          if (i < _devices.length - 1) const Divider(height: 1),
-                                        ],
-                                      ],
-                                    ),
-                        ),
-                        const SizedBox(height: 14),
-                        SectionCard(
-                          title: 'Конфликты синхронизации${conflicts.isEmpty ? '' : ' · открытых: ${conflicts.length}'}',
-                          subtitle: 'Поля, изменённые на двух устройствах одновременно. Правило: побеждает более поздняя отметка HLC; при равенстве — большее значение',
-                          icon: Icons.call_split_rounded,
-                          trailing: conflictTotal > 0
-                              ? TextButton(onPressed: () => setState(() => _showAllConflicts = !_showAllConflicts), child: Text(_showAllConflicts ? 'Свернуть' : 'Показать все ($conflictTotal)'))
-                              : null,
-                          child: _loading
-                              ? const Padding(padding: EdgeInsets.symmetric(vertical: 24), child: Center(child: CircularProgressIndicator()))
-                              : conflicts.isEmpty
-                                  ? Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 14),
-                                      child: EmptyState(
-                                        icon: Icons.verified_outlined,
-                                        title: conflictTotal == 0 ? 'Конфликтов нет' : 'Все конфликты решены',
-                                        message: conflictTotal == 0 ? 'Если два устройства изменят одно и то же поле до синхронизации, запись появится здесь — вы сможете выбрать локальное или удалённое значение.' : 'Открытых конфликтов не осталось. Решённые записи остаются в журнале.',
-                                      ),
-                                    )
-                                  : Column(
-                                      children: [
-                                        for (final c in visibleConflicts) _ConflictTile(conflict: c, onResolve: (useRemote) => _resolve(c, useRemote: useRemote)),
-                                        if (!_showAllConflicts && conflicts.length > visibleConflicts.length)
-                                          Padding(padding: const EdgeInsets.only(top: 6), child: Text('Показаны первые 5 из ${conflicts.length} открытых.', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))),
-                                      ],
-                                    ),
-                        ),
-                        const SizedBox(height: 14),
-                        SectionCard(
-                          title: 'Журнал синхронизации',
-                          subtitle: 'Последние запуски на этом устройстве (без названий документов)',
-                          icon: Icons.history_rounded,
-                          trailing: _log.isEmpty ? null : TextButton(onPressed: busy ? null : _clearLog, child: const Text('Очистить')),
-                          child: _log.isEmpty
-                              ? Padding(
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
-                                  child: Text('Запусков синхронизации ещё не было.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-                                )
-                              : Column(
+                    const SizedBox(height: 14),
+                    _StatusBanner(
+                      serverRunning: serverRunning,
+                      liveConnected: controller.liveConnected,
+                      pending: _pending,
+                      deviceCount: _devices.length,
+                      syncing: controller.syncing,
+                      progress: controller.syncProgress,
+                    ),
+                    if (_message != null) ...[
+                      const SizedBox(height: 10),
+                      _MessageBar(
+                        text: _message!,
+                        isError: _messageIsError,
+                        onClose: () => _say(null),
+                      ),
+                    ],
+                    if (_lastRunSummary != null) ...[
+                      const SizedBox(height: 10),
+                      _MessageBar(
+                        text: _lastRunSummary!,
+                        isError: false,
+                        onClose: () => setState(() => _lastRunSummary = null),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    AdaptiveTwoPane(
+                      breakpoint: 1000,
+                      leftFlex: 5,
+                      rightFlex: 6,
+                      left: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SectionCard(
+                            title: 'Это устройство как сервер',
+                            subtitle: serverRunning
+                                ? 'Принимает сопряжённые устройства в локальной сети'
+                                : 'Запустите сервер, чтобы принимать другие устройства',
+                            icon: Icons.dns_outlined,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
                                   children: [
-                                    for (var i = 0; i < _log.length && i < 20; i++) ...[
-                                      _SyncLogTile(entry: _log[i]),
-                                      if (i < _log.length - 1 && i < 19) const Divider(height: 1),
+                                    SoftIcon(
+                                      icon: serverRunning
+                                          ? Icons.wifi_tethering_rounded
+                                          : Icons.wifi_tethering_off_rounded,
+                                      color: serverRunning
+                                          ? DocRadarColors.trafficOk
+                                          : DocRadarColors.trafficNeutral,
+                                      size: 40,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            serverRunning
+                                                ? 'Сервер работает'
+                                                : 'Сервер остановлен',
+                                            style: theme.textTheme.titleSmall
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            serverRunning
+                                                ? 'Порт ${actualPort ?? controller.settings.syncPort} · имя хоста: ${controller.device.name} · устройств в сети: ${_devices.where((d) => d.isRevoked == 0).length}'
+                                                : 'Настройки порта: ${controller.settings.syncPort} (изменяются в разделе «Настройки»). windows-брандмауэр может запросить разрешение для приложения.',
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                                  color: theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                  height: 1.35,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    if (!serverRunning)
+                                      FilledButton.icon(
+                                        onPressed: busy ? null : _startServer,
+                                        icon: const Icon(
+                                          Icons.play_arrow_rounded,
+                                          size: 18,
+                                        ),
+                                        label: const Text('Запустить сервер'),
+                                      )
+                                    else ...[
+                                      OutlinedButton.icon(
+                                        onPressed: busy ? null : _stopServer,
+                                        icon: const Icon(
+                                          Icons.stop_rounded,
+                                          size: 18,
+                                        ),
+                                        label: const Text('Остановить'),
+                                      ),
+                                      FilledButton.icon(
+                                        onPressed: busy ? null : _newPairing,
+                                        icon: const Icon(
+                                          Icons.qr_code_2_rounded,
+                                          size: 18,
+                                        ),
+                                        label: Text(
+                                          sessionActive
+                                              ? 'Новый QR-код'
+                                              : 'Сопрячь устройство по QR',
+                                        ),
+                                      ),
                                     ],
                                   ],
                                 ),
-                        ),
-                      ],
+                                const SizedBox(height: 10),
+                                Text(
+                                  'Сопряжение: на Android-устройстве откройте DocRadar → «Присоединиться к хранилищу» → сканирование QR и введите пароль хранилища. Код действует 2 минуты. Обмен идёт только по локальной сети.',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    height: 1.45,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          if (sessionActive)
+                            SectionCard(
+                              title: 'Код сопряжения',
+                              subtitle: 'Отсканируйте QR-код на Android-устройстве в том же Wi-Fi',
+                              icon: Icons.qr_code_rounded,
+                              trailing: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: DocRadarColors.trafficWarning
+                                      .withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  'действует ${_remaining(session.expiresAt)}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: DocRadarColors.trafficWarning,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              child: Center(
+                                child: Column(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                      child: QrImageView(
+                                        data: session.payloadJson,
+                                        version: QrVersions.auto,
+                                        size: 236,
+                                        backgroundColor: Colors.white,
+                                        eyeStyle: const QrEyeStyle(
+                                          eyeShape: QrEyeShape.square,
+                                          color: Colors.black,
+                                        ),
+                                        dataModuleStyle:
+                                            const QrDataModuleStyle(
+                                              dataModuleShape:
+                                                  QrDataModuleShape.square,
+                                              color: Colors.black,
+                                            ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Text(
+                                          'Код: ',
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                                color: theme
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                        ),
+                                        SelectableText(
+                                          session.code,
+                                          style: theme.textTheme.titleMedium
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w800,
+                                                letterSpacing: 2,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Адрес сервера: ${session.host}:${session.port}',
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 8,
+                                      alignment: WrapAlignment.center,
+                                      children: [
+                                        OutlinedButton.icon(
+                                          onPressed: () async {
+                                            await ClipboardGuard.copy(
+                                              session.payloadJson,
+                                            );
+                                            if (context.mounted)
+                                              showSnack(
+                                                context,
+                                                'Ссылка сопряжения скопирована в буфер обмена.',
+                                              );
+                                          },
+                                          icon: const Icon(
+                                            Icons.copy_rounded,
+                                            size: 16,
+                                          ),
+                                          label: const Text(
+                                            'Копировать ссылку',
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          else if (session != null)
+                            SectionCard(
+                              title: 'Код сопряжения истёк',
+                              subtitle: 'Создайте новый QR-код — он действует 2 минуты',
+                              icon: Icons.timer_off_outlined,
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: FilledButton.tonalIcon(
+                                  onPressed: busy ? null : _newPairing,
+                                  icon: const Icon(
+                                    Icons.refresh_rounded,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Создать новый QR-код'),
+                                ),
+                              ),
+                            ),
+                          const SizedBox(height: 14),
+                          SectionCard(
+                            title: 'Живая синхронизация',
+                            subtitle: 'Автоматически подтягивать изменения, пока сервер доступен',
+                            icon: Icons.swap_horiz_rounded,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                SwitchListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  value: controller.liveConnected,
+                                  onChanged: busy || !hasAddressable
+                                      ? null
+                                      : _toggleLive,
+                                  title: const Text(
+                                    'Подключить живую синхронизацию',
+                                  ),
+                                  subtitle: Text(
+                                    !hasAddressable
+                                        ? 'Нет устройства с известным адресом. Выполните сопряжение или укажите адрес вручную.'
+                                        : (controller.liveConnected
+                                              ? 'Подключено: изменения синхронизируются автоматически'
+                                              : 'Использует первое активное устройство с известным адресом'),
+                                    style: theme.textTheme.labelSmall,
+                                  ),
+                                ),
+                                if (controller.syncing &&
+                                    controller.syncProgress != null) ...[
+                                  const SizedBox(height: 6),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(99),
+                                    child: LinearProgressIndicator(
+                                      value: controller.syncProgress!.fraction,
+                                      minHeight: 7,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '${controller.syncProgress!.stage} · ${(controller.syncProgress!.fraction * 100).round()}%',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          SectionCard(
+                            title: 'Папка синхронизации (Syncthing / NAS / облако)',
+                            subtitle: 'Только зашифрованные файлы: deltas/*.drdelta, blobs/*.enc и vault_manifest.json без имён документов',
+                            icon: Icons.folder_shared_outlined,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _folderCtrl,
+                                        enabled: !busy,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Локальная папка',
+                                          prefixIcon: Icon(
+                                            Icons.folder_outlined,
+                                            size: 19,
+                                          ),
+                                        ),
+                                        onSubmitted: (_) => _saveSyncFolder(),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    IconButton(
+                                      tooltip: 'Выбрать папку',
+                                      onPressed: busy ? null : _pickSyncFolder,
+                                      icon: const Icon(
+                                        Icons.drive_folder_upload_outlined,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    FilledButton.icon(
+                                      onPressed: busy ? null : _syncFolder,
+                                      icon:
+                                          controller.syncing &&
+                                              controller.syncProgress != null
+                                          ? const SizedBox(
+                                              width: 15,
+                                              height: 15,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            )
+                                          : const Icon(
+                                              Icons.sync_rounded,
+                                              size: 18,
+                                            ),
+                                      label: const Text(
+                                        'Синхронизировать через папку',
+                                      ),
+                                    ),
+                                    OutlinedButton.icon(
+                                      onPressed: busy ? null : _exportDelta,
+                                      icon: const Icon(
+                                        Icons.file_upload_outlined,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Экспорт .drsync'),
+                                    ),
+                                    OutlinedButton.icon(
+                                      onPressed: busy ? null : _importDelta,
+                                      icon: const Icon(
+                                        Icons.file_download_outlined,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Импорт .drsync'),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Папка может синхронизироваться через Syncthing, NAS или облачный диск. Обмен по USB/без сети — через зашифрованный дельта-архив .drsync (только изменения с последнего экспорта).',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    height: 1.4,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          const Text(
+                                            'Политика загрузки файлов',
+                                          ),
+                                          Text(
+                                            'Какие оригиналы скачивать автоматически при синхронизации',
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color: theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    DropdownButton<String>(
+                                      value:
+                                          const {
+                                            'full',
+                                            'hybrid',
+                                            'on_demand',
+                                          }.contains(
+                                            controller
+                                                .settings
+                                                .syncDownloadPolicy,
+                                          )
+                                          ? controller
+                                                .settings
+                                                .syncDownloadPolicy
+                                          : 'hybrid',
+                                      items: const [
+                                        DropdownMenuItem(
+                                          value: 'full',
+                                          child: Text('Полная офлайн-копия'),
+                                        ),
+                                        DropdownMenuItem(
+                                          value: 'hybrid',
+                                          child: Text('Гибридная'),
+                                        ),
+                                        DropdownMenuItem(
+                                          value: 'on_demand',
+                                          child: Text('По требованию'),
+                                        ),
+                                      ],
+                                      onChanged: busy
+                                          ? null
+                                          : (v) => controller.updateSettings(
+                                              (s) => s.syncDownloadPolicy =
+                                                  v ?? 'hybrid',
+                                            ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Гибридная: оригиналы срочных и активных документов скачиваются сразу, остальные — при открытии. По требованию: только при открытии документа.',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          SectionCard(
+                            title: 'WebDAV-синхронизация (Nextcloud / NAS / облако)',
+                            subtitle: 'Тот же зашифрованный формат, что и в папке: сервер видит только deltas/*.drdelta, blobs/*.enc и vault_manifest.json',
+                            icon: Icons.cloud_sync_outlined,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _webdavFolderCtrl,
+                                        enabled: !busy,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Папка на WebDAV-сервере',
+                                          prefixIcon: Icon(
+                                            Icons.folder_outlined,
+                                            size: 19,
+                                          ),
+                                        ),
+                                        onSubmitted: (_) => _saveWebDavFolder(),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: FilledButton.icon(
+                                    onPressed: busy ? null : _syncWebDav,
+                                    icon:
+                                        controller.syncing &&
+                                            controller.syncProgress != null
+                                        ? const SizedBox(
+                                            width: 15,
+                                            height: 15,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.cloud_sync_outlined,
+                                            size: 18,
+                                          ),
+                                    label: const Text(
+                                      'Синхронизировать через WebDAV',
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  controller.settings.webdavUrl.trim().isEmpty
+                                      ? 'Адрес WebDAV, логин и пароль задаются в разделе «Настройки → Резервные копии». Там же эти данные используются для резервных копий.'
+                                      : 'Сервер: ${controller.settings.webdavUrl.trim()}${controller.settings.webdavUser.trim().isEmpty ? '' : ' · логин: ${controller.settings.webdavUser.trim()}'}. Зашифрованные данные хранятся в папке «${controller.settings.webdavSyncFolder}».',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      right: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SectionCard(
+                            title: 'Поиск устройств в локальной сети',
+                            subtitle: 'Автоматическое обнаружение серверов DocRadar по mDNS (_docradar._tcp)',
+                            icon: Icons.radar_rounded,
+                            trailing: TextButton.icon(
+                              onPressed: busy || _scanningNearby
+                                  ? null
+                                  : _scanNearby,
+                              icon: _scanningNearby
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.wifi_find_rounded,
+                                      size: 18,
+                                    ),
+                              label: Text(
+                                _scanningNearby ? 'Поиск…' : 'Найти устройства',
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (_nearby.isEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 8,
+                                    ),
+                                    child: Text(
+                                      _scanningNearby
+                                          ? 'Идёт поиск устройств в сети…'
+                                          : _scannedNearby
+                                          ? 'Устройства не найдены. Если сервер запущен, укажите IP-адрес и порт устройства вручную в списке сопряжённых устройств.'
+                                          : 'Нажмите «Найти устройства», чтобы обнаружить серверы DocRadar в той же сети. Ручной ввод IP-адреса и сопряжение по QR-коду остаются доступны всегда.',
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                            height: 1.4,
+                                          ),
+                                    ),
+                                  )
+                                else
+                                  for (var i = 0; i < _nearby.length; i++) ...[
+                                    Builder(
+                                      builder: (context) {
+                                        final found = _nearby[i];
+                                        final paired = _pairedForNearby(found);
+                                        return ListTile(
+                                          contentPadding: EdgeInsets.zero,
+                                          leading: SoftIcon(
+                                            icon: Icons.laptop_rounded,
+                                            color: paired != null
+                                                ? DocRadarColors.trafficOk
+                                                : DocRadarColors.petrol,
+                                            size: 36,
+                                          ),
+                                          title: Text(
+                                            found.name,
+                                            style: theme.textTheme.titleSmall
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                          ),
+                                          subtitle: Text(
+                                            '${found.host}:${found.port}${paired != null ? (paired.isRevoked == 0 ? ' · сопряжено' : ' · доступ отозван') : ' · не сопряжено'}',
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color: theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                ),
+                                          ),
+                                          trailing: paired != null
+                                              ? (paired.isRevoked == 0
+                                                    ? OutlinedButton(
+                                                        onPressed: busy
+                                                            ? null
+                                                            : () =>
+                                                                  _applyNearbyAddress(
+                                                                    paired,
+                                                                    found,
+                                                                  ),
+                                                        child: const Text(
+                                                          'Обновить адрес',
+                                                        ),
+                                                      )
+                                                    : null)
+                                              : Tooltip(
+                                                  message: 'Чтобы подключить это устройство, отсканируйте его QR-код при присоединении к хранилищу',
+                                                  child: Icon(
+                                                    Icons
+                                                        .qr_code_scanner_rounded,
+                                                    size: 20,
+                                                    color: theme
+                                                        .colorScheme
+                                                        .onSurfaceVariant,
+                                                  ),
+                                                ),
+                                        );
+                                      },
+                                    ),
+                                    if (i < _nearby.length - 1)
+                                      const Divider(height: 1),
+                                  ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          SectionCard(
+                            title:
+                                'Сопряжённые устройства · ${_devices.length}',
+                            subtitle: 'Каждое устройство имеет свой ключ; отозванные не могут обмениваться данными',
+                            icon: Icons.devices_rounded,
+                            trailing: IconButton(
+                              tooltip: 'Обновить список',
+                              onPressed: busy ? null : _reload,
+                              icon: const Icon(Icons.refresh_rounded, size: 20),
+                            ),
+                            child: _loading
+                                ? const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 24),
+                                    child: Center(
+                                      child: CircularProgressIndicator(),
+                                    ),
+                                  )
+                                : _devices.isEmpty
+                                ? const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 14),
+                                    child: EmptyState(
+                                      icon: Icons.devices_other_rounded,
+                                      title: 'Сопряжённых устройств пока нет',
+                                      message: 'Запустите сервер и покажите QR-код на Android-устройстве, либо присоединитесь к хранилищу на другом устройстве с помощью его кода.',
+                                    ),
+                                  )
+                                : Column(
+                                    children: [
+                                      for (
+                                        var i = 0;
+                                        i < _devices.length;
+                                        i++
+                                      ) ...[
+                                        _DeviceTile(
+                                          device: _devices[i],
+                                          syncing: controller.syncing,
+                                          onSync: () => _syncNow(_devices[i]),
+                                          onRevoke: () => _revoke(
+                                            _devices[i],
+                                            _devices[i].isRevoked == 0,
+                                          ),
+                                          onRemove: () =>
+                                              _removeDevice(_devices[i]),
+                                          onEditAddress: () =>
+                                              _editAddress(_devices[i]),
+                                        ),
+                                        if (i < _devices.length - 1)
+                                          const Divider(height: 1),
+                                      ],
+                                    ],
+                                  ),
+                          ),
+                          const SizedBox(height: 14),
+                          SectionCard(
+                            title:
+                                'Конфликты синхронизации${conflicts.isEmpty ? '' : ' · открытых: ${conflicts.length}'}',
+                            subtitle: 'Поля, изменённые на двух устройствах одновременно. Правило: побеждает более поздняя отметка HLC; при равенстве — большее значение',
+                            icon: Icons.call_split_rounded,
+                            trailing: conflictTotal > 0
+                                ? TextButton(
+                                    onPressed: () => setState(
+                                      () => _showAllConflicts =
+                                          !_showAllConflicts,
+                                    ),
+                                    child: Text(
+                                      _showAllConflicts
+                                          ? 'Свернуть'
+                                          : 'Показать все ($conflictTotal)',
+                                    ),
+                                  )
+                                : null,
+                            child: _loading
+                                ? const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 24),
+                                    child: Center(
+                                      child: CircularProgressIndicator(),
+                                    ),
+                                  )
+                                : conflicts.isEmpty
+                                ? Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 14,
+                                    ),
+                                    child: EmptyState(
+                                      icon: Icons.verified_outlined,
+                                      title: conflictTotal == 0
+                                          ? 'Конфликтов нет'
+                                          : 'Все конфликты решены',
+                                      message: conflictTotal == 0
+                                          ? 'Если два устройства изменят одно и то же поле до синхронизации, запись появится здесь — вы сможете выбрать локальное или удалённое значение.'
+                                          : 'Открытых конфликтов не осталось. Решённые записи остаются в журнале.',
+                                    ),
+                                  )
+                                : Column(
+                                    children: [
+                                      for (final c in visibleConflicts)
+                                        _ConflictTile(
+                                          conflict: c,
+                                          onResolve: (useRemote) =>
+                                              _resolve(c, useRemote: useRemote),
+                                        ),
+                                      if (!_showAllConflicts &&
+                                          conflicts.length >
+                                              visibleConflicts.length)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 6,
+                                          ),
+                                          child: Text(
+                                            'Показаны первые 5 из ${conflicts.length} открытых.',
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color: theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                          ),
+                          const SizedBox(height: 14),
+                          SectionCard(
+                            title: 'Журнал синхронизации',
+                            subtitle: 'Последние запуски на этом устройстве (без названий документов)',
+                            icon: Icons.history_rounded,
+                            trailing: _log.isEmpty
+                                ? null
+                                : TextButton(
+                                    onPressed: busy ? null : _clearLog,
+                                    child: const Text('Очистить'),
+                                  ),
+                            child: _log.isEmpty
+                                ? Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 12,
+                                    ),
+                                    child: Text(
+                                      'Запусков синхронизации ещё не было.',
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                    ),
+                                  )
+                                : Column(
+                                    children: [
+                                      for (
+                                        var i = 0;
+                                        i < _log.length && i < 20;
+                                        i++
+                                      ) ...[
+                                        _SyncLogTile(entry: _log[i]),
+                                        if (i < _log.length - 1 && i < 19)
+                                          const Divider(height: 1),
+                                      ],
+                                    ],
+                                  ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
-      );
-    });
+          ],
+        );
+      },
+    );
   }
 
   String _remaining(DateTime expiresAt) {
@@ -907,7 +1408,14 @@ class _SyncScreenState extends State<SyncScreen> {
 }
 
 class _StatusBanner extends StatelessWidget {
-  const _StatusBanner({required this.serverRunning, required this.liveConnected, required this.pending, required this.deviceCount, required this.syncing, required this.progress});
+  const _StatusBanner({
+    required this.serverRunning,
+    required this.liveConnected,
+    required this.pending,
+    required this.deviceCount,
+    required this.syncing,
+    required this.progress,
+  });
 
   final bool serverRunning;
   final bool liveConnected;
@@ -919,7 +1427,11 @@ class _StatusBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = syncing ? DocRadarColors.trafficInProgress : (serverRunning || liveConnected ? DocRadarColors.petrol : DocRadarColors.trafficNeutral);
+    final color = syncing
+        ? DocRadarColors.trafficInProgress
+        : (serverRunning || liveConnected
+              ? DocRadarColors.petrol
+              : DocRadarColors.trafficNeutral);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
@@ -930,23 +1442,71 @@ class _StatusBanner extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(children: [
-            SoftIcon(icon: syncing ? Icons.sync_rounded : (serverRunning ? Icons.wifi_tethering_rounded : Icons.sync_problem_rounded), color: color, size: 36),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Wrap(spacing: 14, runSpacing: 4, children: [
-                _BannerFact(label: 'Сервер', value: serverRunning ? 'запущен' : 'остановлен', color: serverRunning ? DocRadarColors.trafficOk : DocRadarColors.trafficNeutral),
-                _BannerFact(label: 'Живая связь', value: liveConnected ? 'подключена' : 'нет', color: liveConnected ? DocRadarColors.trafficOk : DocRadarColors.trafficNeutral),
-                _BannerFact(label: 'Устройств', value: '$deviceCount', color: DocRadarColors.petrol),
-                _BannerFact(label: 'Изменений в журнале', value: '$pending', color: pending > 0 ? DocRadarColors.trafficWarning : DocRadarColors.trafficOk),
-              ]),
-            ),
-          ]),
+          Row(
+            children: [
+              SoftIcon(
+                icon: syncing
+                    ? Icons.sync_rounded
+                    : (serverRunning
+                          ? Icons.wifi_tethering_rounded
+                          : Icons.sync_problem_rounded),
+                color: color,
+                size: 36,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Wrap(
+                  spacing: 14,
+                  runSpacing: 4,
+                  children: [
+                    _BannerFact(
+                      label: 'Сервер',
+                      value: serverRunning ? 'запущен' : 'остановлен',
+                      color: serverRunning
+                          ? DocRadarColors.trafficOk
+                          : DocRadarColors.trafficNeutral,
+                    ),
+                    _BannerFact(
+                      label: 'Живая связь',
+                      value: liveConnected ? 'подключена' : 'нет',
+                      color: liveConnected
+                          ? DocRadarColors.trafficOk
+                          : DocRadarColors.trafficNeutral,
+                    ),
+                    _BannerFact(
+                      label: 'Устройств',
+                      value: '$deviceCount',
+                      color: DocRadarColors.petrol,
+                    ),
+                    _BannerFact(
+                      label: 'Изменений в журнале',
+                      value: '$pending',
+                      color: pending > 0
+                          ? DocRadarColors.trafficWarning
+                          : DocRadarColors.trafficOk,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
           if (syncing && progress != null) ...[
             const SizedBox(height: 10),
-            ClipRRect(borderRadius: BorderRadius.circular(99), child: LinearProgressIndicator(value: progress!.fraction, minHeight: 7)),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: progress!.fraction,
+                minHeight: 7,
+              ),
+            ),
             const SizedBox(height: 5),
-            Text('Синхронизация: ${progress!.stage} · ${(progress!.fraction * 100).round()}%', style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w700)),
+            Text(
+              'Синхронизация: ${progress!.stage} · ${(progress!.fraction * 100).round()}%',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: color,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           ],
         ],
       ),
@@ -955,7 +1515,11 @@ class _StatusBanner extends StatelessWidget {
 }
 
 class _BannerFact extends StatelessWidget {
-  const _BannerFact({required this.label, required this.value, required this.color});
+  const _BannerFact({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
   final String label;
   final String value;
   final Color color;
@@ -963,40 +1527,96 @@ class _BannerFact extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      Text('$label: ', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-        decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(6)),
-        child: Text(value, style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w800)),
-      ),
-    ]);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '$label: ',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            value,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 
 class _MessageBar extends StatelessWidget {
-  const _MessageBar({required this.text, required this.isError});
+  const _MessageBar({required this.text, required this.isError, this.onClose});
   final String text;
   final bool isError;
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = isError ? DocRadarColors.trafficOverdue : DocRadarColors.trafficOk;
+    final color = isError
+        ? DocRadarColors.trafficOverdue
+        : DocRadarColors.trafficOk;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.09), borderRadius: BorderRadius.circular(12), border: Border.all(color: color.withValues(alpha: 0.3))),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(isError ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded, size: 18, color: color),
-        const SizedBox(width: 8),
-        Expanded(child: Text(text, style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600, height: 1.35))),
-      ]),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isError
+                ? Icons.error_outline_rounded
+                : Icons.check_circle_outline_rounded,
+            size: 18,
+            color: color,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w600,
+                height: 1.35,
+              ),
+            ),
+          ),
+          if (onClose != null)
+            IconButton(
+              onPressed: onClose,
+              tooltip: 'Скрыть',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              icon: Icon(Icons.close_rounded, size: 16, color: color),
+            ),
+        ],
+      ),
     );
   }
 }
 
 class _DeviceTile extends StatelessWidget {
-  const _DeviceTile({required this.device, required this.syncing, required this.onSync, required this.onRevoke, required this.onRemove, required this.onEditAddress});
+  const _DeviceTile({
+    required this.device,
+    required this.syncing,
+    required this.onSync,
+    required this.onRevoke,
+    required this.onRemove,
+    required this.onEditAddress,
+  });
 
   final PairedDevice device;
   final bool syncing;
@@ -1012,78 +1632,190 @@ class _DeviceTile extends StatelessWidget {
     final host = (device.lastKnownIp ?? '').trim();
     final port = device.lastKnownPort ?? 0;
     final hasAddress = host.isNotEmpty && port > 0;
-    final lastSync = device.lastSyncAt == null ? null : DateTime.fromMillisecondsSinceEpoch(device.lastSyncAt!);
-    final platformIcon = device.platform.toLowerCase().contains('android') ? Icons.android_rounded : (device.platform.toLowerCase().contains('win') ? Icons.desktop_windows_rounded : Icons.devices_other_rounded);
+    final lastSync = device.lastSyncAt == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(device.lastSyncAt!);
+    final platformIcon = device.platform.toLowerCase().contains('android')
+        ? Icons.android_rounded
+        : (device.platform.toLowerCase().contains('win')
+              ? Icons.desktop_windows_rounded
+              : Icons.devices_other_rounded);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SoftIcon(icon: platformIcon, color: revoked ? DocRadarColors.trafficNeutral : (hasAddress ? DocRadarColors.petrol : DocRadarColors.trafficWarning), size: 40),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  Text(device.deviceName, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700, fontSize: 14.5, decoration: revoked ? TextDecoration.lineThrough : null, color: revoked ? theme.colorScheme.onSurfaceVariant : null)),
-                  if (revoked)
-                    _Tag(label: 'отозвано', color: DocRadarColors.trafficOverdue)
-                  else if (hasAddress)
-                    _Tag(label: 'готово к обмену', color: DocRadarColors.trafficOk)
-                  else
-                    _Tag(label: 'нужен адрес', color: DocRadarColors.trafficWarning),
-                ]),
-                const SizedBox(height: 3),
-                Text(
-                  '${device.platform}${hasAddress ? ' · $host:$port' : ' · адрес неизвестен'}',
-                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                ),
-                Text(
-                  lastSync == null ? 'Ещё не синхронизировалось' : 'Последняя синхронизация: ${formatDate(lastSync)} ${twoDigits(lastSync.hour)}:${twoDigits(lastSync.minute)}',
-                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                ),
-                const SizedBox(height: 3),
-                Text('Отпечаток сертификата: ${shortText(device.certFingerprintSha256, max: 24)}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontFamily: 'monospace', fontSize: 10.5)),
-              ]),
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Действия с устройством',
-              onSelected: (v) {
-                switch (v) {
-                  case 'sync':
-                    onSync();
-                  case 'address':
-                    onEditAddress();
-                  case 'revoke':
-                    onRevoke();
-                  case 'remove':
-                    onRemove();
-                }
-              },
-              itemBuilder: (ctx) => [
-                PopupMenuItem(value: 'sync', enabled: !revoked && hasAddress && !syncing, child: const ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.sync_rounded, size: 18), title: Text('Синхронизировать сейчас'))),
-                const PopupMenuItem(value: 'address', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.edit_location_alt_outlined, size: 18), title: Text('Указать адрес вручную'))),
-                PopupMenuItem(value: 'revoke', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(revoked ? Icons.lock_open_rounded : Icons.block_rounded, size: 18), title: Text(revoked ? 'Восстановить доступ' : 'Отозвать устройство'))),
-                PopupMenuItem(value: 'remove', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.delete_outline_rounded, size: 18, color: theme.colorScheme.error), title: Text('Удалить запись', style: TextStyle(color: theme.colorScheme.error)))),
-              ],
-            ),
-          ]),
-          const SizedBox(height: 8),
-          Row(children: [
-            Expanded(
-              child: FilledButton.tonalIcon(
-                onPressed: revoked || !hasAddress || syncing ? null : onSync,
-                icon: syncing ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync_rounded, size: 17),
-                label: Text(syncing ? 'Синхронизация…' : 'Синхронизировать'),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SoftIcon(
+                icon: platformIcon,
+                color: revoked
+                    ? DocRadarColors.trafficNeutral
+                    : (hasAddress
+                          ? DocRadarColors.petrol
+                          : DocRadarColors.trafficWarning),
+                size: 40,
               ),
-            ),
-            const SizedBox(width: 8),
-            OutlinedButton.icon(
-              onPressed: onEditAddress,
-              icon: const Icon(Icons.edit_location_alt_outlined, size: 17),
-              label: const Text('Адрес'),
-            ),
-          ]),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          device.deviceName,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14.5,
+                            decoration: revoked
+                                ? TextDecoration.lineThrough
+                                : null,
+                            color: revoked
+                                ? theme.colorScheme.onSurfaceVariant
+                                : null,
+                          ),
+                        ),
+                        if (revoked)
+                          _Tag(
+                            label: 'отозвано',
+                            color: DocRadarColors.trafficOverdue,
+                          )
+                        else if (hasAddress)
+                          _Tag(
+                            label: 'готово к обмену',
+                            color: DocRadarColors.trafficOk,
+                          )
+                        else
+                          _Tag(
+                            label: 'нужен адрес',
+                            color: DocRadarColors.trafficWarning,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '${device.platform}${hasAddress ? ' · $host:$port' : ' · адрес неизвестен'}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    Text(
+                      lastSync == null
+                          ? 'Ещё не синхронизировалось'
+                          : 'Последняя синхронизация: ${formatDate(lastSync)} ${twoDigits(lastSync.hour)}:${twoDigits(lastSync.minute)}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Отпечаток сертификата: ${shortText(device.certFingerprintSha256, max: 24)}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        fontFamily: 'monospace',
+                        fontSize: 10.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'Действия с устройством',
+                onSelected: (v) {
+                  switch (v) {
+                    case 'sync':
+                      onSync();
+                    case 'address':
+                      onEditAddress();
+                    case 'revoke':
+                      onRevoke();
+                    case 'remove':
+                      onRemove();
+                  }
+                },
+                itemBuilder: (ctx) => [
+                  PopupMenuItem(
+                    value: 'sync',
+                    enabled: !revoked && hasAddress && !syncing,
+                    child: const ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.sync_rounded, size: 18),
+                      title: Text('Синхронизировать сейчас'),
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'address',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.edit_location_alt_outlined, size: 18),
+                      title: Text('Указать адрес вручную'),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'revoke',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        revoked ? Icons.lock_open_rounded : Icons.block_rounded,
+                        size: 18,
+                      ),
+                      title: Text(
+                        revoked ? 'Восстановить доступ' : 'Отозвать устройство',
+                      ),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'remove',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        Icons.delete_outline_rounded,
+                        size: 18,
+                        color: theme.colorScheme.error,
+                      ),
+                      title: Text(
+                        'Удалить запись',
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: revoked || !hasAddress || syncing ? null : onSync,
+                  icon: syncing
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.sync_rounded, size: 17),
+                  label: Text(syncing ? 'Синхронизация…' : 'Синхронизировать'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: onEditAddress,
+                icon: const Icon(Icons.edit_location_alt_outlined, size: 17),
+                label: const Text('Адрес'),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -1099,8 +1831,15 @@ class _Tag extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(6)),
-      child: Text(label, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w800)),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.labelSmall
+            ?.copyWith(color: color, fontWeight: FontWeight.w800),
+      ),
     );
   }
 }
@@ -1132,62 +1871,130 @@ class _ConflictTile extends StatelessWidget {
     };
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          const Icon(Icons.warning_amber_rounded, size: 18, color: DocRadarColors.trafficWarning),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              '$entityLabel${conflict.fieldName == '*' || conflict.fieldName.isEmpty ? '' : ' · поле «${conflict.fieldName}»'}',
-              style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700, fontSize: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.warning_amber_rounded,
+                size: 18,
+                color: DocRadarColors.trafficWarning,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$entityLabel${conflict.fieldName == '*' || conflict.fieldName.isEmpty ? '' : ' · поле «${conflict.fieldName}»'}',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+              Text(
+                '${conflict.remoteDeviceName.isEmpty ? 'другое устройство' : conflict.remoteDeviceName} · ${formatDate(DateTime.fromMillisecondsSinceEpoch(conflict.createdAt))}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _valueLine(
+                  context,
+                  'Локальное значение',
+                  _fmt(conflict.localValue),
+                  DocRadarColors.petrol,
+                ),
+                const SizedBox(height: 6),
+                _valueLine(
+                  context,
+                  'Удалённое значение',
+                  _fmt(conflict.remoteValue),
+                  DocRadarColors.trafficWarning,
+                ),
+              ],
             ),
           ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => onResolve(false),
+                icon: const Icon(Icons.computer_rounded, size: 16),
+                label: const Text('Оставить локальное'),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: () => onResolve(true),
+                icon: const Icon(Icons.cloud_download_outlined, size: 16),
+                label: const Text('Принять удалённое'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
           Text(
-            '${conflict.remoteDeviceName.isEmpty ? 'другое устройство' : conflict.remoteDeviceName} · ${formatDate(DateTime.fromMillisecondsSinceEpoch(conflict.createdAt))}',
-            style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            'Сущность: ${shortText(conflict.entityId, max: 18)}',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontSize: 10.5,
+            ),
           ),
-        ]),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerLow, borderRadius: BorderRadius.circular(10)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            _valueLine(context, 'Локальное значение', _fmt(conflict.localValue), DocRadarColors.petrol),
-            const SizedBox(height: 6),
-            _valueLine(context, 'Удалённое значение', _fmt(conflict.remoteValue), DocRadarColors.trafficWarning),
-          ]),
-        ),
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 6, children: [
-          OutlinedButton.icon(
-            onPressed: () => onResolve(false),
-            icon: const Icon(Icons.computer_rounded, size: 16),
-            label: const Text('Оставить локальное'),
-          ),
-          FilledButton.tonalIcon(
-            onPressed: () => onResolve(true),
-            icon: const Icon(Icons.cloud_download_outlined, size: 16),
-            label: const Text('Принять удалённое'),
-          ),
-        ]),
-        const SizedBox(height: 4),
-        Text('Сущность: ${shortText(conflict.entityId, max: 18)}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontSize: 10.5)),
-      ]),
+        ],
+      ),
     );
   }
 
-  Widget _valueLine(BuildContext context, String label, String value, Color color) {
+  Widget _valueLine(
+    BuildContext context,
+    String label,
+    String value,
+    Color color,
+  ) {
     final theme = Theme.of(context);
-    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Container(width: 3, height: 16, margin: const EdgeInsets.only(top: 2), decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
-      const SizedBox(width: 8),
-      Expanded(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w800)),
-          SelectableText(value, style: theme.textTheme.bodySmall?.copyWith(height: 1.35)),
-        ]),
-      ),
-    ]);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 3,
+          height: 16,
+          margin: const EdgeInsets.only(top: 2),
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              SelectableText(
+                value,
+                style: theme.textTheme.bodySmall?.copyWith(height: 1.35),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -1198,27 +2005,66 @@ class _SyncLogTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = entry.ok ? DocRadarColors.trafficOk : DocRadarColors.trafficOverdue;
+    final color = entry.ok
+        ? DocRadarColors.trafficOk
+        : DocRadarColors.trafficOverdue;
     final t = entry.time;
-    final stamp = '${formatDate(t)} ${twoDigits(t.hour)}:${twoDigits(t.minute)}';
+    final stamp =
+        '${formatDate(t)} ${twoDigits(t.hour)}:${twoDigits(t.minute)}';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(entry.ok ? Icons.check_circle_outline_rounded : Icons.error_outline_rounded, size: 18, color: color),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Wrap(spacing: 6, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Text(entry.transportLabelRu, style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w800, color: DocRadarColors.petrol)),
-              Text(stamp, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-              if (entry.deviceName.isNotEmpty)
-                Text('· ${entry.deviceName}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-            ]),
-            const SizedBox(height: 2),
-            Text(entry.summary, style: theme.textTheme.bodySmall?.copyWith(height: 1.35)),
-          ]),
-        ),
-      ]),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            entry.ok
+                ? Icons.check_circle_outline_rounded
+                : Icons.error_outline_rounded,
+            size: 18,
+            color: color,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      entry.transportLabelRu,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: DocRadarColors.petrol,
+                      ),
+                    ),
+                    Text(
+                      stamp,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    if (entry.deviceName.isNotEmpty)
+                      Text(
+                        '· ${entry.deviceName}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  entry.summary,
+                  style: theme.textTheme.bodySmall?.copyWith(height: 1.35),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1240,7 +2086,9 @@ class _AddressDialogState extends State<_AddressDialog> {
   void initState() {
     super.initState();
     _host = TextEditingController(text: widget.device.lastKnownIp ?? '');
-    _port = TextEditingController(text: '${widget.device.lastKnownPort ?? 47653}');
+    _port = TextEditingController(
+      text: '${widget.device.lastKnownPort ?? 47653}',
+    );
   }
 
   @override
@@ -1261,17 +2109,53 @@ class _AddressDialogState extends State<_AddressDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Сервер принимающего устройства в локальной сети. Адрес обычно совпадает с IP-адресом, показанным в окне «Синхронизация» на том устройстве.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4)),
+            Text(
+              'Сервер принимающего устройства в локальной сети. Адрес обычно совпадает с IP-адресом, показанным в окне «Синхронизация» на том устройстве.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                height: 1.4,
+              ),
+            ),
             const SizedBox(height: 12),
-            TextField(controller: _host, autofocus: true, decoration: const InputDecoration(labelText: 'IP-адрес или имя хоста *', hintText: '192.168.1.25', prefixIcon: Icon(Icons.lan_outlined, size: 18)), onChanged: (_) => setState(() => _error = null)),
+            TextField(
+              controller: _host,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'IP-адрес или имя хоста *',
+                hintText: '192.168.1.25',
+                prefixIcon: Icon(Icons.lan_outlined, size: 18),
+              ),
+              onChanged: (_) => setState(() => _error = null),
+            ),
             const SizedBox(height: 10),
-            TextField(controller: _port, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Порт *', prefixIcon: Icon(Icons.numbers_rounded, size: 18)), onChanged: (_) => setState(() => _error = null)),
-            if (_error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: TextStyle(color: theme.colorScheme.error, fontSize: 13))),
+            TextField(
+              controller: _port,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Порт *',
+                prefixIcon: Icon(Icons.numbers_rounded, size: 18),
+              ),
+              onChanged: (_) => setState(() => _error = null),
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  _error!,
+                  style: TextStyle(
+                    color: theme.colorScheme.error,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
           ],
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Отмена')),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Отмена'),
+        ),
         FilledButton.icon(
           onPressed: () {
             final host = _host.text.trim();

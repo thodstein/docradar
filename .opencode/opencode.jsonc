@@ -1,0 +1,49 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "formatter": {
+    "dart": {
+      "command": [
+        "D:\\tools\\flutter\\bin\\cache\\dart-sdk\\bin\\dart.exe",
+        "format",
+        "$FILE"
+      ],
+      "extensions": [".dart"]
+    },
+    "prettier": {
+      "command": [
+        "node",
+        "C:\\Users\\thods\\AppData\\Roaming\\npm\\node_modules\\prettier\\bin\\prettier.cjs",
+        "--write",
+        "$FILE"
+      ],
+      "extensions": [".json", ".md", ".yaml", ".yml"]
+    },
+    "clang-format": {
+      "command": ["C:\\Users\\thods\\.local\\bin\\clang-format.exe", "-i", "$FILE"],
+      "extensions": [".c", ".cc", ".cpp", ".h", ".hpp", ".hh"]
+    },
+    "ktlint": {
+      "command": [
+        "D:\\tools\\jdk-21\\bin\\java.exe",
+        "-jar",
+        "C:\\Users\\thods\\.local\\bin\\ktlint.jar",
+        "-F",
+        "$FILE"
+      ],
+      "extensions": [".kt", ".kts"]
+    }
+  },
+  "websearch": {
+    "provider": "docradar-bing"
+  },
+  "experimental": {
+    "todo": true,
+    "subagent_depth": 2
+  },
+  "permissions": [
+    { "action": "subagent", "resource": "*", "effect": "allow" },
+    { "action": "skill", "resource": "*", "effect": "allow" },
+    { "action": "websearch", "resource": "*", "effect": "allow" },
+    { "action": "webfetch", "resource": "*", "effect": "allow" }
+  ]
+}

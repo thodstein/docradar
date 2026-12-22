@@ -18,9 +18,15 @@ import '../widgets/common.dart';
 import '../widgets/document_files.dart';
 import '../widgets/new_document_dialog.dart';
 import '../widgets/pickers.dart';
+import '../widgets/tag_chip.dart';
 
 class RegistryScreen extends StatefulWidget {
-  const RegistryScreen({super.key, this.initialQuery, this.initialFilter, this.initialDocType});
+  const RegistryScreen({
+    super.key,
+    this.initialQuery,
+    this.initialFilter,
+    this.initialDocType,
+  });
 
   final String? initialQuery;
   final String? initialFilter;
@@ -55,10 +61,26 @@ const _allColumns = <_ColDef>[
   _ColDef('files', 'Файлы', 64),
 ];
 
-const _defaultColumnKeys = ['status', 'title', 'type', 'number', 'dueDate', 'owner', 'category', 'files'];
+const _defaultColumnKeys = [
+  'status',
+  'title',
+  'type',
+  'number',
+  'dueDate',
+  'owner',
+  'category',
+  'files',
+];
 
 class _BuiltInView {
-  const _BuiltInView(this.id, this.label, this.icon, {this.statuses = const {}, this.includeDone = false, this.includeArchived = false});
+  const _BuiltInView(
+    this.id,
+    this.label,
+    this.icon, {
+    this.statuses = const {},
+    this.includeDone = false,
+    this.includeArchived = false,
+  });
   final String id;
   final String label;
   final IconData icon;
@@ -69,12 +91,44 @@ class _BuiltInView {
 
 const _builtInViews = <_BuiltInView>[
   _BuiltInView('all', 'Все документы', Icons.inventory_2_outlined),
-  _BuiltInView('overdue', 'Просрочено', Icons.error_outline_rounded, statuses: {TrafficStatus.overdue}),
-  _BuiltInView('soon', 'Критично и скоро', Icons.warning_amber_rounded, statuses: {TrafficStatus.critical, TrafficStatus.warning}),
-  _BuiltInView('progress', 'В работе', Icons.hourglass_top_rounded, statuses: {TrafficStatus.inProgress}),
-  _BuiltInView('ok', 'В норме', Icons.check_circle_outline_rounded, statuses: {TrafficStatus.ok}),
-  _BuiltInView('done', 'Исполненные', Icons.task_alt_rounded, statuses: {TrafficStatus.done}, includeDone: true),
-  _BuiltInView('archived', 'Архив', Icons.archive_outlined, statuses: {TrafficStatus.archived}, includeArchived: true),
+  _BuiltInView(
+    'overdue',
+    'Просрочено',
+    Icons.error_outline_rounded,
+    statuses: {TrafficStatus.overdue},
+  ),
+  _BuiltInView(
+    'soon',
+    'Критично и скоро',
+    Icons.warning_amber_rounded,
+    statuses: {TrafficStatus.critical, TrafficStatus.warning},
+  ),
+  _BuiltInView(
+    'progress',
+    'В работе',
+    Icons.hourglass_top_rounded,
+    statuses: {TrafficStatus.inProgress},
+  ),
+  _BuiltInView(
+    'ok',
+    'В норме',
+    Icons.check_circle_outline_rounded,
+    statuses: {TrafficStatus.ok},
+  ),
+  _BuiltInView(
+    'done',
+    'Исполненные',
+    Icons.task_alt_rounded,
+    statuses: {TrafficStatus.done},
+    includeDone: true,
+  ),
+  _BuiltInView(
+    'archived',
+    'Архив',
+    Icons.archive_outlined,
+    statuses: {TrafficStatus.archived},
+    includeArchived: true,
+  ),
 ];
 
 class _RowGroup {
@@ -95,6 +149,7 @@ class _RegistryScreenState extends State<RegistryScreen> {
   int _loadToken = 0;
   bool _presetsRequested = false;
   bool _prefsLoaded = false;
+  String _lastLockSignature = '';
 
   String _mode = 'docs'; // docs | items
   String _itemFilter = 'open'; // open | overdue | done | all
@@ -103,6 +158,7 @@ class _RegistryScreenState extends State<RegistryScreen> {
   String _groupBy = 'none';
   final Set<String> _selected = <String>{};
   String? _previewId;
+  Timer? _searchDebounce;
 
   static const _statusChips = [
     TrafficStatus.overdue,
@@ -131,20 +187,54 @@ class _RegistryScreenState extends State<RegistryScreen> {
   @override
   void initState() {
     super.initState();
+    _filter = _filterFromWidget();
+    _activeViewId = _initialViewId();
+    _search.text = _filter.query;
+  }
+
+  @override
+  void didUpdateWidget(covariant RegistryScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialQuery != widget.initialQuery ||
+        oldWidget.initialFilter != widget.initialFilter ||
+        oldWidget.initialDocType != widget.initialDocType) {
+      _cancelSearchDebounce();
+      _filter = _filterFromWidget();
+      _activeViewId = _initialViewId();
+      _search.text = _filter.query;
+      unawaited(_applyFilter());
+    }
+  }
+
+  String _initialViewId() {
+    final initial = widget.initialFilter;
+    return (initial != null && initial.isNotEmpty) ? 'custom' : 'all';
+  }
+
+  DocumentFilter _filterFromWidget() {
     final statuses = <TrafficStatus>{};
     final initial = widget.initialFilter;
     if (initial != null && initial.isNotEmpty) {
-      final match = TrafficStatus.values.where((s) => s.dbValue == initial);
-      if (match.isNotEmpty) statuses.add(match.first);
+      if (initial == 'urgent') {
+        statuses.addAll(const [
+          TrafficStatus.overdue,
+          TrafficStatus.critical,
+          TrafficStatus.warning,
+        ]);
+      } else {
+        final match = TrafficStatus.values.where((s) => s.dbValue == initial);
+        if (match.isNotEmpty) statuses.add(match.first);
+      }
     }
-    _filter = DocumentFilter(
+    return DocumentFilter(
       query: widget.initialQuery ?? '',
       statuses: statuses,
-      docType: (widget.initialDocType ?? '').isEmpty ? null : widget.initialDocType,
+      docType: (widget.initialDocType ?? '').isEmpty
+          ? null
+          : widget.initialDocType,
       includeDone: statuses.contains(TrafficStatus.done),
       includeArchived: statuses.contains(TrafficStatus.archived),
     );
-    _search.text = _filter.query;
   }
 
   @override
@@ -154,29 +244,53 @@ class _RegistryScreenState extends State<RegistryScreen> {
     if (!_prefsLoaded) {
       _prefsLoaded = true;
       final saved = controller.settings.registryColumns;
-      final keys = saved.where((k) => _allColumns.any((c) => c.key == k)).toList();
+      final keys = saved
+          .where((k) => _allColumns.any((c) => c.key == k))
+          .toList();
       _columns = (keys.isEmpty ? _defaultColumnKeys : keys).toSet();
       if (_groupOptions.containsKey(controller.settings.registryGroupBy)) {
         _groupBy = controller.settings.registryGroupBy;
       }
     }
-    if (!identical(_lastViews, controller.views)) {
+    final lockSignature = controller.lockedPrivateWorkspaces
+        .map((w) => w.id)
+        .join('|');
+    if (!identical(_lastViews, controller.views) ||
+        lockSignature != _lastLockSignature) {
       _lastViews = controller.views;
+      _lastLockSignature = lockSignature;
       unawaited(_applyFilter());
     }
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _search.dispose();
     super.dispose();
+  }
+
+  void _cancelSearchDebounce() {
+    _searchDebounce?.cancel();
+    _searchDebounce = null;
+  }
+
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 180), () {
+      if (!mounted) return;
+      _update(_filter.copyWith(query: value));
+    });
   }
 
   Future<void> _applyFilter() async {
     final controller = AppScope.read(context);
     final token = ++_loadToken;
     try {
-      final res = await controller.repo.filterViews(controller.views, _filter);
+      final res = await controller.repo.filterViews(
+        controller.visibleViews,
+        _filter,
+      );
       if (!mounted || token != _loadToken) return;
       setState(() {
         _results = res;
@@ -190,7 +304,8 @@ class _RegistryScreenState extends State<RegistryScreen> {
 
   Future<void> _loadPresets() async {
     try {
-      final list = await AppScope.read(context).repo.savedPresets('view_filter');
+      final list = await AppScope.read(context).repo
+          .savedPresets('view_filter');
       if (mounted) setState(() => _presets = list);
     } catch (_) {}
   }
@@ -204,13 +319,15 @@ class _RegistryScreenState extends State<RegistryScreen> {
   }
 
   void _applyBuiltIn(_BuiltInView v) {
+    _cancelSearchDebounce();
     _search.text = '';
     setState(() => _activeViewId = v.id);
     _update(
       DocumentFilter(
         statuses: v.statuses,
         includeDone: v.includeDone || v.statuses.contains(TrafficStatus.done),
-        includeArchived: v.includeArchived || v.statuses.contains(TrafficStatus.archived),
+        includeArchived:
+            v.includeArchived || v.statuses.contains(TrafficStatus.archived),
         sort: _filter.sort,
       ),
       manual: false,
@@ -220,39 +337,46 @@ class _RegistryScreenState extends State<RegistryScreen> {
   void _toggleStatus(TrafficStatus status) {
     final next = {..._filter.statuses};
     if (!next.remove(status)) next.add(status);
-    _update(_filter.copyWith(
-      statuses: next,
-      includeDone: next.contains(TrafficStatus.done),
-      includeArchived: next.contains(TrafficStatus.archived),
-    ));
+    _update(
+      _filter.copyWith(
+        statuses: next,
+        includeDone: next.contains(TrafficStatus.done),
+        includeArchived: next.contains(TrafficStatus.archived),
+      ),
+    );
   }
 
   void _resetFilters() {
+    _cancelSearchDebounce();
     _search.clear();
     setState(() => _activeViewId = 'all');
     _update(DocumentFilter(sort: _filter.sort), manual: false);
   }
 
   Map<String, dynamic> _configFromFilter(DocumentFilter f) => {
-        'query': f.query,
-        'statuses': f.statuses.map((s) => s.dbValue).toList(),
-        'category': f.category,
-        'docType': f.docType,
-        'workspaceId': f.workspaceId,
-        'tagId': f.tagId,
-        'owner': f.owner,
-        'includeDone': f.includeDone,
-        'includeArchived': f.includeArchived,
-        'onlyWithDeadline': f.onlyWithDeadline,
-        'sort': f.sort,
-      };
+    'query': f.query,
+    'statuses': f.statuses.map((s) => s.dbValue).toList(),
+    'category': f.category,
+    'docType': f.docType,
+    'workspaceId': f.workspaceId,
+    'tagId': f.tagId,
+    'owner': f.owner,
+    'includeDone': f.includeDone,
+    'includeArchived': f.includeArchived,
+    'onlyWithDeadline': f.onlyWithDeadline,
+    'sort': f.sort,
+  };
 
   void _applyPreset(SavedPreset preset) {
+    _cancelSearchDebounce();
     try {
-      final map = (jsonDecode(preset.configJson) as Map).cast<String, dynamic>();
+      final map = (jsonDecode(preset.configJson) as Map)
+          .cast<String, dynamic>();
       final statuses = <TrafficStatus>{};
       for (final raw in (map['statuses'] as List? ?? const [])) {
-        final match = TrafficStatus.values.where((s) => s.dbValue == raw.toString());
+        final match = TrafficStatus.values.where(
+          (s) => s.dbValue == raw.toString(),
+        );
         if (match.isNotEmpty) statuses.add(match.first);
       }
       final next = DocumentFilter(
@@ -263,8 +387,11 @@ class _RegistryScreenState extends State<RegistryScreen> {
         workspaceId: map['workspaceId'] as String?,
         tagId: map['tagId'] as String?,
         owner: map['owner'] as String?,
-        includeDone: map['includeDone'] == true || statuses.contains(TrafficStatus.done),
-        includeArchived: map['includeArchived'] == true || statuses.contains(TrafficStatus.archived),
+        includeDone:
+            map['includeDone'] == true || statuses.contains(TrafficStatus.done),
+        includeArchived:
+            map['includeArchived'] == true ||
+            statuses.contains(TrafficStatus.archived),
         onlyWithDeadline: map['onlyWithDeadline'] == true,
         sort: (map['sort'] ?? 'urgency').toString(),
       );
@@ -275,7 +402,12 @@ class _RegistryScreenState extends State<RegistryScreen> {
       });
       _update(next, manual: false);
     } catch (_) {
-      if (mounted) showSnack(context, 'Не удалось применить сохранённый фильтр.', error: true);
+      if (mounted)
+        showSnack(
+          context,
+          'Не удалось применить сохранённый фильтр.',
+          error: true,
+        );
     }
   }
 
@@ -287,23 +419,42 @@ class _RegistryScreenState extends State<RegistryScreen> {
         title: const Text('Сохранить представление'),
         content: SizedBox(
           width: 360,
-          child: TextField(controller: nameCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Название представления', hintText: 'Например, «Предписания к исполнению»')),
+          child: TextField(
+            controller: nameCtrl,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Название представления',
+              hintText: 'Например, «Предписания к исполнению»',
+            ),
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, nameCtrl.text.trim()), child: const Text('Сохранить')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, nameCtrl.text.trim()),
+            child: const Text('Сохранить'),
+          ),
         ],
       ),
     );
     nameCtrl.dispose();
     if (name == null || name.isEmpty || !mounted) return;
     try {
-      final p = await AppScope.read(context).repo.savePreset('view_filter', name, _configFromFilter(_filter));
+      final p = await AppScope.read(context).repo
+          .savePreset('view_filter', name, _configFromFilter(_filter));
       setState(() => _activeViewId = 'preset:${p.id}');
       await _loadPresets();
       if (mounted) showSnack(context, 'Представление «$name» сохранено.');
     } catch (e) {
-      if (mounted) showSnack(context, 'Не удалось сохранить представление: $e', error: true);
+      if (mounted)
+        showSnack(
+          context,
+          'Не удалось сохранить представление: $e',
+          error: true,
+        );
     }
   }
 
@@ -331,7 +482,11 @@ class _RegistryScreenState extends State<RegistryScreen> {
     final controller = AppScope.read(context);
     final rows = ReportService.rowsFromViews(_results);
     if (rows.isEmpty) {
-      showSnack(context, 'Нет строк для экспорта — измените фильтр.', error: true);
+      showSnack(
+        context,
+        'Нет строк для экспорта — измените фильтр.',
+        error: true,
+      );
       return;
     }
     try {
@@ -343,12 +498,14 @@ class _RegistryScreenState extends State<RegistryScreen> {
           mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
           dialogTitle: 'Сохранить отчёт Excel',
         );
-        if (ok && mounted) showSnack(context, 'XLSX сохранён (строк: ${rows.length}).');
+        if (ok && mounted)
+          showSnack(context, 'XLSX сохранён (строк: ${rows.length}).');
       } else if (kind == 'pdf') {
         final bytes = await controller.buildReportPdf(
           rows,
           title: 'Реестр документов DocRadar',
-          subtitle: 'Сформировано ${formatDateLongRu(DateTime.now())} · документов: ${rows.length}',
+          subtitle:
+              'Сформировано ${formatDateLongRu(DateTime.now())} · документов: ${rows.length}',
         );
         final ok = await saveBytesInteractive(
           fileName: 'DocRadar_реестр_${_stamp()}.pdf',
@@ -356,9 +513,13 @@ class _RegistryScreenState extends State<RegistryScreen> {
           mimeType: 'application/pdf',
           dialogTitle: 'Сохранить отчёт PDF',
         );
-        if (ok && mounted) showSnack(context, 'PDF сохранён (строк: ${rows.length}).');
+        if (ok && mounted)
+          showSnack(context, 'PDF сохранён (строк: ${rows.length}).');
       } else if (kind == 'ics') {
-        final content = controller.buildReportIcs(rows, reminderDaysBefore: controller.settings.reminderDaysBefore);
+        final content = controller.buildReportIcs(
+          rows,
+          reminderDaysBefore: controller.settings.reminderDaysBefore,
+        );
         final events = content.split('BEGIN:VEVENT').length - 1;
         final ok = await saveBytesInteractive(
           fileName: 'DocRadar_сроки_${_stamp()}.ics',
@@ -366,14 +527,25 @@ class _RegistryScreenState extends State<RegistryScreen> {
           mimeType: 'text/calendar',
           dialogTitle: 'Сохранить календарь ICS',
         );
-        if (ok && mounted) showSnack(context, 'ICS сохранён (событий: $events).');
+        if (ok && mounted)
+          showSnack(context, 'ICS сохранён (событий: $events).');
       }
     } catch (e) {
-      if (mounted) showSnack(context, 'Экспорт не выполнен: ${e.toString().replaceFirst('Exception: ', '')}', error: true);
+      if (mounted)
+        showSnack(
+          context,
+          'Экспорт не выполнен: ${e.toString().replaceFirst('Exception: ', '')}',
+          error: true,
+        );
     }
   }
 
-  Future<String?> _promptText({required String title, required String label, String initial = '', String? hint}) async {
+  Future<String?> _promptText({
+    required String title,
+    required String label,
+    String initial = '',
+    String? hint,
+  }) async {
     final ctrl = TextEditingController(text: initial);
     final result = await showDialog<String>(
       context: context,
@@ -389,8 +561,14 @@ class _RegistryScreenState extends State<RegistryScreen> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(ctrl.text), child: const Text('Применить')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+            child: const Text('Применить'),
+          ),
         ],
       ),
     );
@@ -398,7 +576,11 @@ class _RegistryScreenState extends State<RegistryScreen> {
     return result;
   }
 
-  Future<void> _runBulk(String okMessage, Future<void> Function(AppController controller, List<DocumentView> docs) action) async {
+  Future<void> _runBulk(
+    String okMessage,
+    Future<void> Function(AppController controller, List<DocumentView> docs)
+    action,
+  ) async {
     final controller = AppScope.read(context);
     final docs = _selectedViews;
     if (docs.isEmpty) return;
@@ -410,18 +592,27 @@ class _RegistryScreenState extends State<RegistryScreen> {
         showSnack(context, okMessage);
       }
     } catch (e) {
-      if (mounted) showSnack(context, 'Массовая операция не выполнена: $e', error: true);
+      if (mounted)
+        showSnack(context, 'Массовая операция не выполнена: $e', error: true);
     }
   }
 
-  List<DocumentView> get _selectedViews => _results.where((v) => _selected.contains(v.id)).toList();
+  List<DocumentView> get _selectedViews =>
+      _results.where((v) => _selected.contains(v.id)).toList();
 
   Future<void> _bulkAddTag() async {
-    final name = await _promptText(title: 'Добавить тег', label: 'Название тега', hint: 'например, срочно');
+    final name = await _promptText(
+      title: 'Добавить тег',
+      label: 'Название тега',
+      hint: 'например, срочно',
+    );
     if (name == null || name.trim().isEmpty || !mounted) return;
     final tag = name.trim();
     final count = _selected.length;
-    await _runBulk('Тег «$tag» добавлен · документов: $count', (controller, docs) async {
+    await _runBulk('Тег «$tag» добавлен · документов: $count', (
+      controller,
+      docs,
+    ) async {
       for (final v in docs) {
         final names = {...v.tags.map((t) => t.name), tag};
         await controller.repo.setDocumentTags(v.id, names);
@@ -447,14 +638,23 @@ class _RegistryScreenState extends State<RegistryScreen> {
           for (final t in sorted)
             SimpleDialogOption(
               onPressed: () => Navigator.pop(ctx, t),
-              child: Row(children: [const Icon(Icons.sell_outlined, size: 16), const SizedBox(width: 8), Text('#$t')]),
+              child: Row(
+                children: [
+                  const Icon(Icons.sell_outlined, size: 16),
+                  const SizedBox(width: 8),
+                  Text('#$t'),
+                ],
+              ),
             ),
         ],
       ),
     );
     if (picked == null || !mounted) return;
     final count = _selected.length;
-    await _runBulk('Тег «$picked» удалён · документов: $count', (controller, docs) async {
+    await _runBulk('Тег «$picked» удалён · документов: $count', (
+      controller,
+      docs,
+    ) async {
       for (final v in docs) {
         if (!v.tags.any((t) => t.name == picked)) continue;
         final names = v.tags.map((t) => t.name).where((n) => n != picked);
@@ -464,15 +664,24 @@ class _RegistryScreenState extends State<RegistryScreen> {
   }
 
   Future<void> _bulkCategory() async {
-    final value = await _promptText(title: 'Сменить категорию', label: 'Категория', hint: 'Оставьте пустым, чтобы снять категорию');
+    final value = await _promptText(
+      title: 'Сменить категорию',
+      label: 'Категория',
+      hint: 'Оставьте пустым, чтобы снять категорию',
+    );
     if (value == null || !mounted) return;
     final category = value.trim();
     final count = _selected.length;
     await _runBulk(
-      category.isEmpty ? 'Категория снята · документов: $count' : 'Категория «$category» установлена · документов: $count',
+      category.isEmpty
+          ? 'Категория снята · документов: $count'
+          : 'Категория «$category» установлена · документов: $count',
       (controller, docs) async {
         for (final v in docs) {
-          await controller.repo.updateDocument(v.id, controller.repo.draftFromView(v).copyWith(category: category));
+          await controller.repo.updateDocument(
+            v.id,
+            controller.repo.draftFromView(v).copyWith(category: category),
+          );
         }
       },
     );
@@ -490,7 +699,18 @@ class _RegistryScreenState extends State<RegistryScreen> {
           for (final w in workspaces)
             SimpleDialogOption(
               onPressed: () => Navigator.pop(ctx, w.id),
-              child: Row(children: [Icon(w.isPrivate == 1 ? Icons.lock_outline_rounded : Icons.folder_outlined, size: 17), const SizedBox(width: 8), Text(w.name)]),
+              child: Row(
+                children: [
+                  Icon(
+                    w.isPrivate == 1
+                        ? Icons.lock_outline_rounded
+                        : Icons.folder_outlined,
+                    size: 17,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(w.name),
+                ],
+              ),
             ),
         ],
       ),
@@ -498,45 +718,84 @@ class _RegistryScreenState extends State<RegistryScreen> {
     if (picked == null || !mounted) return;
     final ws = workspaces.firstWhere((w) => w.id == picked);
     final count = _selected.length;
-    await _runBulk('Документов перенесено в «${ws.name}»: $count', (controller, docs) async {
+    await _runBulk('Документов перенесено в «${ws.name}»: $count', (
+      controller,
+      docs,
+    ) async {
       for (final v in docs) {
-        await controller.repo.updateDocument(v.id, controller.repo.draftFromView(v).copyWith(workspaceId: picked));
+        await controller.repo.updateDocument(
+          v.id,
+          controller.repo.draftFromView(v).copyWith(workspaceId: picked),
+        );
       }
     });
   }
 
   Future<void> _bulkOwner() async {
-    final value = await _promptText(title: 'Назначить ответственного', label: 'Владелец / ответственный', hint: 'Оставьте пустым, чтобы снять ответственного');
+    final value = await _promptText(
+      title: 'Назначить ответственного',
+      label: 'Владелец / ответственный',
+      hint: 'Оставьте пустым, чтобы снять ответственного',
+    );
     if (value == null || !mounted) return;
     final owner = value.trim();
     final count = _selected.length;
-    await _runBulk('Ответственный обновлён · документов: $count', (controller, docs) async {
+    await _runBulk('Ответственный обновлён · документов: $count', (
+      controller,
+      docs,
+    ) async {
       for (final v in docs) {
-        await controller.repo.updateDocument(v.id, controller.repo.draftFromView(v).copyWith(ownerName: owner));
+        await controller.repo.updateDocument(
+          v.id,
+          controller.repo.draftFromView(v).copyWith(ownerName: owner),
+        );
       }
     });
   }
 
   Future<void> _bulkBuffers() async {
-    final value = await _promptText(title: 'Задать буферы светофора', label: 'Пороги в днях через запятую', initial: '60, 30, 7, 1');
+    final value = await _promptText(
+      title: 'Задать буферы светофора',
+      label: 'Пороги в днях через запятую',
+      initial: '60, 30, 7, 1',
+    );
     if (value == null || !mounted) return;
-    final days = value.split(RegExp(r'[,\s;]+')).map((e) => int.tryParse(e.trim())).whereType<int>().where((e) => e > 0).toList()
-      ..sort((a, b) => b.compareTo(a));
+    final days =
+        value
+            .split(RegExp(r'[,\s;]+'))
+            .map((e) => int.tryParse(e.trim()))
+            .whereType<int>()
+            .where((e) => e > 0)
+            .toList()
+          ..sort((a, b) => b.compareTo(a));
     if (days.isEmpty) {
-      showSnack(context, 'Укажите хотя бы одно положительное число дней.', error: true);
+      showSnack(
+        context,
+        'Укажите хотя бы одно положительное число дней.',
+        error: true,
+      );
       return;
     }
     final count = _selected.length;
-    await _runBulk('Буферы ${days.join(', ')} установлены · документов: $count', (controller, docs) async {
-      for (final v in docs) {
-        await controller.repo.updateDocument(v.id, controller.repo.draftFromView(v).copyWith(bufferDays: days));
-      }
-    });
+    await _runBulk(
+      'Буферы ${days.join(', ')} установлены · документов: $count',
+      (controller, docs) async {
+        for (final v in docs) {
+          await controller.repo.updateDocument(
+            v.id,
+            controller.repo.draftFromView(v).copyWith(bufferDays: days),
+          );
+        }
+      },
+    );
   }
 
   Future<void> _bulkArchive() async {
     final count = _selected.length;
-    await _runBulk('Документов перемещено в архив: $count', (controller, docs) async {
+    await _runBulk('Документов перемещено в архив: $count', (
+      controller,
+      docs,
+    ) async {
       for (final v in docs) {
         await controller.repo.archiveDocument(v.id);
       }
@@ -548,12 +807,16 @@ class _RegistryScreenState extends State<RegistryScreen> {
     final ok = await confirmAction(
       context,
       title: 'Удалить документы в корзину?',
-      message: 'Выбрано документов: $count. Они будут доступны для восстановления в корзине в течение ${TrashPolicy.retentionDays} дней.',
+      message:
+          'Выбрано документов: $count. Они будут доступны для восстановления в корзине в течение ${TrashPolicy.retentionDays} дней.',
       confirmLabel: 'В корзину',
       destructive: true,
     );
     if (!ok || !mounted) return;
-    await _runBulk('Документов перемещено в корзину: $count', (controller, docs) async {
+    await _runBulk('Документов перемещено в корзину: $count', (
+      controller,
+      docs,
+    ) async {
       for (final v in docs) {
         await controller.repo.softDeleteDocument(v.id);
       }
@@ -572,8 +835,10 @@ class _RegistryScreenState extends State<RegistryScreen> {
             title: v.title,
             subtitle: [
               v.docTypeRu,
-              if ((v.doc.docNumber ?? '').trim().isNotEmpty) '№ ${v.doc.docNumber!.trim()}',
-              if ((v.doc.ownerName ?? '').trim().isNotEmpty) v.doc.ownerName!.trim(),
+              if ((v.doc.docNumber ?? '').trim().isNotEmpty)
+                '№ ${v.doc.docNumber!.trim()}',
+              if ((v.doc.ownerName ?? '').trim().isNotEmpty)
+                v.doc.ownerName!.trim(),
             ].join(' · '),
             deadline: v.effectiveDueDate,
             storageLocation: (v.doc.physicalLocation ?? '').trim(),
@@ -586,9 +851,15 @@ class _RegistryScreenState extends State<RegistryScreen> {
         mimeType: 'application/pdf',
         dialogTitle: 'Сохранить QR-ярлыки',
       );
-      if (ok && mounted) showSnack(context, 'QR-ярлыки сформированы: ${docs.length}.');
+      if (ok && mounted)
+        showSnack(context, 'QR-ярлыки сформированы: ${docs.length}.');
     } catch (e) {
-      if (mounted) showSnack(context, 'Не удалось сформировать QR-ярлыки: $e', error: true);
+      if (mounted)
+        showSnack(
+          context,
+          'Не удалось сформировать QR-ярлыки: $e',
+          error: true,
+        );
     }
   }
 
@@ -598,7 +869,11 @@ class _RegistryScreenState extends State<RegistryScreen> {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => BundleExportDialog(docs: docs, redactions: const {}, initialMode: 'pdf'),
+      builder: (_) => BundleExportDialog(
+        docs: docs,
+        redactions: const {},
+        initialMode: 'pdf',
+      ),
     );
   }
 
@@ -609,27 +884,29 @@ class _RegistryScreenState extends State<RegistryScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
           Widget tile(String key, String label) => CheckboxListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                value: temp.contains(key),
-                title: Text(label),
-                onChanged: (v) {
-                  setDialogState(() {
-                    if (v == true) {
-                      temp.add(key);
-                    } else {
-                      temp.remove(key);
-                    }
-                  });
-                },
-              );
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: temp.contains(key),
+            title: Text(label),
+            onChanged: (v) {
+              setDialogState(() {
+                if (v == true) {
+                  temp.add(key);
+                } else {
+                  temp.remove(key);
+                }
+              });
+            },
+          );
           return AlertDialog(
             title: const Text('Колонки таблицы'),
             content: SizedBox(
               width: 340,
               height: 460,
-              child: ListView(children: [for (final c in _allColumns) tile(c.key, c.label)]),
+              child: ListView(
+                children: [for (final c in _allColumns) tile(c.key, c.label)],
+              ),
             ),
             actions: [
               TextButton(
@@ -640,9 +917,14 @@ class _RegistryScreenState extends State<RegistryScreen> {
                 }),
                 child: const Text('По умолчанию'),
               ),
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Отмена'),
+              ),
               FilledButton(
-                onPressed: temp.isEmpty ? null : () => Navigator.pop(ctx, Set<String>.from(temp)),
+                onPressed: temp.isEmpty
+                    ? null
+                    : () => Navigator.pop(ctx, Set<String>.from(temp)),
                 child: const Text('Применить'),
               ),
             ],
@@ -653,7 +935,10 @@ class _RegistryScreenState extends State<RegistryScreen> {
     if (result == null || result.isEmpty || !mounted) return;
     setState(() => _columns = result);
     final controller = AppScope.read(context);
-    final ordered = _allColumns.where((c) => result.contains(c.key)).map((c) => c.key).toList();
+    final ordered = _allColumns
+        .where((c) => result.contains(c.key))
+        .map((c) => c.key)
+        .toList();
     await controller.updateSettings((s) {
       s.registryColumns = ordered;
       s.registryGroupBy = _groupBy;
@@ -663,7 +948,10 @@ class _RegistryScreenState extends State<RegistryScreen> {
   Future<void> _setGroupBy(String next) async {
     setState(() => _groupBy = next);
     final controller = AppScope.read(context);
-    final ordered = _allColumns.where((c) => _columns.contains(c.key)).map((c) => c.key).toList();
+    final ordered = _allColumns
+        .where((c) => _columns.contains(c.key))
+        .map((c) => c.key)
+        .toList();
     await controller.updateSettings((s) {
       s.registryColumns = ordered;
       s.registryGroupBy = next;
@@ -677,7 +965,35 @@ class _RegistryScreenState extends State<RegistryScreen> {
   }
 
   void _setPreview(String? id) {
-    setState(() => _previewId = id);
+    if (id == null || MediaQuery.sizeOf(context).width >= 900) {
+      setState(() => _previewId = id);
+      return;
+    }
+    final views = AppScope.read(context).visibleViews;
+    final view = views
+        .where((v) => v.id == id)
+        .cast<DocumentView?>()
+        .firstWhere((_) => true, orElse: () => null);
+    if (view == null) return;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 680),
+      builder: (ctx) => SizedBox(
+        height: MediaQuery.sizeOf(ctx).height * 0.78,
+        child: SingleChildScrollView(
+          child: _PreviewPane(
+            view: view,
+            onClose: () => Navigator.of(ctx).pop(),
+            onOpen: () {
+              Navigator.of(ctx).pop();
+              _openDoc(view.id);
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   void _openDoc(String id) => context.go('/doc/$id');
@@ -686,190 +1002,321 @@ class _RegistryScreenState extends State<RegistryScreen> {
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
     final theme = Theme.of(context);
-    final views = controller.views.where((v) => !v.isInbox).toList();
-    final categories = {for (final v in views) if ((v.doc.category ?? '').trim().isNotEmpty) v.doc.category!.trim()}.toList()..sort();
-    final owners = {for (final v in views) if ((v.doc.ownerName ?? '').trim().isNotEmpty) v.doc.ownerName!.trim()}.toList()..sort();
-    final tagNames = <String>{for (final v in views) for (final t in v.tags) t.name}.toList()..sort();
-    final previewView = _previewId == null ? null : controller.views.where((v) => v.id == _previewId).cast<DocumentView?>().firstWhere((_) => true, orElse: () => null);
+    final views = controller.visibleViews.where((v) => !v.isInbox).toList();
+    final categories = {
+      for (final v in views)
+        if ((v.doc.category ?? '').trim().isNotEmpty) v.doc.category!.trim(),
+    }.toList()..sort();
+    final owners = {
+      for (final v in views)
+        if ((v.doc.ownerName ?? '').trim().isNotEmpty) v.doc.ownerName!.trim(),
+    }.toList()..sort();
+    final tagNames = <String>{
+      for (final v in views)
+        for (final t in v.tags) t.name,
+    }.toList()..sort();
+    final previewView = _previewId == null
+        ? null
+        : controller.visibleViews
+              .where((v) => v.id == _previewId)
+              .cast<DocumentView?>()
+              .firstWhere((_) => true, orElse: () => null);
 
     if (_presets.isEmpty && !_presetsRequested) {
       _presetsRequested = true;
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadPresets());
     }
 
-    return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= 900;
-      final withSidebar = constraints.maxWidth >= 1120;
-      final pad = wide ? 28.0 : 16.0;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 900;
+        final withSidebar = constraints.maxWidth >= 1120;
+        final pad = wide ? 28.0 : 16.0;
 
-      final toolbar = _buildFilterCard(
-        context,
-        controller: controller,
-        categories: categories,
-        owners: owners,
-        tagNames: tagNames,
-      );
-
-      final Widget docsBody;
-      if (_loading) {
-        docsBody = const Padding(padding: EdgeInsets.symmetric(vertical: 40), child: Center(child: CircularProgressIndicator()));
-      } else if (_results.isEmpty) {
-        docsBody = SectionCard(
-          child: EmptyState(
-            icon: Icons.inventory_2_outlined,
-            title: views.isEmpty ? 'Реестр пока пуст' : 'Ничего не найдено',
-            message: views.isEmpty
-                ? 'Создайте документ вручную или загрузите сканы во «Входящие» — DocRadar распознает реквизиты и сроки офлайн.'
-                : 'Попробуйте изменить запрос или сбросить часть фильтров.',
-            action: views.isEmpty
-                ? FilledButton.icon(onPressed: _newDocument, icon: const Icon(Icons.add_rounded, size: 18), label: const Text('Создать документ'))
-                : OutlinedButton.icon(
-                    onPressed: _resetFilters,
-                    icon: const Icon(Icons.filter_alt_off_rounded, size: 18),
-                    label: const Text('Сбросить фильтры'),
-                  ),
-          ),
+        final toolbar = _buildFilterCard(
+          context,
+          controller: controller,
+          categories: categories,
+          owners: owners,
+          tagNames: tagNames,
         );
-      } else if (_grid && wide) {
-        docsBody = LayoutBuilder(builder: (context, c) {
-          final cols = c.maxWidth >= 1200 ? 3 : 2;
-          final w = (c.maxWidth - (cols - 1) * 14) / cols;
-          return Wrap(
-            spacing: 14,
-            runSpacing: 14,
-            children: [
-              for (final v in _results)
-                SizedBox(
-                  width: w,
-                  child: _DocTile(
-                    view: v,
-                    selected: _selected.contains(v.id),
-                    onSelect: () => _toggleSelect(v.id),
-                    onPreview: () => _setPreview(v.id),
-                    onTap: () => _openDoc(v.id),
-                  ),
-                ),
-            ],
-          );
-        });
-      } else {
-        docsBody = _buildDocsList(context, wide: wide);
-      }
 
-      final bulkBar = _selected.isNotEmpty ? _buildBulkBar(context) : null;
-      final Widget mainColumn = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          PageHeader(
-            title: 'Реестр документов',
-            subtitle: 'Найдено: ${_results.length} из ${views.length} · всего в реестре ${views.length}',
-            actions: [
-              OutlinedButton.icon(onPressed: () => context.go('/inbox'), icon: const Icon(Icons.file_upload_outlined, size: 18), label: const Text('Импорт')),
-              PopupMenuButton<String>(
-                tooltip: 'Экспорт текущего списка',
-                onSelected: _exportResults,
-                itemBuilder: (ctx) => const [
-                  PopupMenuItem(value: 'xlsx', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.table_chart_outlined, size: 18), title: Text('Excel (.xlsx)'))),
-                  PopupMenuItem(value: 'pdf', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.picture_as_pdf_outlined, size: 18), title: Text('PDF-реестр'))),
-                  PopupMenuItem(value: 'ics', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.event_available_rounded, size: 18), title: Text('Календарь (.ics)'))),
-                ],
-                child: Container(
-                  height: 40,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), border: Border.all(color: theme.colorScheme.outlineVariant)),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    const Icon(Icons.ios_share_rounded, size: 17),
-                    const SizedBox(width: 6),
-                    Text('Экспорт', style: theme.textTheme.labelLarge),
-                  ]),
-                ),
-              ),
-              FilledButton.icon(onPressed: _newDocument, icon: const Icon(Icons.add_rounded, size: 18), label: const Text('Новый документ')),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(children: [
-            SegmentedButton<String>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: 'docs', icon: Icon(Icons.description_outlined, size: 17), label: Text('Документы')),
-                ButtonSegment(value: 'items', icon: Icon(Icons.checklist_rounded, size: 17), label: Text('Пункты предписаний')),
-              ],
-              selected: {_mode},
-              onSelectionChanged: (s) => setState(() => _mode = s.first),
+        final Widget docsBody;
+        if (_loading) {
+          docsBody = const Padding(
+            padding: EdgeInsets.symmetric(vertical: 40),
+            child: Center(child: CircularProgressIndicator()),
+          );
+        } else if (_results.isEmpty) {
+          docsBody = SectionCard(
+            child: EmptyState(
+              icon: Icons.inventory_2_outlined,
+              title: views.isEmpty ? 'Реестр пока пуст' : 'Ничего не найдено',
+              message: views.isEmpty
+                  ? 'Создайте документ вручную или загрузите сканы во «Входящие» — DocRadar распознает реквизиты и сроки офлайн.'
+                  : 'Попробуйте изменить запрос или сбросить часть фильтров.',
+              action: views.isEmpty
+                  ? FilledButton.icon(
+                      onPressed: _newDocument,
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('Создать документ'),
+                    )
+                  : OutlinedButton.icon(
+                      onPressed: _resetFilters,
+                      icon: const Icon(Icons.filter_alt_off_rounded, size: 18),
+                      label: const Text('Сбросить фильтры'),
+                    ),
             ),
-            const Spacer(),
-            if (_mode == 'docs' && wide)
-              IconButton.filledTonal(
-                tooltip: _grid ? 'Показать таблицей' : 'Показать плиткой',
-                onPressed: () => setState(() => _grid = !_grid),
-                icon: Icon(_grid ? Icons.table_rows_rounded : Icons.grid_view_rounded),
-              ),
-          ]),
-          const SizedBox(height: 12),
-          toolbar,
-          const SizedBox(height: 12),
-          if (bulkBar != null) ...[bulkBar, const SizedBox(height: 12)],
-          if (_mode == 'docs') ...[
-            if (withSidebar)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          );
+        } else if (_grid && wide) {
+          docsBody = LayoutBuilder(
+            builder: (context, c) {
+              final cols = c.maxWidth >= 1200 ? 3 : 2;
+              final w = (c.maxWidth - (cols - 1) * 14) / cols;
+              return Wrap(
+                spacing: 14,
+                runSpacing: 14,
                 children: [
-                  SizedBox(width: 216, child: _buildViewsPanel(context, presets: _presets)),
-                  const SizedBox(width: 16),
-                  Expanded(
+                  for (final v in _results)
+                    SizedBox(
+                      width: w,
+                      child: _DocTile(
+                        view: v,
+                        selected: _selected.contains(v.id),
+                        onSelect: () => _toggleSelect(v.id),
+                        onPreview: () => _setPreview(v.id),
+                        onTap: () => _openDoc(v.id),
+                        onTagTap: (tag) =>
+                            _update(_filter.copyWith(tagId: tag.name)),
+                      ),
+                    ),
+                ],
+              );
+            },
+          );
+        } else {
+          docsBody = _buildDocsList(context, wide: wide);
+        }
+
+        final bulkBar = _selected.isNotEmpty ? _buildBulkBar(context) : null;
+        final Widget mainColumn = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            PageHeader(
+              title: 'Реестр документов',
+              subtitle: 'Найдено: ${_results.length} из ${views.length}',
+              actions: [
+                OutlinedButton.icon(
+                  onPressed: () => context.go('/inbox'),
+                  icon: const Icon(Icons.file_upload_outlined, size: 18),
+                  label: const Text('Импорт'),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'Экспорт текущего списка',
+                  onSelected: _exportResults,
+                  itemBuilder: (ctx) => const [
+                    PopupMenuItem(
+                      value: 'xlsx',
+                      child: ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.table_chart_outlined, size: 18),
+                        title: Text('Excel (.xlsx)'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'pdf',
+                      child: ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.picture_as_pdf_outlined, size: 18),
+                        title: Text('PDF-реестр'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'ics',
+                      child: ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.event_available_rounded, size: 18),
+                        title: Text('Календарь (.ics)'),
+                      ),
+                    ),
+                  ],
+                  child: Container(
+                    height: 40,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: theme.colorScheme.outlineVariant,
+                      ),
+                    ),
                     child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Expanded(child: docsBody),
-                        if (previewView != null) ...[
-                          const SizedBox(width: 14),
-                          SizedBox(width: 340, child: _PreviewPane(view: previewView, onClose: () => _setPreview(null), onOpen: () => _openDoc(previewView.id))),
-                        ],
+                        const Icon(Icons.ios_share_rounded, size: 17),
+                        const SizedBox(width: 6),
+                        Text('Экспорт', style: theme.textTheme.labelLarge),
                       ],
                     ),
                   ),
-                ],
-              )
-            else ...[
-              if (_presets.isNotEmpty) ...[
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                ),
+                FilledButton.icon(
+                  onPressed: _newDocument,
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('Новый документ'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth < 560) {
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      ChoiceChip(
+                        selected: _mode == 'docs',
+                        onSelected: (_) => setState(() => _mode = 'docs'),
+                        avatar: const Icon(
+                          Icons.description_outlined,
+                          size: 16,
+                        ),
+                        label: const Text('Документы'),
+                      ),
+                      ChoiceChip(
+                        selected: _mode == 'items',
+                        onSelected: (_) => setState(() => _mode = 'items'),
+                        avatar: const Icon(Icons.checklist_rounded, size: 16),
+                        label: const Text('Пункты предписаний'),
+                      ),
+                    ],
+                  );
+                }
+                return Row(
                   children: [
-                    for (final p in _presets)
-                      InputChip(
-                        avatar: const Icon(Icons.bookmark_rounded, size: 15),
-                        label: Text(p.name),
-                        selected: _activeViewId == 'preset:${p.id}',
-                        onPressed: () => _applyPreset(p),
-                        deleteIcon: const Icon(Icons.close_rounded, size: 15),
-                        onDeleted: () => _deletePreset(p),
+                    SegmentedButton<String>(
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment(
+                          value: 'docs',
+                          icon: Icon(Icons.description_outlined, size: 17),
+                          label: Text('Документы'),
+                        ),
+                        ButtonSegment(
+                          value: 'items',
+                          icon: Icon(Icons.checklist_rounded, size: 17),
+                          label: Text('Пункты предписаний'),
+                        ),
+                      ],
+                      selected: {_mode},
+                      onSelectionChanged: (s) =>
+                          setState(() => _mode = s.first),
+                    ),
+                    const Spacer(),
+                    if (_mode == 'docs' && wide)
+                      IconButton.filledTonal(
+                        tooltip: _grid
+                            ? 'Показать таблицей'
+                            : 'Показать плиткой',
+                        onPressed: () => setState(() => _grid = !_grid),
+                        icon: Icon(
+                          _grid
+                              ? Icons.table_rows_rounded
+                              : Icons.grid_view_rounded,
+                        ),
                       ),
                   ],
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+            toolbar,
+            const SizedBox(height: 12),
+            if (bulkBar != null) ...[bulkBar, const SizedBox(height: 12)],
+            if (_mode == 'docs') ...[
+              if (withSidebar)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 216,
+                      child: _buildViewsPanel(context, presets: _presets),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: docsBody),
+                          if (previewView != null) ...[
+                            const SizedBox(width: 14),
+                            SizedBox(
+                              width: 340,
+                              child: _PreviewPane(
+                                view: previewView,
+                                onClose: () => _setPreview(null),
+                                onOpen: () => _openDoc(previewView.id),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                )
+              else ...[
+                if (_presets.isNotEmpty) ...[
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final p in _presets)
+                        InputChip(
+                          avatar: const Icon(Icons.bookmark_rounded, size: 15),
+                          label: Text(p.name),
+                          selected: _activeViewId == 'preset:${p.id}',
+                          onPressed: () => _applyPreset(p),
+                          deleteIcon: const Icon(Icons.close_rounded, size: 15),
+                          onDeleted: () => _deletePreset(p),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                docsBody,
+                if (previewView != null && wide) ...[
+                  const SizedBox(height: 12),
+                  _PreviewPane(
+                    view: previewView,
+                    onClose: () => _setPreview(null),
+                    onOpen: () => _openDoc(previewView.id),
+                  ),
+                ],
+              ],
+            ] else
+              _buildItemsList(context, views: views),
+            if (!wide && _results.isNotEmpty && _mode == 'docs') ...[
+              const SizedBox(height: 8),
+              Text(
+                'Подсказка: откройте карточку, чтобы изменить срок, вложения и статус.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
-                const SizedBox(height: 10),
-              ],
-              docsBody,
-              if (previewView != null && wide) ...[
-                const SizedBox(height: 12),
-                _PreviewPane(view: previewView, onClose: () => _setPreview(null), onOpen: () => _openDoc(previewView.id)),
-              ],
+              ),
             ],
-          ] else
-            _buildItemsList(context, views: views),
-          if (!wide && _results.isNotEmpty && _mode == 'docs') ...[
-            const SizedBox(height: 8),
-            Text('Подсказка: откройте карточку, чтобы изменить срок, вложения и статус.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
           ],
-        ],
-      );
+        );
 
-      return ListView(
-        padding: EdgeInsets.fromLTRB(pad, pad, pad, 32),
-        children: [mainColumn],
-      );
-    });
+        return ListView(
+          padding: EdgeInsets.fromLTRB(pad, pad, pad, 32),
+          children: [mainColumn],
+        );
+      },
+    );
   }
 
   Widget _buildFilterCard(
@@ -880,7 +1327,9 @@ class _RegistryScreenState extends State<RegistryScreen> {
     required List<String> tagNames,
   }) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
-    final effectiveTag = tagNames.contains(_filter.tagId) ? _filter.tagId : null;
+    final effectiveTag = tagNames.contains(_filter.tagId)
+        ? _filter.tagId
+        : null;
     if (_mode == 'items') {
       return SectionCard(
         padding: const EdgeInsets.all(14),
@@ -893,7 +1342,12 @@ class _RegistryScreenState extends State<RegistryScreen> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (final e in const {'open': 'Открытые', 'overdue': 'Просроченные', 'done': 'Исполненные', 'all': 'Все'}.entries)
+                for (final e in const {
+                  'open': 'Открытые',
+                  'overdue': 'Просроченные',
+                  'done': 'Исполненные',
+                  'all': 'Все',
+                }.entries)
                   ChoiceChip(
                     label: Text(e.value),
                     selected: _itemFilter == e.key,
@@ -925,26 +1379,48 @@ class _RegistryScreenState extends State<RegistryScreen> {
                   label: Text(s.shortLabelRu),
                 ),
               FilterChip(
-                selected: _filter.statuses.contains(TrafficStatus.done) || _filter.includeDone,
-                onSelected: (v) => _update(_filter.copyWith(
-                  includeDone: v,
-                  statuses: v ? {..._filter.statuses, TrafficStatus.done} : ({..._filter.statuses}..remove(TrafficStatus.done)),
-                )),
-                avatar: Icon(Icons.task_alt_rounded, size: 14, color: TrafficStatus.done.color),
+                selected:
+                    _filter.statuses.contains(TrafficStatus.done) ||
+                    _filter.includeDone,
+                onSelected: (v) => _update(
+                  _filter.copyWith(
+                    includeDone: v,
+                    statuses: v
+                        ? {..._filter.statuses, TrafficStatus.done}
+                        : ({..._filter.statuses}..remove(TrafficStatus.done)),
+                  ),
+                ),
+                avatar: Icon(
+                  Icons.task_alt_rounded,
+                  size: 14,
+                  color: TrafficStatus.done.color,
+                ),
                 label: const Text('Исполненные'),
               ),
               FilterChip(
-                selected: _filter.statuses.contains(TrafficStatus.archived) || _filter.includeArchived,
-                onSelected: (v) => _update(_filter.copyWith(
-                  includeArchived: v,
-                  statuses: v ? {..._filter.statuses, TrafficStatus.archived} : ({..._filter.statuses}..remove(TrafficStatus.archived)),
-                )),
-                avatar: Icon(Icons.archive_outlined, size: 14, color: TrafficStatus.archived.color),
+                selected:
+                    _filter.statuses.contains(TrafficStatus.archived) ||
+                    _filter.includeArchived,
+                onSelected: (v) => _update(
+                  _filter.copyWith(
+                    includeArchived: v,
+                    statuses: v
+                        ? {..._filter.statuses, TrafficStatus.archived}
+                        : ({..._filter.statuses}
+                            ..remove(TrafficStatus.archived)),
+                  ),
+                ),
+                avatar: Icon(
+                  Icons.archive_outlined,
+                  size: 14,
+                  color: TrafficStatus.archived.color,
+                ),
                 label: const Text('Архив'),
               ),
               FilterChip(
                 selected: _filter.onlyWithDeadline,
-                onSelected: (v) => _update(_filter.copyWith(onlyWithDeadline: v)),
+                onSelected: (v) =>
+                    _update(_filter.copyWith(onlyWithDeadline: v)),
                 avatar: const Icon(Icons.event_rounded, size: 14),
                 label: const Text('Только со сроком'),
               ),
@@ -966,43 +1442,87 @@ class _RegistryScreenState extends State<RegistryScreen> {
                 width: 200,
                 label: 'Тип документа',
                 value: _filter.docType,
-                items: docTypeOptions.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))).toList(),
+                items: docTypeOptions.entries
+                    .map(
+                      (e) => DropdownMenuItem(
+                        value: e.key,
+                        child: Text(e.value, overflow: TextOverflow.ellipsis),
+                      ),
+                    )
+                    .toList(),
                 onChanged: (v) => _update(_filter.copyWith(docType: v)),
               ),
               _FilterDropdown<String>(
                 width: 170,
                 label: 'Категория',
-                value: categories.contains(_filter.category) ? _filter.category : null,
-                items: [for (final c in categories) DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis))],
+                value: categories.contains(_filter.category)
+                    ? _filter.category
+                    : null,
+                items: [
+                  for (final c in categories)
+                    DropdownMenuItem(
+                      value: c,
+                      child: Text(c, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
                 onChanged: (v) => _update(_filter.copyWith(category: v)),
               ),
               _FilterDropdown<String>(
                 width: 170,
                 label: 'Рабочее пространство',
-                value: controller.workspaces.any((w) => w.id == _filter.workspaceId) ? _filter.workspaceId : null,
-                items: [for (final w in controller.workspaces) DropdownMenuItem(value: w.id, child: Text(w.name, overflow: TextOverflow.ellipsis))],
+                value:
+                    controller.workspaces.any(
+                      (w) => w.id == _filter.workspaceId,
+                    )
+                    ? _filter.workspaceId
+                    : null,
+                items: [
+                  for (final w in controller.workspaces)
+                    DropdownMenuItem(
+                      value: w.id,
+                      child: Text(w.name, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
                 onChanged: (v) => _update(_filter.copyWith(workspaceId: v)),
               ),
               _FilterDropdown<String>(
                 width: 160,
                 label: 'Владелец',
                 value: owners.contains(_filter.owner) ? _filter.owner : null,
-                items: [for (final o in owners) DropdownMenuItem(value: o, child: Text(o, overflow: TextOverflow.ellipsis))],
+                items: [
+                  for (final o in owners)
+                    DropdownMenuItem(
+                      value: o,
+                      child: Text(o, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
                 onChanged: (v) => _update(_filter.copyWith(owner: v)),
               ),
               _FilterDropdown<String>(
                 width: 160,
                 label: 'Тег',
                 value: effectiveTag,
-                items: [for (final t in tagNames) DropdownMenuItem(value: t, child: Text('#$t', overflow: TextOverflow.ellipsis))],
+                items: [
+                  for (final t in tagNames)
+                    DropdownMenuItem(
+                      value: t,
+                      child: Text('#$t', overflow: TextOverflow.ellipsis),
+                    ),
+                ],
                 onChanged: (v) => _update(_filter.copyWith(tagId: v)),
               ),
               _FilterDropdown<String>(
                 width: 160,
                 label: 'Сортировка',
                 value: _filter.sort,
-                items: _sortOptions.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
-                onChanged: (v) => _update(_filter.copyWith(sort: v ?? 'urgency')),
+                items: _sortOptions.entries
+                    .map(
+                      (e) =>
+                          DropdownMenuItem(value: e.key, child: Text(e.value)),
+                    )
+                    .toList(),
+                onChanged: (v) =>
+                    _update(_filter.copyWith(sort: v ?? 'urgency')),
               ),
               if (_mode == 'docs') ...[
                 _FilterDropdown<String>(
@@ -1010,7 +1530,14 @@ class _RegistryScreenState extends State<RegistryScreen> {
                   label: 'Группировка',
                   value: _groupBy,
                   alwaysNonNull: true,
-                  items: _groupOptions.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
+                  items: _groupOptions.entries
+                      .map(
+                        (e) => DropdownMenuItem(
+                          value: e.key,
+                          child: Text(e.value),
+                        ),
+                      )
+                      .toList(),
                   onChanged: (v) => _setGroupBy(v ?? 'none'),
                 ),
                 if (wide)
@@ -1050,47 +1577,79 @@ class _RegistryScreenState extends State<RegistryScreen> {
     );
   }
 
-  Widget _searchField() => Row(children: [
-        Expanded(
-          child: TextField(
-            controller: _search,
-            decoration: InputDecoration(
-              labelText: 'Поиск: текст, номер, орган, владелец, теги, OCR',
-              hintText: 'Операторы: status:overdue owner:Иванов tag:срочно due:<30d type:prescription noproof:',
-              prefixIcon: const Icon(Icons.search_rounded, size: 19),
-              suffixIcon: _search.text.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: 'Очистить',
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                      onPressed: () {
-                        _search.clear();
-                        _update(_filter.copyWith(query: ''));
-                      },
-                    ),
-            ),
-            onChanged: (v) => _update(_filter.copyWith(query: v)),
+  Widget _searchField() => Row(
+    children: [
+      Expanded(
+        child: TextField(
+          controller: _search,
+          decoration: InputDecoration(
+            labelText: 'Поиск: текст, номер, орган, владелец, теги, OCR',
+            hintText: 'Операторы: status:overdue owner:Иванов tag:срочно due:<30d type:prescription noproof:',
+            prefixIcon: const Icon(Icons.search_rounded, size: 19),
+            suffixIcon: _search.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Очистить',
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    onPressed: () {
+                      _cancelSearchDebounce();
+                      _search.clear();
+                      _update(_filter.copyWith(query: ''));
+                    },
+                  ),
           ),
+          onChanged: _onSearchChanged,
         ),
-      ]);
+      ),
+    ],
+  );
 
-  Widget _buildViewsPanel(BuildContext context, {required List<SavedPreset> presets}) {
+  Widget _buildViewsPanel(
+    BuildContext context, {
+    required List<SavedPreset> presets,
+  }) {
     final theme = Theme.of(context);
-    Widget item({required bool active, required IconData icon, required String label, required VoidCallback onTap, Widget? trailing}) {
+    Widget item({
+      required bool active,
+      required IconData icon,
+      required String label,
+      required VoidCallback onTap,
+      Widget? trailing,
+    }) {
       return Material(
-        color: active ? theme.colorScheme.primary.withValues(alpha: 0.1) : Colors.transparent,
+        color: active
+            ? theme.colorScheme.primary.withValues(alpha: 0.1)
+            : Colors.transparent,
         borderRadius: BorderRadius.circular(10),
         child: InkWell(
           borderRadius: BorderRadius.circular(10),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-            child: Row(children: [
-              Icon(icon, size: 17, color: active ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant),
-              const SizedBox(width: 8),
-              Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(fontWeight: active ? FontWeight.w700 : FontWeight.w500, color: active ? theme.colorScheme.primary : null))),
-              if (trailing != null) trailing,
-            ]),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 17,
+                  color: active
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      color: active ? theme.colorScheme.primary : null,
+                    ),
+                  ),
+                ),
+                if (trailing != null) trailing,
+              ],
+            ),
           ),
         ),
       );
@@ -1105,7 +1664,14 @@ class _RegistryScreenState extends State<RegistryScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-              child: Text('ПРЕДСТАВЛЕНИЯ', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontWeight: FontWeight.w800, letterSpacing: 0.7)),
+              child: Text(
+                'ПРЕДСТАВЛЕНИЯ',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.7,
+                ),
+              ),
             ),
             for (final v in _builtInViews)
               item(
@@ -1121,7 +1687,14 @@ class _RegistryScreenState extends State<RegistryScreen> {
               const Divider(height: 18),
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-                child: Text('СОХРАНЁННЫЕ', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontWeight: FontWeight.w800, letterSpacing: 0.7)),
+                child: Text(
+                  'СОХРАНЁННЫЕ',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.7,
+                  ),
+                ),
               ),
               for (final p in presets)
                 item(
@@ -1132,7 +1705,14 @@ class _RegistryScreenState extends State<RegistryScreen> {
                   trailing: InkWell(
                     borderRadius: BorderRadius.circular(6),
                     onTap: () => _deletePreset(p),
-                    child: Padding(padding: const EdgeInsets.all(3), child: Icon(Icons.close_rounded, size: 15, color: theme.colorScheme.onSurfaceVariant)),
+                    child: Padding(
+                      padding: const EdgeInsets.all(3),
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 15,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                   ),
                 ),
             ],
@@ -1158,7 +1738,9 @@ class _RegistryScreenState extends State<RegistryScreen> {
       decoration: BoxDecoration(
         color: theme.colorScheme.primary.withValues(alpha: 0.09),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: theme.colorScheme.primary.withValues(alpha: 0.3)),
+        border: Border.all(
+          color: theme.colorScheme.primary.withValues(alpha: 0.3),
+        ),
       ),
       child: Wrap(
         spacing: 6,
@@ -1167,25 +1749,82 @@ class _RegistryScreenState extends State<RegistryScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Text('Выбрано: $count', style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800, color: theme.colorScheme.primary)),
+            child: Text(
+              'Выбрано: $count',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: theme.colorScheme.primary,
+              ),
+            ),
           ),
-          TextButton(onPressed: () => setState(() => _selected.isEmpty ? _selected.addAll(_results.map((v) => v.id)) : _selected.clear()), child: Text(_selected.length == allCount ? 'Снять выделение' : 'Выбрать все')),
-          FilledButton.tonalIcon(onPressed: _bulkBundle, icon: const Icon(Icons.folder_zip_outlined, size: 17), label: const Text('Экспорт пакета')),
-          OutlinedButton.icon(onPressed: _bulkQrLabels, icon: const Icon(Icons.qr_code_2_rounded, size: 16), label: const Text('QR-ярлыки')),
-          OutlinedButton.icon(onPressed: _bulkAddTag, icon: const Icon(Icons.sell_outlined, size: 16), label: const Text('Добавить тег')),
-          OutlinedButton.icon(onPressed: _bulkRemoveTag, icon: const Icon(Icons.remove_circle_outline_rounded, size: 16), label: const Text('Удалить тег')),
-          OutlinedButton.icon(onPressed: _bulkCategory, icon: const Icon(Icons.label_outline_rounded, size: 16), label: const Text('Категория')),
-          OutlinedButton.icon(onPressed: _bulkWorkspace, icon: const Icon(Icons.drive_file_move_outline, size: 16), label: const Text('Пространство')),
-          OutlinedButton.icon(onPressed: _bulkOwner, icon: const Icon(Icons.person_outline_rounded, size: 16), label: const Text('Ответственный')),
-          OutlinedButton.icon(onPressed: _bulkBuffers, icon: const Icon(Icons.tune_rounded, size: 16), label: const Text('Буферы')),
-          OutlinedButton.icon(onPressed: _bulkArchive, icon: const Icon(Icons.archive_outlined, size: 16), label: const Text('В архив')),
+          TextButton(
+            onPressed: () => setState(
+              () => _selected.isEmpty
+                  ? _selected.addAll(_results.map((v) => v.id))
+                  : _selected.clear(),
+            ),
+            child: Text(
+              _selected.length == allCount ? 'Снять выделение' : 'Выбрать все',
+            ),
+          ),
+          FilledButton.tonalIcon(
+            onPressed: _bulkBundle,
+            icon: const Icon(Icons.folder_zip_outlined, size: 17),
+            label: const Text('Экспорт пакета'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _bulkQrLabels,
+            icon: const Icon(Icons.qr_code_2_rounded, size: 16),
+            label: const Text('QR-ярлыки'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _bulkAddTag,
+            icon: const Icon(Icons.sell_outlined, size: 16),
+            label: const Text('Добавить тег'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _bulkRemoveTag,
+            icon: const Icon(Icons.remove_circle_outline_rounded, size: 16),
+            label: const Text('Удалить тег'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _bulkCategory,
+            icon: const Icon(Icons.label_outline_rounded, size: 16),
+            label: const Text('Категория'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _bulkWorkspace,
+            icon: const Icon(Icons.drive_file_move_outline, size: 16),
+            label: const Text('Пространство'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _bulkOwner,
+            icon: const Icon(Icons.person_outline_rounded, size: 16),
+            label: const Text('Ответственный'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _bulkBuffers,
+            icon: const Icon(Icons.tune_rounded, size: 16),
+            label: const Text('Буферы'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _bulkArchive,
+            icon: const Icon(Icons.archive_outlined, size: 16),
+            label: const Text('В архив'),
+          ),
           OutlinedButton.icon(
             onPressed: _bulkTrash,
-            style: OutlinedButton.styleFrom(foregroundColor: theme.colorScheme.error),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: theme.colorScheme.error,
+            ),
             icon: const Icon(Icons.delete_outline_rounded, size: 16),
             label: const Text('В корзину'),
           ),
-          IconButton(tooltip: 'Снять выделение', onPressed: () => setState(_selected.clear), icon: const Icon(Icons.close_rounded, size: 18)),
+          IconButton(
+            tooltip: 'Снять выделение',
+            onPressed: () => setState(_selected.clear),
+            icon: const Icon(Icons.close_rounded, size: 18),
+          ),
         ],
       ),
     );
@@ -1210,6 +1849,7 @@ class _RegistryScreenState extends State<RegistryScreen> {
                 onSelect: () => _toggleSelect(_results[i].id),
                 onPreview: () => _setPreview(_results[i].id),
                 onTap: () => _openDoc(_results[i].id),
+                onTagTap: (tag) => _update(_filter.copyWith(tagId: tag.name)),
               ),
               if (i < _results.length - 1) const Divider(height: 1),
             ],
@@ -1218,10 +1858,12 @@ class _RegistryScreenState extends State<RegistryScreen> {
       );
     }
     final cols = _allColumns.where((c) => _columns.contains(c.key)).toList();
-    final tableWidth = 44 + 44 + cols.fold<double>(0, (s, c) => s + c.width) + 16;
+    final tableWidth =
+        44 + 44 + cols.fold<double>(0, (s, c) => s + c.width) + 16;
     final groups = _groupRows(_results);
     final theme = Theme.of(context);
-    final allSelected = _results.isNotEmpty && _results.every((v) => _selected.contains(v.id));
+    final allSelected =
+        _results.isNotEmpty && _results.every((v) => _selected.contains(v.id));
     final someSelected = _selected.isNotEmpty && !allSelected;
 
     return Card(
@@ -1236,48 +1878,83 @@ class _RegistryScreenState extends State<RegistryScreen> {
               Container(
                 height: 38,
                 color: theme.colorScheme.surfaceContainerHigh,
-                child: Row(children: [
-                  SizedBox(
-                    width: 44,
-                    child: Checkbox(
-                      value: allSelected ? true : (someSelected ? null : false),
-                      tristate: true,
-                      onChanged: (_) => setState(() {
-                        if (allSelected) {
-                          _selected.removeAll(_results.map((v) => v.id));
-                        } else {
-                          _selected.addAll(_results.map((v) => v.id));
-                        }
-                      }),
-                    ),
-                  ),
-                  const SizedBox(width: 44),
-                  for (final c in cols)
+                child: Row(
+                  children: [
                     SizedBox(
-                      width: c.width,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(c.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w800, color: theme.colorScheme.onSurfaceVariant, letterSpacing: 0.3)),
-                        ),
+                      width: 44,
+                      child: Checkbox(
+                        value: allSelected
+                            ? true
+                            : (someSelected ? null : false),
+                        tristate: true,
+                        onChanged: (_) => setState(() {
+                          if (allSelected) {
+                            _selected.removeAll(_results.map((v) => v.id));
+                          } else {
+                            _selected.addAll(_results.map((v) => v.id));
+                          }
+                        }),
                       ),
                     ),
-                ]),
+                    const SizedBox(width: 44),
+                    for (final c in cols)
+                      SizedBox(
+                        width: c.width,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              c.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: theme.colorScheme.onSurfaceVariant,
+                                letterSpacing: 0.3,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
               const Divider(height: 1),
               for (final g in groups) ...[
                 if (g.title != null)
                   Container(
                     padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-                    color: (g.color ?? theme.colorScheme.primary).withValues(alpha: 0.07),
-                    child: Row(children: [
-                      Container(width: 3, height: 16, decoration: BoxDecoration(color: g.color ?? theme.colorScheme.primary, borderRadius: BorderRadius.circular(2))),
-                      const SizedBox(width: 8),
-                      Text(g.title!, style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800, color: g.color ?? theme.colorScheme.primary)),
-                      const SizedBox(width: 8),
-                      Text('· ${g.rows.length}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-                    ]),
+                    color: (g.color ?? theme.colorScheme.primary).withValues(
+                      alpha: 0.07,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 3,
+                          height: 16,
+                          decoration: BoxDecoration(
+                            color: g.color ?? theme.colorScheme.primary,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          g.title!,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: g.color ?? theme.colorScheme.primary,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '· ${g.rows.length}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 for (final v in g.rows) _buildTableRow(context, v, cols),
               ],
@@ -1288,43 +1965,73 @@ class _RegistryScreenState extends State<RegistryScreen> {
     );
   }
 
-  Widget _buildTableRow(BuildContext context, DocumentView v, List<_ColDef> cols) {
+  Widget _buildTableRow(
+    BuildContext context,
+    DocumentView v,
+    List<_ColDef> cols,
+  ) {
     final theme = Theme.of(context);
     final selected = _selected.contains(v.id);
     final previewing = _previewId == v.id;
     return Material(
-      color: selected ? theme.colorScheme.primary.withValues(alpha: 0.06) : (previewing ? theme.colorScheme.secondaryContainer.withValues(alpha: 0.4) : Colors.transparent),
+      color: selected
+          ? theme.colorScheme.primary.withValues(alpha: 0.06)
+          : (previewing
+                ? theme.colorScheme.secondaryContainer.withValues(alpha: 0.4)
+                : Colors.transparent),
       child: InkWell(
         onTap: () => _openDoc(v.id),
         child: Container(
           height: 50,
-          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5), width: 0.5))),
-          child: Row(children: [
-            SizedBox(
-              width: 44,
-              child: Checkbox(
-                value: selected,
-                onChanged: (_) => _toggleSelect(v.id),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+                width: 0.5,
               ),
             ),
-            SizedBox(
-              width: 44,
-              child: IconButton(
-                tooltip: previewing ? 'Закрыть предпросмотр' : 'Предпросмотр и OCR',
-                visualDensity: VisualDensity.compact,
-                onPressed: () => _setPreview(previewing ? null : v.id),
-                icon: Icon(previewing ? Icons.visibility_rounded : Icons.visibility_outlined, size: 18, color: previewing ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant),
-              ),
-            ),
-            for (final c in cols)
+          ),
+          child: Row(
+            children: [
               SizedBox(
-                width: c.width,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Align(alignment: Alignment.centerLeft, child: _cellContent(context, c.key, v)),
+                width: 44,
+                child: Checkbox(
+                  value: selected,
+                  onChanged: (_) => _toggleSelect(v.id),
                 ),
               ),
-          ]),
+              SizedBox(
+                width: 44,
+                child: IconButton(
+                  tooltip: previewing
+                      ? 'Закрыть предпросмотр'
+                      : 'Предпросмотр и OCR',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _setPreview(previewing ? null : v.id),
+                  icon: Icon(
+                    previewing
+                        ? Icons.visibility_rounded
+                        : Icons.visibility_outlined,
+                    size: 18,
+                    color: previewing
+                        ? theme.colorScheme.primary
+                        : theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              for (final c in cols)
+                SizedBox(
+                  width: c.width,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: _cellContent(context, c.key, v),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -1332,21 +2039,43 @@ class _RegistryScreenState extends State<RegistryScreen> {
 
   Widget _cellContent(BuildContext context, String key, DocumentView v) {
     final theme = Theme.of(context);
-    TextStyle? small({Color? color, FontWeight? weight}) => theme.textTheme.bodySmall?.copyWith(color: color ?? theme.colorScheme.onSurface, fontWeight: weight, fontSize: 12.5);
-    Widget text(String s, {Color? color, FontWeight? weight}) => Text(s.isEmpty ? '—' : s, maxLines: 1, overflow: TextOverflow.ellipsis, style: small(color: s.isEmpty ? theme.colorScheme.onSurfaceVariant : color, weight: weight));
+    TextStyle? small({Color? color, FontWeight? weight}) =>
+        theme.textTheme.bodySmall?.copyWith(
+          color: color ?? theme.colorScheme.onSurface,
+          fontWeight: weight,
+          fontSize: 12.5,
+        );
+    Widget text(String s, {Color? color, FontWeight? weight}) => Text(
+      s.isEmpty ? '—' : s,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: small(
+        color: s.isEmpty ? theme.colorScheme.onSurfaceVariant : color,
+        weight: weight,
+      ),
+    );
     switch (key) {
       case 'status':
         return StatusPill(status: v.status, compact: true);
       case 'daysLeft':
         final due = v.effectiveDueDate;
-        if (due == null || v.traffic.perpetual || !v.status.isActive) return text('—');
+        if (due == null || v.traffic.perpetual || !v.status.isActive)
+          return text('—');
         final d = v.daysLeft;
-        final label = d < 0 ? 'просрочено' : (d == 0 ? 'сегодня' : '$d ${pluralRu(d, 'день', 'дня', 'дней')}');
+        final label = d < 0
+            ? 'просрочено'
+            : (d == 0 ? 'сегодня' : '$d ${pluralRu(d, 'день', 'дня', 'дней')}');
         return text(label, color: v.status.color, weight: FontWeight.w700);
       case 'window':
         final s = v.traffic.submitByDate;
         if (s == null || !v.status.isActive) return text('—');
-        return text('до ${formatDate(s)}', color: v.traffic.submissionWindowTriggered ? DocRadarColors.trafficWarning : null, weight: v.traffic.submissionWindowTriggered ? FontWeight.w700 : null);
+        return text(
+          'до ${formatDate(s)}',
+          color: v.traffic.submissionWindowTriggered
+              ? DocRadarColors.trafficWarning
+              : null,
+          weight: v.traffic.submissionWindowTriggered ? FontWeight.w700 : null,
+        );
       case 'type':
         return text(v.docTypeRu);
       case 'title':
@@ -1354,9 +2083,23 @@ class _RegistryScreenState extends State<RegistryScreen> {
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(v.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+            Text(
+              v.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
             if (v.tags.isNotEmpty)
-              Text(v.tags.take(3).map((t) => '#${t.name}').join(' '), maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall?.copyWith(fontSize: 10.5, color: theme.colorScheme.onSurfaceVariant)),
+              Wrap(
+                spacing: 4,
+                runSpacing: 2,
+                children: [
+                  for (final t in v.tags.take(3))
+                    TagChip(name: t.name, colorHex: t.colorHex, compact: true),
+                ],
+              ),
           ],
         );
       case 'number':
@@ -1375,30 +2118,43 @@ class _RegistryScreenState extends State<RegistryScreen> {
       case 'location':
         return text((v.doc.physicalLocation ?? '').trim());
       case 'cost':
-        return v.doc.estimatedCost == null ? text('') : text(formatMoney(v.doc.estimatedCost), weight: FontWeight.w600);
+        return v.doc.estimatedCost == null
+            ? text('')
+            : text(formatMoney(v.doc.estimatedCost), weight: FontWeight.w600);
       case 'tags':
         if (v.tags.isEmpty) return text('');
         return Wrap(
           spacing: 4,
+          runSpacing: 2,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             for (final t in v.tags.take(2))
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: BoxDecoration(color: theme.colorScheme.primary.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(6)),
-                child: Text('#${t.name}', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall?.copyWith(fontSize: 10.5, color: theme.colorScheme.primary, fontWeight: FontWeight.w600)),
-              ),
+              TagChip(name: t.name, colorHex: t.colorHex, compact: true),
             if (v.tags.length > 2)
-              Text('+${v.tags.length - 2}', style: theme.textTheme.labelSmall?.copyWith(fontSize: 10.5, color: theme.colorScheme.onSurfaceVariant)),
+              Text(
+                '+${v.tags.length - 2}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 10.5,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
           ],
         );
       case 'files':
         final n = v.attachments.where((a) => a.isDeleted == 0).length;
         if (n == 0) return text('—');
-        return Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.attach_file_rounded, size: 13, color: theme.colorScheme.onSurfaceVariant),
-          const SizedBox(width: 2),
-          Text('$n', style: small(weight: FontWeight.w700)),
-        ]);
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.attach_file_rounded,
+              size: 13,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 2),
+            Text('$n', style: small(weight: FontWeight.w700)),
+          ],
+        );
       default:
         return const SizedBox.shrink();
     }
@@ -1434,21 +2190,28 @@ class _RegistryScreenState extends State<RegistryScreen> {
     }
     if (_groupBy == 'status') {
       order.sort((a, b) {
-        int idx(String label) => TrafficStatus.values.indexWhere((s) => s.labelRu == label);
+        int idx(String label) =>
+            TrafficStatus.values.indexWhere((s) => s.labelRu == label);
         final ia = idx(a), ib = idx(b);
         return (ia < 0 ? 99 : ia).compareTo(ib < 0 ? 99 : ib);
       });
     } else {
       order.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     }
-    return [for (final k in order) _RowGroup(title: k, color: colors[k], rows: map[k]!)];
+    return [
+      for (final k in order)
+        _RowGroup(title: k, color: colors[k], rows: map[k]!),
+    ];
   }
 
   // ---------------------------------------------------------------------------
   // Action items mode
   // ---------------------------------------------------------------------------
 
-  Widget _buildItemsList(BuildContext context, {required List<DocumentView> views}) {
+  Widget _buildItemsList(
+    BuildContext context, {
+    required List<DocumentView> views,
+  }) {
     final theme = Theme.of(context);
     final today = AppScope.of(context).repo.today;
     final q = _filter.query.trim().toLowerCase().replaceAll('ё', 'е');
@@ -1457,7 +2220,8 @@ class _RegistryScreenState extends State<RegistryScreen> {
       for (final a in v.actionItems.where((a) => a.isDeleted == 0)) {
         final due = msToDate(a.dueDate);
         final done = a.status == 'done';
-        final overdue = !done && due != null && calendarDaysBetween(today, due) < 0;
+        final overdue =
+            !done && due != null && calendarDaysBetween(today, due) < 0;
         switch (_itemFilter) {
           case 'open':
             if (done) continue;
@@ -1467,7 +2231,10 @@ class _RegistryScreenState extends State<RegistryScreen> {
             if (!done) continue;
         }
         if (q.isNotEmpty) {
-          final hay = '${a.description} ${a.itemNumber ?? ''} ${a.assignee ?? ''} ${v.title} ${v.doc.docNumber ?? ''}'.toLowerCase().replaceAll('ё', 'е');
+          final hay =
+              '${a.description} ${a.itemNumber ?? ''} ${a.assignee ?? ''} ${v.title} ${v.doc.docNumber ?? ''}'
+                  .toLowerCase()
+                  .replaceAll('ё', 'е');
           if (!hay.contains(q)) continue;
         }
         rows.add((view: v, item: a));
@@ -1484,7 +2251,11 @@ class _RegistryScreenState extends State<RegistryScreen> {
           icon: Icons.checklist_rounded,
           title: 'Пунктов не найдено',
           message: 'Пункты предписаний появляются здесь, когда вы добавите их в карточку предписания (вкладка «Пункты»).',
-          action: OutlinedButton.icon(onPressed: () => setState(() => _mode = 'docs'), icon: const Icon(Icons.description_outlined, size: 18), label: const Text('К списку документов')),
+          action: OutlinedButton.icon(
+            onPressed: () => setState(() => _mode = 'docs'),
+            icon: const Icon(Icons.description_outlined, size: 18),
+            label: const Text('К списку документов'),
+          ),
         ),
       );
     }
@@ -1503,7 +2274,12 @@ class _RegistryScreenState extends State<RegistryScreen> {
           ],
           Padding(
             padding: const EdgeInsets.all(10),
-            child: Text('Всего пунктов: ${rows.length} · всего предписаний с пунктами: ${rows.map((r) => r.view.id).toSet().length}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            child: Text(
+              'Всего пунктов: ${rows.length} · всего предписаний с пунктами: ${rows.map((r) => r.view.id).toSet().length}',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
           ),
         ],
       ),
@@ -1512,7 +2288,12 @@ class _RegistryScreenState extends State<RegistryScreen> {
 }
 
 class _ActionItemListRow extends StatelessWidget {
-  const _ActionItemListRow({required this.view, required this.item, required this.today, required this.onTap});
+  const _ActionItemListRow({
+    required this.view,
+    required this.item,
+    required this.today,
+    required this.onTap,
+  });
   final DocumentView view;
   final ActionItem item;
   final DateTime today;
@@ -1524,7 +2305,17 @@ class _ActionItemListRow extends StatelessWidget {
     final done = item.status == 'done';
     final due = msToDate(item.dueDate);
     final days = due == null ? null : calendarDaysBetween(today, due);
-    final color = done ? DocRadarColors.trafficNeutral : (days == null ? DocRadarColors.trafficNeutral : (days < 0 ? DocRadarColors.trafficOverdue : (days <= 3 ? DocRadarColors.trafficCritical : (days <= 7 ? DocRadarColors.trafficWarning : DocRadarColors.trafficOk))));
+    final color = done
+        ? DocRadarColors.trafficNeutral
+        : (days == null
+              ? DocRadarColors.trafficNeutral
+              : (days < 0
+                    ? DocRadarColors.trafficOverdue
+                    : (days <= 3
+                          ? DocRadarColors.trafficCritical
+                          : (days <= 7
+                                ? DocRadarColors.trafficWarning
+                                : DocRadarColors.trafficOk))));
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -1534,25 +2325,47 @@ class _ActionItemListRow extends StatelessWidget {
           children: [
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(color: color.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(7)),
-              child: Text('п. ${item.itemNumber ?? '•'}', style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w800)),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.13),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Text(
+                'п. ${item.itemNumber ?? '•'}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(item.description, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600, decoration: done ? TextDecoration.lineThrough : null, color: done ? theme.colorScheme.onSurfaceVariant : null)),
+                  Text(
+                    item.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      decoration: done ? TextDecoration.lineThrough : null,
+                      color: done ? theme.colorScheme.onSurfaceVariant : null,
+                    ),
+                  ),
                   const SizedBox(height: 3),
                   Text(
                     [
                       view.title,
-                      if ((view.doc.docNumber ?? '').isNotEmpty) '№ ${view.doc.docNumber}',
-                      if ((item.assignee ?? '').trim().isNotEmpty) 'исп.: ${item.assignee!.trim()}',
+                      if ((view.doc.docNumber ?? '').isNotEmpty)
+                        '№ ${view.doc.docNumber}',
+                      if ((item.assignee ?? '').trim().isNotEmpty)
+                        'исп.: ${item.assignee!.trim()}',
                     ].join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ],
               ),
@@ -1561,16 +2374,37 @@ class _ActionItemListRow extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(due == null ? '—' : formatDate(due), style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700, color: color)),
+                Text(
+                  due == null ? '—' : formatDate(due),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: color,
+                  ),
+                ),
                 const SizedBox(height: 2),
                 Text(
-                  done ? 'исполнено' : (days == null ? '' : (days < 0 ? 'просрочен на ${-days} дн.' : (days == 0 ? 'сегодня' : 'через $days дн.'))),
-                  style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w600),
+                  done
+                      ? 'исполнено'
+                      : (days == null
+                            ? ''
+                            : (days < 0
+                                  ? 'просрочен на ${-days} дн.'
+                                  : (days == 0
+                                        ? 'сегодня'
+                                        : 'через $days дн.'))),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: color,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ],
             ),
             const SizedBox(width: 4),
-            Icon(Icons.chevron_right_rounded, color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.6), size: 20),
+            Icon(
+              Icons.chevron_right_rounded,
+              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
+              size: 20,
+            ),
           ],
         ),
       ),
@@ -1583,7 +2417,11 @@ class _ActionItemListRow extends StatelessWidget {
 // -----------------------------------------------------------------------------
 
 class _PreviewPane extends StatelessWidget {
-  const _PreviewPane({required this.view, required this.onClose, required this.onOpen});
+  const _PreviewPane({
+    required this.view,
+    required this.onClose,
+    required this.onOpen,
+  });
   final DocumentView view;
   final VoidCallback onClose;
   final VoidCallback onOpen;
@@ -1617,48 +2455,127 @@ class _PreviewPane extends StatelessWidget {
           Container(
             padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
             color: theme.colorScheme.surfaceContainerHigh,
-            child: Row(children: [
-              const Icon(Icons.visibility_outlined, size: 18),
-              const SizedBox(width: 8),
-              Expanded(child: Text('Предпросмотр', style: theme.textTheme.titleSmall)),
-              IconButton(tooltip: 'Закрыть предпросмотр', visualDensity: VisualDensity.compact, onPressed: onClose, icon: const Icon(Icons.close_rounded, size: 18)),
-            ]),
+            child: Row(
+              children: [
+                const Icon(Icons.visibility_outlined, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Предпросмотр',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Закрыть предпросмотр',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onClose,
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                ),
+              ],
+            ),
           ),
           Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(view.title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800, height: 1.2)),
+                Text(
+                  view.title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    height: 1.2,
+                  ),
+                ),
                 const SizedBox(height: 6),
-                Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  StatusPill(status: view.status, compact: true),
-                  if (view.isHandedOut) _pill(theme, Icons.outbox_outlined, 'Оригинал выдан'),
-                  if (view.proofAttachments.isNotEmpty) _pill(theme, Icons.fact_check_outlined, 'Доказательств: ${view.proofAttachments.length}'),
-                ]),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    StatusPill(status: view.status, compact: true),
+                    if (view.isHandedOut)
+                      _pill(theme, Icons.outbox_outlined, 'Оригинал выдан'),
+                    if (view.proofAttachments.isNotEmpty)
+                      _pill(
+                        theme,
+                        Icons.fact_check_outlined,
+                        'Доказательств: ${view.proofAttachments.length}',
+                      ),
+                  ],
+                ),
                 const SizedBox(height: 10),
                 _kv(theme, 'Тип', view.docTypeRu),
                 _kv(theme, 'Владелец', view.ownerLabel),
                 _kv(theme, 'Срок', formatDate(view.effectiveDueDate)),
-                if (t.submitByDate != null && t.isActive) _kv(theme, 'Подать не позднее', formatDate(t.submitByDate!)),
-                _kv(theme, 'Орган', (view.doc.issuer ?? '').trim().isEmpty ? '—' : view.doc.issuer!.trim()),
+                if (t.submitByDate != null && t.isActive)
+                  _kv(theme, 'Подать не позднее', formatDate(t.submitByDate!)),
+                _kv(
+                  theme,
+                  'Орган',
+                  (view.doc.issuer ?? '').trim().isEmpty
+                      ? '—'
+                      : view.doc.issuer!.trim(),
+                ),
                 _kv(theme, 'Место оригинала', view.locationLabel),
+                if (view.tags.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (final t in view.tags)
+                        TagChip(
+                          name: t.name,
+                          colorHex: t.colorHex,
+                          compact: true,
+                        ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 10),
-                Text('Файлы и OCR · ${view.attachments.length}', style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800)),
+                Text(
+                  'Файлы и OCR · ${view.attachments.length}',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
                 const SizedBox(height: 6),
                 if (view.attachments.isEmpty)
-                  Text('Вложений нет.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))
+                  Text(
+                    'Вложений нет.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  )
                 else ...[
-                  for (final a in view.attachments.where((a) => a.isDeleted == 0).take(4))
+                  for (final a
+                      in view.attachments
+                          .where((a) => a.isDeleted == 0)
+                          .take(4))
                     Padding(
                       padding: const EdgeInsets.only(bottom: 4),
-                      child: Row(children: [
-                        const Icon(Icons.attach_file_rounded, size: 14),
-                        const SizedBox(width: 5),
-                        Expanded(child: Text(a.originalFilename, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall)),
-                        const SizedBox(width: 6),
-                        Text(_ocrStatusLabel(a.ocrStatus), style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-                      ]),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.attach_file_rounded, size: 14),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              a.originalFilename,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _ocrStatusLabel(a.ocrStatus),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                 ],
                 const SizedBox(height: 10),
@@ -1666,20 +2583,37 @@ class _PreviewPane extends StatelessWidget {
                   width: double.infinity,
                   constraints: const BoxConstraints(maxHeight: 240),
                   padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerLowest, borderRadius: BorderRadius.circular(10), border: Border.all(color: theme.colorScheme.outlineVariant)),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerLowest,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: theme.colorScheme.outlineVariant),
+                  ),
                   child: ocr.isEmpty
-                      ? Text('Текст OCR не распознан или ещё обрабатывается.', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))
+                      ? Text(
+                          'Текст OCR не распознан или ещё обрабатывается.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        )
                       : SingleChildScrollView(
                           child: SelectableText(
-                            ocr.length > 4000 ? '${ocr.substring(0, 4000)}…' : ocr,
-                            style: theme.textTheme.bodySmall?.copyWith(height: 1.45),
+                            ocr.length > 4000
+                                ? '${ocr.substring(0, 4000)}…'
+                                : ocr,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              height: 1.45,
+                            ),
                           ),
                         ),
                 ),
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
-                  child: FilledButton.icon(onPressed: onOpen, icon: const Icon(Icons.open_in_new_rounded, size: 17), label: const Text('Открыть карточку')),
+                  child: FilledButton.icon(
+                    onPressed: onOpen,
+                    icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                    label: const Text('Открыть карточку'),
+                  ),
                 ),
               ],
             ),
@@ -1690,32 +2624,62 @@ class _PreviewPane extends StatelessWidget {
   }
 
   static String _ocrStatusLabel(String status) => switch (status) {
-        'done' => 'OCR готов',
-        'pending' => 'OCR ожидает',
-        'running' => 'OCR идёт',
-        'failed' => 'OCR ошибка',
-        'cancelled' => 'OCR отменён',
-        'skipped' => 'без текста',
-        _ => status,
-      };
+    'done' => 'OCR готов',
+    'pending' => 'OCR ожидает',
+    'running' => 'OCR идёт',
+    'failed' => 'OCR ошибка',
+    'cancelled' => 'OCR отменён',
+    'skipped' => 'без текста',
+    _ => status,
+  };
 
-  static Widget _pill(ThemeData theme, IconData icon, String label) => Container(
+  static Widget _pill(ThemeData theme, IconData icon, String label) =>
+      Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-        decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(7)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 12, color: theme.colorScheme.onSurfaceVariant),
-          const SizedBox(width: 4),
-          Text(label, style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w600)),
-        ]),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 12, color: theme.colorScheme.onSurfaceVariant),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
       );
 
   static Widget _kv(ThemeData theme, String k, String v) => Padding(
-        padding: const EdgeInsets.only(bottom: 4),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(width: 120, child: Text(k, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))),
-          Expanded(child: Text(v, style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600))),
-        ]),
-      );
+    padding: const EdgeInsets.only(bottom: 4),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 120,
+          child: Text(
+            k,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            v,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 // -----------------------------------------------------------------------------
@@ -1743,16 +2707,36 @@ class _FilterDropdown<T> extends StatelessWidget {
     return SizedBox(
       width: width,
       child: InputDecorator(
-        decoration: InputDecoration(labelText: label, contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4)),
+        decoration: InputDecoration(
+          labelText: label,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 4,
+          ),
+        ),
         child: DropdownButtonHideUnderline(
           child: DropdownButton<T?>(
             value: value,
             isExpanded: true,
             isDense: true,
-            hint: Text('Любой', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            hint: Text(
+              'Любой',
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
             items: [
               ...items,
-              if (!alwaysNonNull) DropdownMenuItem<T?>(value: null, child: Text('Любой', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant))),
+              if (!alwaysNonNull)
+                DropdownMenuItem<T?>(
+                  value: null,
+                  child: Text(
+                    'Любой',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
             ],
             onChanged: onChanged,
           ),
@@ -1770,6 +2754,7 @@ class _DocListRow extends StatelessWidget {
     this.selected,
     this.onSelect,
     this.onPreview,
+    this.onTagTap,
   });
   final DocumentView view;
   final DateTime today;
@@ -1777,49 +2762,218 @@ class _DocListRow extends StatelessWidget {
   final bool? selected;
   final VoidCallback? onSelect;
   final VoidCallback? onPreview;
+  final ValueChanged<Tag>? onTagTap;
+
+  static String _metaLine(DocumentView v) => [
+    v.docTypeRu,
+    if ((v.doc.docNumber ?? '').isNotEmpty) '№ ${v.doc.docNumber}',
+    if ((v.doc.ownerName ?? '').trim().isNotEmpty) v.doc.ownerName!.trim(),
+    if ((v.doc.category ?? '').trim().isNotEmpty) v.categoryLabel,
+  ].join(' · ');
+
+  List<Widget> _pills(ThemeData theme) {
+    final v = view;
+    return [
+      if (v.attachments.isNotEmpty)
+        _metaPill(theme, Icons.attach_file_rounded, '${v.attachments.length}'),
+      if (v.doc.docType == 'prescription' && v.actionItems.isNotEmpty)
+        _metaPill(
+          theme,
+          Icons.checklist_rounded,
+          '${v.doneActionItems}/${v.actionItems.where((a) => a.isDeleted == 0).length}',
+        ),
+      if (v.isHandedOut) _metaPill(theme, Icons.outbox_outlined, 'выдан'),
+      for (final t in v.tags.take(3))
+        TagChip(
+          name: t.name,
+          colorHex: t.colorHex,
+          compact: true,
+          onTap: onTagTap == null ? null : () => onTagTap!(t),
+        ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.maxWidth < 600
+          ? _buildNarrow(context)
+          : _buildWide(context),
+    );
+  }
+
+  Widget _buildNarrow(BuildContext context) {
     final theme = Theme.of(context);
     final v = view;
-    final meta = [
-      v.docTypeRu,
-      if ((v.doc.docNumber ?? '').isNotEmpty) '№ ${v.doc.docNumber}',
-      if ((v.doc.ownerName ?? '').trim().isNotEmpty) v.doc.ownerName!.trim(),
-      if ((v.doc.category ?? '').trim().isNotEmpty) v.categoryLabel,
-    ].join(' · ');
+    final meta = _metaLine(v);
+    final pills = _pills(theme);
     return Material(
-      color: selected == true ? theme.colorScheme.primary.withValues(alpha: 0.06) : Colors.transparent,
+      color: selected == true
+          ? theme.colorScheme.primary.withValues(alpha: 0.06)
+          : Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  if (onSelect != null)
+                    Checkbox(
+                      value: selected == true,
+                      onChanged: (_) => onSelect!.call(),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  SoftIcon(
+                    icon: docTypeIconData(v.doc.docType),
+                    color: v.status.color,
+                    size: 38,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          v.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontSize: 14.5,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          meta,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  StatusPill(status: v.status, compact: true),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      deadlineSummary(v),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        height: 1.25,
+                      ),
+                    ),
+                  ),
+                  if (onPreview != null)
+                    IconButton(
+                      tooltip: 'Предпросмотр и OCR',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onPreview,
+                      icon: const Icon(Icons.visibility_outlined, size: 18),
+                    ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    color: theme.colorScheme.onSurfaceVariant.withValues(
+                      alpha: 0.6,
+                    ),
+                    size: 20,
+                  ),
+                ],
+              ),
+              if (pills.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: pills,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWide(BuildContext context) {
+    final theme = Theme.of(context);
+    final v = view;
+    final meta = _metaLine(v);
+    return Material(
+      color: selected == true
+          ? theme.colorScheme.primary.withValues(alpha: 0.06)
+          : Colors.transparent,
       child: InkWell(
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 11),
           child: Row(
             children: [
-              if (onSelect != null) Checkbox(value: selected == true, onChanged: (_) => onSelect!.call()),
-              SoftIcon(icon: docTypeIconData(v.doc.docType), color: v.status.color, size: 42),
+              if (onSelect != null)
+                Checkbox(
+                  value: selected == true,
+                  onChanged: (_) => onSelect!.call(),
+                ),
+              SoftIcon(
+                icon: docTypeIconData(v.doc.docType),
+                color: v.status.color,
+                size: 42,
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(v.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall?.copyWith(fontSize: 14.5)),
+                    Text(
+                      v.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontSize: 14.5,
+                      ),
+                    ),
                     const SizedBox(height: 3),
-                    Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-                    if (v.tags.isNotEmpty || v.attachments.isNotEmpty || v.actionItems.isNotEmpty) ...[
+                    Text(
+                      meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    if (v.tags.isNotEmpty ||
+                        v.attachments.isNotEmpty ||
+                        v.actionItems.isNotEmpty) ...[
                       const SizedBox(height: 6),
-                      Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                        if (v.attachments.isNotEmpty) _metaPill(theme, Icons.attach_file_rounded, '${v.attachments.length}'),
-                        if (v.doc.docType == 'prescription' && v.actionItems.isNotEmpty) _metaPill(theme, Icons.checklist_rounded, '${v.doneActionItems}/${v.actionItems.where((a) => a.isDeleted == 0).length}'),
-                        if (v.isHandedOut) _metaPill(theme, Icons.outbox_outlined, 'выдан'),
-                        for (final t in v.tags.take(3)) _tag(theme, t.name),
-                      ]),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: _pills(theme),
+                      ),
                     ],
                   ],
                 ),
               ),
               if (onPreview != null)
-                IconButton(tooltip: 'Предпросмотр и OCR', visualDensity: VisualDensity.compact, onPressed: onPreview, icon: const Icon(Icons.visibility_outlined, size: 18)),
+                IconButton(
+                  tooltip: 'Предпросмотр и OCR',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onPreview,
+                  icon: const Icon(Icons.visibility_outlined, size: 18),
+                ),
               const SizedBox(width: 4),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -1828,12 +2982,27 @@ class _DocListRow extends StatelessWidget {
                   const SizedBox(height: 5),
                   SizedBox(
                     width: 130,
-                    child: Text(deadlineSummary(v), textAlign: TextAlign.right, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.25)),
+                    child: Text(
+                      deadlineSummary(v),
+                      textAlign: TextAlign.right,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        height: 1.25,
+                      ),
+                    ),
                   ),
                 ],
               ),
               const SizedBox(width: 4),
-              Icon(Icons.chevron_right_rounded, color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.6), size: 20),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: theme.colorScheme.onSurfaceVariant.withValues(
+                  alpha: 0.6,
+                ),
+                size: 20,
+              ),
             ],
           ),
         ),
@@ -1842,25 +3011,42 @@ class _DocListRow extends StatelessWidget {
   }
 
   Widget _metaPill(ThemeData theme, IconData icon, String text) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(6)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 12, color: theme.colorScheme.onSurfaceVariant), const SizedBox(width: 3), Text(text, style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w700))]),
-      );
-
-  Widget _tag(ThemeData theme, String name) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-        decoration: BoxDecoration(color: theme.colorScheme.primary.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(6)),
-        child: Text('#$name', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.primary, fontWeight: FontWeight.w600)),
-      );
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    decoration: BoxDecoration(
+      color: theme.colorScheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(6),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 12, color: theme.colorScheme.onSurfaceVariant),
+        const SizedBox(width: 3),
+        Text(
+          text,
+          style: theme.textTheme.labelSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _DocTile extends StatelessWidget {
-  const _DocTile({required this.view, required this.onTap, this.selected = false, this.onSelect, this.onPreview});
+  const _DocTile({
+    required this.view,
+    required this.onTap,
+    this.selected = false,
+    this.onSelect,
+    this.onPreview,
+    this.onTagTap,
+  });
   final DocumentView view;
   final VoidCallback onTap;
   final bool selected;
   final VoidCallback? onSelect;
   final VoidCallback? onPreview;
+  final ValueChanged<Tag>? onTagTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1869,7 +3055,10 @@ class _DocTile extends StatelessWidget {
     return Card(
       clipBehavior: Clip.antiAlias,
       shape: selected
-          ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: theme.colorScheme.primary, width: 1.5))
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: theme.colorScheme.primary, width: 1.5),
+            )
           : null,
       child: InkWell(
         onTap: onTap,
@@ -1878,32 +3067,131 @@ class _DocTile extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(children: [
-                if (onSelect != null) Checkbox(value: selected, onChanged: (_) => onSelect!.call(), visualDensity: VisualDensity.compact, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                SoftIcon(icon: docTypeIconData(v.doc.docType), color: v.status.color, size: 40),
-                const Spacer(),
-                if (onPreview != null) IconButton(tooltip: 'Предпросмотр и OCR', visualDensity: VisualDensity.compact, onPressed: onPreview, icon: const Icon(Icons.visibility_outlined, size: 18)),
-                StatusPill(status: v.status, compact: true),
-              ]),
+              Row(
+                children: [
+                  if (onSelect != null)
+                    Checkbox(
+                      value: selected,
+                      onChanged: (_) => onSelect!.call(),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  SoftIcon(
+                    icon: docTypeIconData(v.doc.docType),
+                    color: v.status.color,
+                    size: 40,
+                  ),
+                  const Spacer(),
+                  if (onPreview != null)
+                    IconButton(
+                      tooltip: 'Предпросмотр и OCR',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onPreview,
+                      icon: const Icon(Icons.visibility_outlined, size: 18),
+                    ),
+                  StatusPill(status: v.status, compact: true),
+                ],
+              ),
               const SizedBox(height: 10),
-              Text(v.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall?.copyWith(fontSize: 15, height: 1.25)),
+              Text(
+                v.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontSize: 15,
+                  height: 1.25,
+                ),
+              ),
               const SizedBox(height: 4),
-              Text('${v.docTypeRu} · ${v.categoryLabel}', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              Text(
+                '${v.docTypeRu} · ${v.categoryLabel}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              if (v.tags.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (final t in v.tags.take(3))
+                      TagChip(
+                        name: t.name,
+                        colorHex: t.colorHex,
+                        compact: true,
+                        onTap: onTagTap == null ? null : () => onTagTap!(t),
+                      ),
+                    if (v.tags.length > 3)
+                      Text(
+                        '+${v.tags.length - 3}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 10),
-              Row(children: [
-                Icon(Icons.schedule_rounded, size: 14, color: theme.colorScheme.onSurfaceVariant),
-                const SizedBox(width: 5),
-                Expanded(child: Text(deadlineSummary(v), maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))),
-              ]),
+              Row(
+                children: [
+                  Icon(
+                    Icons.schedule_rounded,
+                    size: 14,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      deadlineSummary(v),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
               const SizedBox(height: 8),
-              Row(children: [
-                if (v.attachments.isNotEmpty) _chip(theme, Icons.attach_file_rounded, '${v.attachments.length} ф.'),
-                if (v.totalPages > 0) _chip(theme, Icons.description_outlined, '${v.totalPages} с.'),
-                if (v.doc.estimatedCost != null) _chip(theme, Icons.payments_outlined, formatMoney(v.doc.estimatedCost)),
-                const Spacer(),
-                if (v.daysLeft != 0 && v.status.isActive && !v.traffic.perpetual)
-                  Text(v.daysLeft > 0 ? '${v.daysLeft} ${pluralRu(v.daysLeft, 'день', 'дня', 'дней')}' : 'просрочен', style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w700, color: v.status.color)),
-              ]),
+              Row(
+                children: [
+                  if (v.attachments.isNotEmpty)
+                    _chip(
+                      theme,
+                      Icons.attach_file_rounded,
+                      '${v.attachments.length} ф.',
+                    ),
+                  if (v.totalPages > 0)
+                    _chip(
+                      theme,
+                      Icons.description_outlined,
+                      '${v.totalPages} с.',
+                    ),
+                  if (v.doc.estimatedCost != null)
+                    _chip(
+                      theme,
+                      Icons.payments_outlined,
+                      formatMoney(v.doc.estimatedCost),
+                    ),
+                  const Spacer(),
+                  if (v.daysLeft != 0 &&
+                      v.status.isActive &&
+                      !v.traffic.perpetual)
+                    Text(
+                      v.daysLeft > 0
+                          ? '${v.daysLeft} ${pluralRu(v.daysLeft, 'день', 'дня', 'дней')}'
+                          : 'просрочен',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: v.status.color,
+                      ),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
@@ -1912,11 +3200,19 @@ class _DocTile extends StatelessWidget {
   }
 
   Widget _chip(ThemeData theme, IconData icon, String text) => Padding(
-        padding: const EdgeInsets.only(right: 8),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 13, color: theme.colorScheme.onSurfaceVariant),
-          const SizedBox(width: 3),
-          Text(text, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-        ]),
-      );
+    padding: const EdgeInsets.only(right: 8),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 13, color: theme.colorScheme.onSurfaceVariant),
+        const SizedBox(width: 3),
+        Text(
+          text,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    ),
+  );
 }

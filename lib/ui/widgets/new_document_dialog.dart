@@ -6,7 +6,12 @@ import '../../core/utils/dr_date.dart';
 import '../../data/models.dart';
 
 /// Russian-locale date picker helper.
-Future<DateTime?> pickDateRu(BuildContext context, {DateTime? initial, String? helpText, String? cancelText}) async {
+Future<DateTime?> pickDateRu(
+  BuildContext context, {
+  DateTime? initial,
+  String? helpText,
+  String? cancelText,
+}) async {
   final now = DateTime.now();
   final first = DateTime(1990);
   final last = DateTime(now.year + 40);
@@ -35,14 +40,21 @@ const docTypeOptions = <String, String>{
 /// Compact "new document" dialog used from the dashboard and registry. Optionally
 /// pre-fills the owner and document type (used when creating a document from an
 /// empty Control Matrix cell).
-Future<DocumentView?> showNewDocumentDialog(BuildContext context, {String? initialOwner, String? initialDocType}) {
+Future<DocumentView?> showNewDocumentDialog(
+  BuildContext context, {
+  String? initialOwner,
+  String? initialDocType,
+}) {
   return showDialog<DocumentView>(
     context: context,
     builder: (ctx) => Dialog(
       insetPadding: const EdgeInsets.all(20),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 620, maxHeight: 760),
-        child: _NewDocumentForm(initialOwner: initialOwner, initialDocType: initialDocType),
+        child: _NewDocumentForm(
+          initialOwner: initialOwner,
+          initialDocType: initialDocType,
+        ),
       ),
     ),
   );
@@ -86,7 +98,16 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
 
   @override
   void dispose() {
-    for (final c in [_title, _number, _issuer, _owner, _category, _location, _cost, _notes]) {
+    for (final c in [
+      _title,
+      _number,
+      _issuer,
+      _owner,
+      _category,
+      _location,
+      _cost,
+      _notes,
+    ]) {
       c.dispose();
     }
     super.dispose();
@@ -99,8 +120,11 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
       _docType = tpl.docType;
       _category.text = tpl.category;
       _recurrenceRule = tpl.recurrenceRule;
-      if (tpl.estimatedCost != null) _cost.text = tpl.estimatedCost!.round().toString();
-      if (_title.text.trim().isEmpty && tpl.titleHint.isNotEmpty && !tpl.titleHint.startsWith('Например')) {
+      if (tpl.estimatedCost != null)
+        _cost.text = tpl.estimatedCost!.round().toString();
+      if (_title.text.trim().isEmpty &&
+          tpl.titleHint.isNotEmpty &&
+          !tpl.titleHint.startsWith('Например')) {
         _title.text = tpl.titleHint;
       }
     });
@@ -118,7 +142,9 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
     });
     try {
       final draft = DocumentDraft(
-        workspaceId: controller.workspaces.isEmpty ? null : controller.workspaces.first.id,
+        workspaceId: controller.workspaces.isEmpty
+            ? null
+            : controller.workspaces.first.id,
         docType: _docType,
         title: _title.text.trim(),
         docNumber: _number.text.trim(),
@@ -130,7 +156,9 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
         issueDate: _issueDate,
         dueDate: _dueDate,
         recurrenceRule: _recurrenceRule,
-        estimatedCost: double.tryParse(_cost.text.replaceAll(',', '.').replaceAll(' ', '')),
+        estimatedCost: double.tryParse(
+          _cost.text.replaceAll(',', '.').replaceAll(' ', ''),
+        ),
       );
       final view = await controller.repo.createDocument(draft);
       await controller.refresh();
@@ -152,80 +180,215 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(22, 20, 12, 10),
-          child: Row(children: [
-            Expanded(child: Text('Новый документ', style: theme.textTheme.titleLarge)),
-            IconButton(tooltip: 'Закрыть', onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close_rounded)),
-          ]),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Новый документ',
+                  style: theme.textTheme.titleLarge,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Закрыть',
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ],
+          ),
         ),
         const Divider(),
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(22, 16, 22, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (templates.isNotEmpty) ...[
-                  DropdownButtonFormField<String?>(
-                    initialValue: _templateId,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Шаблон карточки', prefixIcon: Icon(Icons.auto_awesome_outlined, size: 18)),
-                    items: [
-                      const DropdownMenuItem<String?>(value: null, child: Text('Без шаблона')),
-                      for (final t in templates) DropdownMenuItem<String?>(value: t.id, child: Text('${t.name} · ${docTypeTitle(t.docType)}', overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (v) => _applyTemplate(v == null ? null : templates.where((t) => t.id == v).firstOrNull),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final narrow = constraints.maxWidth <= 560;
+                final docTypeField = DropdownButtonFormField<String>(
+                  initialValue: _docType,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Тип документа',
+                    prefixIcon: Icon(Icons.category_outlined, size: 18),
                   ),
-                  const SizedBox(height: 12),
-                ],
-                TextField(
-                  controller: _title,
-                  autofocus: true,
-                  decoration: const InputDecoration(labelText: 'Название *', prefixIcon: Icon(Icons.title_rounded, size: 18)),
-                ),
-                const SizedBox(height: 12),
-                Row(children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _docType,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Тип документа', prefixIcon: Icon(Icons.category_outlined, size: 18)),
-                      items: [for (final e in docTypeOptions.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
-                      onChanged: (v) => setState(() => _docType = v ?? 'standard'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(child: TextField(controller: _category, decoration: const InputDecoration(labelText: 'Категория', prefixIcon: Icon(Icons.label_outline_rounded, size: 18)))),
-                ]),
-                const SizedBox(height: 12),
-                Row(children: [
-                  Expanded(child: TextField(controller: _number, decoration: const InputDecoration(labelText: '№ документа'))),
-                  const SizedBox(width: 10),
-                  Expanded(child: TextField(controller: _owner, decoration: const InputDecoration(labelText: 'Владелец / ответственный'))),
-                ]),
-                const SizedBox(height: 12),
-                Row(children: [
-                  Expanded(child: TextField(controller: _issuer, decoration: const InputDecoration(labelText: 'Орган / контрагент'))),
-                  const SizedBox(width: 10),
-                  Expanded(child: TextField(controller: _location, decoration: const InputDecoration(labelText: 'Место хранения оригинала'))),
-                ]),
-                const SizedBox(height: 12),
-                Row(children: [
-                  Expanded(child: _DateField(label: 'Дата выдачи', value: _issueDate, onChanged: (d) => setState(() => _issueDate = d))),
-                  const SizedBox(width: 10),
-                  Expanded(child: _DateField(label: 'Срок / до', value: _dueDate, onChanged: (d) => setState(() => _dueDate = d))),
-                ]),
-                const SizedBox(height: 12),
-                Row(children: [
-                  Expanded(child: TextField(controller: _cost, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Оценочная стоимость, ₽', prefixIcon: Icon(Icons.payments_outlined, size: 18)))),
-                  if (_recurrenceRule != null) ...[
-                    const SizedBox(width: 10),
-                    Chip(avatar: const Icon(Icons.autorenew_rounded, size: 16), label: const Text('Периодический')),
+                  items: [
+                    for (final e in docTypeOptions.entries)
+                      DropdownMenuItem(
+                        value: e.key,
+                        child: Text(e.value, overflow: TextOverflow.ellipsis),
+                      ),
                   ],
-                ]),
-                const SizedBox(height: 12),
-                TextField(controller: _notes, maxLines: 2, decoration: const InputDecoration(labelText: 'Примечание')),
-                if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: TextStyle(color: theme.colorScheme.error, fontSize: 13))),
-              ],
+                  onChanged: (v) => setState(() => _docType = v ?? 'standard'),
+                );
+                final categoryField = TextField(
+                  controller: _category,
+                  decoration: const InputDecoration(
+                    labelText: 'Категория',
+                    prefixIcon: Icon(Icons.label_outline_rounded, size: 18),
+                  ),
+                );
+                final numberField = TextField(
+                  controller: _number,
+                  decoration: const InputDecoration(labelText: '№ документа'),
+                );
+                final ownerField = TextField(
+                  controller: _owner,
+                  decoration: const InputDecoration(
+                    labelText: 'Владелец / ответственный',
+                  ),
+                );
+                final issuerField = TextField(
+                  controller: _issuer,
+                  decoration: const InputDecoration(
+                    labelText: 'Орган / контрагент',
+                  ),
+                );
+                final locationField = TextField(
+                  controller: _location,
+                  decoration: const InputDecoration(
+                    labelText: 'Место хранения оригинала',
+                  ),
+                );
+                final issueDateField = _DateField(
+                  label: 'Дата выдачи',
+                  value: _issueDate,
+                  onChanged: (d) => setState(() => _issueDate = d),
+                );
+                final dueDateField = _DateField(
+                  label: 'Срок / до',
+                  value: _dueDate,
+                  onChanged: (d) => setState(() => _dueDate = d),
+                );
+                final costField = TextField(
+                  controller: _cost,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Оценочная стоимость, ₽',
+                    prefixIcon: Icon(Icons.payments_outlined, size: 18),
+                  ),
+                );
+                Widget pair(Widget a, Widget b) {
+                  if (narrow) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [a, const SizedBox(height: 12), b],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: a),
+                      const SizedBox(width: 10),
+                      Expanded(child: b),
+                    ],
+                  );
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (templates.isNotEmpty) ...[
+                      DropdownButtonFormField<String?>(
+                        initialValue: _templateId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Шаблон карточки',
+                          prefixIcon: Icon(
+                            Icons.auto_awesome_outlined,
+                            size: 18,
+                          ),
+                        ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('Без шаблона'),
+                          ),
+                          for (final t in templates)
+                            DropdownMenuItem<String?>(
+                              value: t.id,
+                              child: Text(
+                                '${t.name} · ${docTypeTitle(t.docType)}',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (v) => _applyTemplate(
+                          v == null
+                              ? null
+                              : templates.where((t) => t.id == v).firstOrNull,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    TextField(
+                      controller: _title,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Название *',
+                        prefixIcon: Icon(Icons.title_rounded, size: 18),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    pair(docTypeField, categoryField),
+                    const SizedBox(height: 12),
+                    pair(numberField, ownerField),
+                    const SizedBox(height: 12),
+                    pair(issuerField, locationField),
+                    const SizedBox(height: 12),
+                    pair(issueDateField, dueDateField),
+                    const SizedBox(height: 12),
+                    if (narrow)
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          costField,
+                          if (_recurrenceRule != null) ...[
+                            const SizedBox(height: 12),
+                            const Align(
+                              alignment: Alignment.centerLeft,
+                              child: Chip(
+                                avatar: Icon(Icons.autorenew_rounded, size: 16),
+                                label: Text('Периодический'),
+                              ),
+                            ),
+                          ],
+                        ],
+                      )
+                    else
+                      Row(
+                        children: [
+                          Expanded(child: costField),
+                          if (_recurrenceRule != null) ...[
+                            const SizedBox(width: 10),
+                            const Chip(
+                              avatar: Icon(Icons.autorenew_rounded, size: 16),
+                              label: Text('Периодический'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _notes,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Примечание',
+                      ),
+                    ),
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text(
+                          _error!,
+                          style: TextStyle(
+                            color: theme.colorScheme.error,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -235,11 +398,20 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              TextButton(onPressed: _saving ? null : () => Navigator.of(context).pop(), child: const Text('Отмена')),
+              TextButton(
+                onPressed: _saving ? null : () => Navigator.of(context).pop(),
+                child: const Text('Отмена'),
+              ),
               const SizedBox(width: 8),
               FilledButton.icon(
                 onPressed: _saving ? null : _save,
-                icon: _saving ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.add_rounded, size: 18),
+                icon: _saving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.add_rounded, size: 18),
                 label: const Text('Создать'),
               ),
             ],
@@ -251,7 +423,11 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
 }
 
 class _DateField extends StatelessWidget {
-  const _DateField({required this.label, required this.value, required this.onChanged});
+  const _DateField({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
   final String label;
   final DateTime? value;
   final ValueChanged<DateTime?> onChanged;
@@ -265,8 +441,24 @@ class _DateField extends StatelessWidget {
         if (d != null) onChanged(d);
       },
       child: InputDecorator(
-        decoration: InputDecoration(labelText: label, prefixIcon: const Icon(Icons.event_rounded, size: 18), suffixIcon: value == null ? null : GestureDetector(onTap: () => onChanged(null), child: const Icon(Icons.close_rounded, size: 16))),
-        child: Text(value == null ? 'Не задано' : formatDate(value), style: TextStyle(color: value == null ? Theme.of(context).colorScheme.onSurfaceVariant : null)),
+        decoration: InputDecoration(
+          labelText: label,
+          prefixIcon: const Icon(Icons.event_rounded, size: 18),
+          suffixIcon: value == null
+              ? null
+              : GestureDetector(
+                  onTap: () => onChanged(null),
+                  child: const Icon(Icons.close_rounded, size: 16),
+                ),
+        ),
+        child: Text(
+          value == null ? 'Не задано' : formatDate(value),
+          style: TextStyle(
+            color: value == null
+                ? Theme.of(context).colorScheme.onSurfaceVariant
+                : null,
+          ),
+        ),
       ),
     );
   }

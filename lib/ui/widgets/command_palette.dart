@@ -34,6 +34,8 @@ class _CommandPaletteDialog extends StatefulWidget {
 class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
   final _query = TextEditingController();
   final _focus = FocusNode();
+  final _scroll = ScrollController();
+  final _selectedKey = GlobalKey();
   Timer? _debounce;
   List<DocumentView> _results = const [];
   bool _searching = false;
@@ -44,35 +46,145 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
     _debounce?.cancel();
     _query.dispose();
     _focus.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  void _moveSelection(int next, int total) {
+    setState(() => _selected = next % total);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _selectedKey.currentContext;
+      if (!mounted || ctx == null) return;
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  void _insertOperator(String op) {
+    _query.value = TextEditingValue(
+      text: op,
+      selection: TextSelection.collapsed(offset: op.length),
+    );
+    setState(() {});
+    _focus.requestFocus();
+    _onChanged(op);
+  }
+
+  Widget _operatorChip(String op) {
+    final theme = Theme.of(context);
+    return ActionChip(
+      label: Text(op.trim(), style: theme.textTheme.labelSmall),
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      padding: EdgeInsets.zero,
+      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+      onPressed: () => _insertOperator(op),
+    );
   }
 
   List<_PaletteCommand> _commands() {
     final host = widget.hostContext;
     final controller = AppScope.read(host);
     return [
-      _PaletteCommand('Обзор', Icons.space_dashboard_outlined, () => host.go('/')),
-      _PaletteCommand('Реестр документов', Icons.inventory_2_outlined, () => host.go('/registry')),
-      _PaletteCommand('Входящие', Icons.inbox_outlined, () => host.go('/inbox')),
-      _PaletteCommand('Досье и комплектность', Icons.rule_folder_outlined, () => host.go('/dossiers')),
-      _PaletteCommand('Отчёты XLSX / PDF / ICS', Icons.insert_chart_outlined_rounded, () => host.go('/reports')),
-      _PaletteCommand('Матрица контроля', Icons.grid_on_rounded, () => host.go('/matrix')),
-      _PaletteCommand('Журнал действий', Icons.history_rounded, () => host.go('/audit')),
-      _PaletteCommand('Сканер документов', Icons.document_scanner_outlined, () => host.go('/scan')),
-      _PaletteCommand('Калькулятор сроков', Icons.calculate_outlined, () => host.go('/calculator')),
-      _PaletteCommand('Шаблоны карточек', Icons.bookmarks_outlined, () => host.go('/templates')),
-      _PaletteCommand('Дубликаты', Icons.file_copy_outlined, () => host.go('/duplicates')),
-      _PaletteCommand('Справка и OCR', Icons.help_outline_rounded, () => host.go('/help')),
-      _PaletteCommand('Синхронизация', Icons.sync_rounded, () => host.go('/sync')),
-      _PaletteCommand('Корзина', Icons.delete_outline_rounded, () => host.go('/trash')),
-      _PaletteCommand('Настройки', Icons.settings_outlined, () => host.go('/settings')),
+      _PaletteCommand(
+        'Обзор',
+        Icons.space_dashboard_outlined,
+        () => host.go('/'),
+      ),
+      _PaletteCommand(
+        'Реестр документов',
+        Icons.inventory_2_outlined,
+        () => host.go('/registry'),
+      ),
+      _PaletteCommand(
+        'Входящие',
+        Icons.inbox_outlined,
+        () => host.go('/inbox'),
+      ),
+      _PaletteCommand(
+        'Досье и комплектность',
+        Icons.rule_folder_outlined,
+        () => host.go('/dossiers'),
+      ),
+      _PaletteCommand(
+        'Отчёты XLSX / PDF / ICS',
+        Icons.insert_chart_outlined_rounded,
+        () => host.go('/reports'),
+      ),
+      _PaletteCommand(
+        'Матрица контроля',
+        Icons.grid_on_rounded,
+        () => host.go('/matrix'),
+      ),
+      _PaletteCommand(
+        'Журнал действий',
+        Icons.history_rounded,
+        () => host.go('/audit'),
+      ),
+      _PaletteCommand(
+        'Сканер документов',
+        Icons.document_scanner_outlined,
+        () => host.go('/scan'),
+      ),
+      _PaletteCommand(
+        'Калькулятор сроков',
+        Icons.calculate_outlined,
+        () => host.go('/calculator'),
+      ),
+      _PaletteCommand(
+        'Шаблоны карточек',
+        Icons.bookmarks_outlined,
+        () => host.go('/templates'),
+      ),
+      _PaletteCommand(
+        'Теги и метки',
+        Icons.sell_outlined,
+        () => host.go('/tags'),
+      ),
+      _PaletteCommand(
+        'Дубликаты',
+        Icons.file_copy_outlined,
+        () => host.go('/duplicates'),
+      ),
+      _PaletteCommand(
+        'Справка и OCR',
+        Icons.help_outline_rounded,
+        () => host.go('/help'),
+      ),
+      _PaletteCommand(
+        'Синхронизация',
+        Icons.sync_rounded,
+        () => host.go('/sync'),
+      ),
+      _PaletteCommand(
+        'Корзина',
+        Icons.delete_outline_rounded,
+        () => host.go('/trash'),
+      ),
+      _PaletteCommand(
+        'Настройки',
+        Icons.settings_outlined,
+        () => host.go('/settings'),
+      ),
       _PaletteCommand('Новый документ', Icons.add_rounded, () {
         showNewDocumentDialog(host).then((v) {
           if (v != null) host.go('/doc/${v.id}');
         });
       }),
-      _PaletteCommand('Заблокировать хранилище', Icons.lock_rounded, controller.lock),
-      _PaletteCommand('Panic Lock (экстренно)', Icons.visibility_off_outlined, controller.panicLock),
+      _PaletteCommand(
+        'Заблокировать хранилище',
+        Icons.lock_rounded,
+        controller.lock,
+      ),
+      _PaletteCommand(
+        'Panic Lock (экстренно)',
+        Icons.visibility_off_outlined,
+        controller.panicLock,
+      ),
       _PaletteCommand('Экспорт пакета…', Icons.folder_zip_outlined, () {
         _showBundlePicker(host);
       }),
@@ -82,36 +194,67 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
       _PaletteCommand('Синхронизировать', Icons.sync_outlined, () async {
         final msg = await controller.syncAll();
         if (msg != null && host.mounted) {
-          showSnack(host, msg, error: msg.contains('ошибками') || msg.contains('Нет сопряжённых'));
+          showSnack(
+            host,
+            msg,
+            error: msg.contains('ошибками') || msg.contains('Нет сопряжённых'),
+          );
         }
       }),
       _PaletteCommand('Создать резервную копию', Icons.backup_outlined, () {
         controller.createBackup();
       }),
-      _PaletteCommand('Синхронизировать папку', Icons.folder_shared_outlined, () {
-        controller.syncWithFolder();
-      }),
+      _PaletteCommand(
+        'Синхронизировать папку',
+        Icons.folder_shared_outlined,
+        () {
+          controller.syncWithFolder();
+        },
+      ),
       if (controller.pendingOcrAttachments.isNotEmpty)
-        _PaletteCommand('Распознать ожидающие OCR (${controller.pendingOcrAttachments.length})', Icons.playlist_play_rounded, () async {
-          final done = await controller.runPendingOcr();
-          if (host.mounted) showSnack(host, done > 0 ? 'Распознано вложений: $done.' : 'Ожидающих OCR нет.');
-        }),
-      _PaletteCommand('Проверить резервные копии', Icons.verified_user_outlined, () async {
-        final results = await controller.verifyLocalBackups();
-        if (host.mounted) {
-          final bad = results.where((r) => !r.ok).length;
-          showSnack(host, results.isEmpty ? 'Локальных резервных копий нет.' : 'Проверено копий: ${results.length}, ошибок: $bad.', error: bad > 0);
-        }
-      }),
-      _PaletteCommand('Проверить обновления (офлайн)', Icons.system_update_rounded, () async {
-        final res = await controller.checkForUpdates();
-        if (host.mounted) {
-          final err = res.status != UpdateCheckStatus.updateAvailable &&
-              res.status != UpdateCheckStatus.upToDate &&
-              res.status != UpdateCheckStatus.noManifest;
-          showSnack(host, res.message, error: err);
-        }
-      }),
+        _PaletteCommand(
+          'Распознать ожидающие OCR (${controller.pendingOcrAttachments.length})',
+          Icons.playlist_play_rounded,
+          () async {
+            final done = await controller.runPendingOcr();
+            if (host.mounted)
+              showSnack(
+                host,
+                done > 0 ? 'Распознано вложений: $done.' : 'Ожидающих OCR нет.',
+              );
+          },
+        ),
+      _PaletteCommand(
+        'Проверить резервные копии',
+        Icons.verified_user_outlined,
+        () async {
+          final results = await controller.verifyLocalBackups();
+          if (host.mounted) {
+            final bad = results.where((r) => !r.ok).length;
+            showSnack(
+              host,
+              results.isEmpty
+                  ? 'Локальных резервных копий нет.'
+                  : 'Проверено копий: ${results.length}, ошибок: $bad.',
+              error: bad > 0,
+            );
+          }
+        },
+      ),
+      _PaletteCommand(
+        'Проверить обновления (офлайн)',
+        Icons.system_update_rounded,
+        () async {
+          final res = await controller.checkForUpdates();
+          if (host.mounted) {
+            final err =
+                res.status != UpdateCheckStatus.updateAvailable &&
+                res.status != UpdateCheckStatus.upToDate &&
+                res.status != UpdateCheckStatus.noManifest;
+            showSnack(host, res.message, error: err);
+          }
+        },
+      ),
     ];
   }
 
@@ -123,7 +266,12 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
   Future<void> _run(String value) async {
     final q = value.trim();
     if (q.isEmpty) {
-      if (mounted) setState(() { _results = const []; _searching = false; _selected = 0; });
+      if (mounted)
+        setState(() {
+          _results = const [];
+          _searching = false;
+          _selected = 0;
+        });
       return;
     }
     if (mounted) setState(() => _searching = true);
@@ -136,7 +284,11 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
         _selected = 0;
       });
     } catch (_) {
-      if (mounted) setState(() { _results = const []; _searching = false; });
+      if (mounted)
+        setState(() {
+          _results = const [];
+          _searching = false;
+        });
     }
   }
 
@@ -174,11 +326,11 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
         onKeyEvent: (node, event) {
           if (event is KeyDownEvent) {
             if (event.logicalKey == LogicalKeyboardKey.arrowDown && total > 0) {
-              setState(() => _selected = (_selected + 1) % total);
+              _moveSelection(_selected + 1, total);
               return KeyEventResult.handled;
             }
             if (event.logicalKey == LogicalKeyboardKey.arrowUp && total > 0) {
-              setState(() => _selected = (_selected - 1 + total) % total);
+              _moveSelection(_selected - 1 + total, total);
               return KeyEventResult.handled;
             }
             if (event.logicalKey == LogicalKeyboardKey.escape) {
@@ -189,104 +341,182 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
           return KeyEventResult.ignored;
         },
         child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 620, maxHeight: 560),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 10, 8),
-              child: Row(children: [
-                const Icon(Icons.search_rounded, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _query,
-                    focusNode: _focus,
-                    autofocus: true,
-                    textInputAction: TextInputAction.search,
-                    decoration: const InputDecoration(
-                      hintText: 'Поиск документов: текст OCR, status:overdue, owner:…, tag:…, due:<30d, noproof:',
-                      border: InputBorder.none,
-                      isDense: true,
-                    ),
-                    onChanged: (v) {
-                      setState(() {});
-                      _onChanged(v);
-                    },
-                    onSubmitted: (_) => _activate(_selected, commands: commands),
-                  ),
-                ),
-                if (_searching)
-                  const Padding(
-                    padding: EdgeInsets.only(right: 6),
-                    child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-                  ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(6)),
-                  child: Text('Esc', style: theme.textTheme.labelSmall),
-                ),
-              ]),
-            ),
-            const Divider(height: 1),
-            Flexible(
-              child: total == 0
-                  ? Padding(
-                      padding: const EdgeInsets.all(28),
-                      child: Text(
-                        _searching ? 'Поиск…' : 'Ничего не найдено. Попробуйте другой запрос или оператор фильтра.',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          constraints: const BoxConstraints(maxWidth: 620, maxHeight: 560),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 12, 10, 8),
+                child: Row(
+                  children: [
+                    const Icon(Icons.search_rounded, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _query,
+                        focusNode: _focus,
+                        autofocus: true,
+                        textInputAction: TextInputAction.search,
+                        decoration: const InputDecoration(
+                          hintText: 'Поиск документов: текст OCR, status:overdue, owner:…, tag:…, due:<30d, noproof:',
+                          border: InputBorder.none,
+                          isDense: true,
+                        ),
+                        onChanged: (v) {
+                          setState(() {});
+                          _onChanged(v);
+                        },
+                        onSubmitted: (_) =>
+                            _activate(_selected, commands: commands),
                       ),
-                    )
-                  : ListView(
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.symmetric(vertical: 6),
+                    ),
+                    if (_searching)
+                      const Padding(
+                        padding: EdgeInsets.only(right: 6),
+                        child: SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text('Esc', style: theme.textTheme.labelSmall),
+                    ),
+                  ],
+                ),
+              ),
+              if (_query.text.trim().isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
                       children: [
-                        if (_results.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
-                            child: Text('ДОКУМЕНТЫ · ${_results.length}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontWeight: FontWeight.w800, letterSpacing: 0.6)),
-                          ),
-                        for (var i = 0; i < _results.length; i++)
-                          _PaletteTile(
-                            selected: _selected == i,
-                            icon: Icons.description_outlined,
-                            color: _results[i].status.color,
-                            title: _results[i].title,
-                            subtitle: '${_results[i].docTypeRu}${(_results[i].doc.docNumber ?? '').isNotEmpty ? ' · № ${_results[i].doc.docNumber}' : ''} · ${_results[i].status.labelRu}',
-                            onTap: () => _activate(i, commands: commands),
-                            onHover: () => setState(() => _selected = i),
-                          ),
-                        if (commands.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-                            child: Text('КОМАНДЫ · ${commands.length}', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontWeight: FontWeight.w800, letterSpacing: 0.6)),
-                          ),
-                        for (var i = 0; i < commands.length; i++)
-                          _PaletteTile(
-                            selected: _selected == _results.length + i,
-                            icon: commands[i].icon,
-                            color: theme.colorScheme.primary,
-                            title: commands[i].label,
-                            onTap: () => _activate(_results.length + i, commands: commands),
-                            onHover: () => setState(() => _selected = _results.length + i),
-                          ),
+                        _operatorChip('status:overdue'),
+                        _operatorChip('due:<7d'),
+                        _operatorChip('noproof: '),
+                        _operatorChip('tag: '),
                       ],
                     ),
-            ),
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-              child: Row(children: [
-                Text('↑↓ выбрать · Enter открыть · Ctrl+K открыть палитру', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-                const Spacer(),
-                Text('100% локально', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-              ]),
-            ),
-          ],
+                  ),
+                ),
+              const Divider(height: 1),
+              Flexible(
+                child: total == 0
+                    ? Padding(
+                        padding: const EdgeInsets.all(28),
+                        child: Text(
+                          _searching ? 'Поиск…' : 'Ничего не найдено. Попробуйте другой запрос или оператор фильтра.',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      )
+                    : ListView(
+                        controller: _scroll,
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        children: [
+                          if (_results.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+                              child: Text(
+                                'ДОКУМЕНТЫ · ${_results.length}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.6,
+                                ),
+                              ),
+                            ),
+                          for (var i = 0; i < _results.length; i++)
+                            _PaletteTile(
+                              key: _selected == i ? _selectedKey : null,
+                              selected: _selected == i,
+                              icon: Icons.description_outlined,
+                              color: _results[i].status.color,
+                              title: _results[i].title,
+                              subtitle:
+                                  '${_results[i].docTypeRu}${(_results[i].doc.docNumber ?? '').isNotEmpty ? ' · № ${_results[i].doc.docNumber}' : ''} · ${_results[i].status.labelRu}',
+                              onTap: () => _activate(i, commands: commands),
+                              onHover: () => setState(() => _selected = i),
+                            ),
+                          if (commands.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                              child: Text(
+                                'КОМАНДЫ · ${commands.length}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.6,
+                                ),
+                              ),
+                            ),
+                          for (var i = 0; i < commands.length; i++)
+                            _PaletteTile(
+                              key: _selected == _results.length + i
+                                  ? _selectedKey
+                                  : null,
+                              selected: _selected == _results.length + i,
+                              icon: commands[i].icon,
+                              color: theme.colorScheme.primary,
+                              title: commands[i].label,
+                              onTap: () => _activate(
+                                _results.length + i,
+                                commands: commands,
+                              ),
+                              onHover: () => setState(
+                                () => _selected = _results.length + i,
+                              ),
+                            ),
+                        ],
+                      ),
+              ),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final narrow = constraints.maxWidth < 480;
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            narrow ? '↑↓ · Enter' : '↑↓ выбрать · Enter открыть · Ctrl+K открыть палитру',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '100% локально',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -294,10 +524,16 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
 
 Future<void> _showBundlePicker(BuildContext host) async {
   final controller = AppScope.read(host);
-  final docs = controller.views.where((v) => v.doc.isDeleted == 0).toList()
-    ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+  final docs =
+      controller.visibleViews.where((v) => v.doc.isDeleted == 0).toList()..sort(
+        (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+      );
   if (docs.isEmpty) {
-    showSnack(host, 'В хранилище пока нет документов для экспорта.', error: true);
+    showSnack(
+      host,
+      'В хранилище пока нет документов для экспорта.',
+      error: true,
+    );
     return;
   }
   final selected = await showDialog<List<DocumentView>>(
@@ -337,11 +573,13 @@ class _BundlePickDialogState extends State<_BundlePickDialog> {
     final docs = q.isEmpty
         ? widget.docs
         : widget.docs
-            .where((v) =>
-                v.title.toLowerCase().contains(q) ||
-                (v.doc.docNumber ?? '').toLowerCase().contains(q) ||
-                (v.doc.ownerName ?? '').toLowerCase().contains(q))
-            .toList();
+              .where(
+                (v) =>
+                    v.title.toLowerCase().contains(q) ||
+                    (v.doc.docNumber ?? '').toLowerCase().contains(q) ||
+                    (v.doc.ownerName ?? '').toLowerCase().contains(q),
+              )
+              .toList();
     return AlertDialog(
       title: const Text('Экспорт пакета: выберите документы'),
       content: SizedBox(
@@ -360,18 +598,26 @@ class _BundlePickDialogState extends State<_BundlePickDialog> {
               ),
             ),
             const SizedBox(height: 8),
-            Row(children: [
-              TextButton(
-                onPressed: () => setState(() => _picked.addAll(docs.map((d) => d.id))),
-                child: const Text('Выбрать все'),
-              ),
-              TextButton(
-                onPressed: () => setState(() => _picked.clear()),
-                child: const Text('Снять выбор'),
-              ),
-              const Spacer(),
-              Text('Выбрано: ${_picked.length}', style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-            ]),
+            Row(
+              children: [
+                TextButton(
+                  onPressed: () =>
+                      setState(() => _picked.addAll(docs.map((d) => d.id))),
+                  child: const Text('Выбрать все'),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _picked.clear()),
+                  child: const Text('Снять выбор'),
+                ),
+                const Spacer(),
+                Text(
+                  'Выбрано: ${_picked.length}',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
             const Divider(height: 1),
             Expanded(
               child: docs.isEmpty
@@ -390,9 +636,21 @@ class _BundlePickDialogState extends State<_BundlePickDialog> {
                               _picked.remove(v.id);
                             }
                           }),
-                          secondary: Icon(Icons.description_outlined, color: v.status.color, size: 20),
-                          title: Text(v.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          subtitle: Text('${v.docTypeRu}${(v.doc.docNumber ?? '').isNotEmpty ? ' · № ${v.doc.docNumber}' : ''} · ${v.status.labelRu}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                          secondary: Icon(
+                            Icons.description_outlined,
+                            color: v.status.color,
+                            size: 20,
+                          ),
+                          title: Text(
+                            v.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            '${v.docTypeRu}${(v.doc.docNumber ?? '').isNotEmpty ? ' · № ${v.doc.docNumber}' : ''} · ${v.status.labelRu}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         );
                       },
                     ),
@@ -401,12 +659,17 @@ class _BundlePickDialogState extends State<_BundlePickDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Отмена')),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Отмена'),
+        ),
         FilledButton.icon(
           onPressed: _picked.isEmpty
               ? null
               : () {
-                  final chosen = widget.docs.where((d) => _picked.contains(d.id)).toList();
+                  final chosen = widget.docs
+                      .where((d) => _picked.contains(d.id))
+                      .toList();
                   Navigator.of(context).pop(chosen);
                 },
           icon: const Icon(Icons.folder_zip_outlined, size: 18),
@@ -425,7 +688,16 @@ class _PaletteCommand {
 }
 
 class _PaletteTile extends StatelessWidget {
-  const _PaletteTile({required this.selected, required this.icon, required this.color, required this.title, this.subtitle, required this.onTap, required this.onHover});
+  const _PaletteTile({
+    super.key,
+    required this.selected,
+    required this.icon,
+    required this.color,
+    required this.title,
+    this.subtitle,
+    required this.onTap,
+    required this.onHover,
+  });
 
   final bool selected;
   final IconData icon;
@@ -443,19 +715,42 @@ class _PaletteTile extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Container(
-          color: selected ? theme.colorScheme.primary.withValues(alpha: 0.1) : null,
+          color: selected
+              ? theme.colorScheme.primary.withValues(alpha: 0.1)
+              : null,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(children: [
-            Icon(icon, size: 18, color: color),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
-                if (subtitle != null) Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-              ]),
-            ),
-            if (selected) const Icon(Icons.keyboard_return_rounded, size: 16),
-          ]),
+          child: Row(
+            children: [
+              Icon(icon, size: 18, color: color),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (subtitle != null)
+                      Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (selected) const Icon(Icons.keyboard_return_rounded, size: 16),
+            ],
+          ),
         ),
       ),
     );

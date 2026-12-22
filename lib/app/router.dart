@@ -14,19 +14,27 @@ import '../ui/screens/reports_screen.dart';
 import '../ui/screens/scanner_screen.dart';
 import '../ui/screens/settings_screen.dart';
 import '../ui/screens/sync_screen.dart';
+import '../ui/screens/tags_screen.dart';
 import '../ui/screens/templates_screen.dart';
 import '../ui/screens/trash_screen.dart';
 import '../ui/shell.dart';
 import 'app_controller.dart';
 
-GoRouter createAppRouter(AppController controller, {String initialLocation = '/'}) {
+GoRouter createAppRouter(
+  AppController controller, {
+  String initialLocation = '/',
+}) {
   return GoRouter(
     initialLocation: initialLocation,
     routes: [
       ShellRoute(
-        builder: (context, state, child) => AppShell(child: child, location: state.uri.toString()),
+        builder: (context, state, child) =>
+            AppShell(child: child, location: state.uri.toString()),
         routes: [
-          GoRoute(path: '/', builder: (context, state) => const DashboardScreen()),
+          GoRoute(
+            path: '/',
+            builder: (context, state) => const DashboardScreen(),
+          ),
           GoRoute(
             path: '/registry',
             builder: (context, state) => RegistryScreen(
@@ -35,34 +43,78 @@ GoRouter createAppRouter(AppController controller, {String initialLocation = '/'
               initialDocType: state.uri.queryParameters['type'],
             ),
           ),
-          GoRoute(path: '/inbox', builder: (context, state) => const InboxScreen()),
+          GoRoute(
+            path: '/inbox',
+            builder: (context, state) => const InboxScreen(),
+          ),
           GoRoute(
             path: '/doc/:id',
             builder: (context, state) {
               final docId = state.pathParameters['id'] ?? '';
               final attId = state.uri.queryParameters['att'];
               final tab = state.uri.queryParameters['tab'];
-              return DocumentScreen(docId: docId, initialAttachmentId: attId, initialTab: tab);
+              return DocumentScreen(
+                docId: docId,
+                initialAttachmentId: attId,
+                initialTab: tab,
+              );
             },
           ),
           GoRoute(
             path: '/dossiers',
-            builder: (context, state) => DossiersScreen(initialDossierId: state.uri.queryParameters['open']),
+            builder: (context, state) => DossiersScreen(
+              initialDossierId: state.uri.queryParameters['open'],
+            ),
           ),
-          GoRoute(path: '/reports', builder: (context, state) => const ReportsScreen()),
-          GoRoute(path: '/matrix', builder: (context, state) => const ControlMatrixScreen()),
-          GoRoute(path: '/audit', builder: (context, state) => const AuditScreen()),
+          GoRoute(
+            path: '/reports',
+            builder: (context, state) => const ReportsScreen(),
+          ),
+          GoRoute(
+            path: '/matrix',
+            builder: (context, state) => const ControlMatrixScreen(),
+          ),
+          GoRoute(
+            path: '/audit',
+            builder: (context, state) => const AuditScreen(),
+          ),
           GoRoute(
             path: '/scan',
-            builder: (context, state) => ScannerScreen(attachToDocId: state.uri.queryParameters['doc']),
+            builder: (context, state) =>
+                ScannerScreen(attachToDocId: state.uri.queryParameters['doc']),
           ),
-          GoRoute(path: '/calculator', builder: (context, state) => const DeadlineCalculatorScreen()),
-          GoRoute(path: '/templates', builder: (context, state) => const TemplatesScreen()),
-          GoRoute(path: '/duplicates', builder: (context, state) => const DuplicatesScreen()),
-          GoRoute(path: '/help', builder: (context, state) => const HelpScreen()),
-          GoRoute(path: '/sync', builder: (context, state) => const SyncScreen()),
-          GoRoute(path: '/trash', builder: (context, state) => const TrashScreen()),
-          GoRoute(path: '/settings', builder: (context, state) => const SettingsScreen()),
+          GoRoute(
+            path: '/calculator',
+            builder: (context, state) => const DeadlineCalculatorScreen(),
+          ),
+          GoRoute(
+            path: '/templates',
+            builder: (context, state) => const TemplatesScreen(),
+          ),
+          GoRoute(
+            path: '/tags',
+            builder: (context, state) => const TagsScreen(),
+          ),
+          GoRoute(
+            path: '/duplicates',
+            builder: (context, state) => const DuplicatesScreen(),
+          ),
+          GoRoute(
+            path: '/help',
+            builder: (context, state) => const HelpScreen(),
+          ),
+          GoRoute(
+            path: '/sync',
+            builder: (context, state) => const SyncScreen(),
+          ),
+          GoRoute(
+            path: '/trash',
+            builder: (context, state) => const TrashScreen(),
+          ),
+          GoRoute(
+            path: '/settings',
+            builder: (context, state) => const SettingsScreen(),
+          ),
         ],
       ),
     ],

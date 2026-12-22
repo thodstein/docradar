@@ -6,7 +6,11 @@ import 'dart:io';
 class AppSettings {
   AppSettings({
     this.themeMode = 'system',
+    this.themeAccent = 'petrol',
+    this.themeDensity = 'standard',
+    this.highContrast = false,
     this.notificationsEnabled = true,
+    this.hideNotificationTitles = false,
     this.reminderDaysBefore = 3,
     this.dailyDigestEnabled = true,
     this.digestHour = 9,
@@ -44,7 +48,22 @@ class AppSettings {
   }) : registryColumns = registryColumns ?? const [];
 
   String themeMode; // system | light | dark
+
+  /// Accent palette id (`petrol` | `indigo` | `emerald` | `amber`).
+  String themeAccent;
+
+  /// UI density id (`compact` | `standard` | `comfortable`).
+  String themeDensity;
+
+  /// Increases border and secondary-text contrast for low-vision users.
+  bool highContrast;
+
   bool notificationsEnabled;
+
+  /// Privacy mode for lock screen/notification shade: hide document titles
+  /// and numbers from notification titles/bodies (payload keeps the doc id).
+  bool hideNotificationTitles;
+
   int reminderDaysBefore;
   bool dailyDigestEnabled;
   int digestHour;
@@ -108,88 +127,100 @@ class AppSettings {
   String registryGroupBy;
 
   Map<String, dynamic> toJson() => {
-        'theme_mode': themeMode,
-        'notifications_enabled': notificationsEnabled,
-        'reminder_days_before': reminderDaysBefore,
-        'daily_digest_enabled': dailyDigestEnabled,
-        'digest_hour': digestHour,
-        'digest_minute': digestMinute,
-        'tray_enabled': trayEnabled,
-        'minimize_to_tray': minimizeToTray,
-        'autostart': autostart,
-        'panic_hotkey_enabled': panicHotkeyEnabled,
-        'lock_on_hide': lockOnHide,
-        'auto_lock_minutes': autoLockMinutes,
-        'secure_screen': secureScreen,
-        'quiet_hours_enabled': quietHoursEnabled,
-        'quiet_start_hour': quietStartHour,
-        'quiet_end_hour': quietEndHour,
-        'sync_port': syncPort,
-        'last_backup_at': lastBackupAt,
-        'webdav_url': webdavUrl,
-        'webdav_user': webdavUser,
-        'webdav_folder': webdavFolder,
-        'webdav_sync_folder': webdavSyncFolder,
-        'webdav_retention': webdavRetention,
-        'backup_auto_enabled': backupAutoEnabled,
-        'backup_interval_days': backupIntervalDays,
-        'backup_retention': backupRetention,
-        'watch_folder_enabled': watchFolderEnabled,
-        'watch_folder_path': watchFolderPath,
-        'watch_folder_action': watchFolderAction,
-        'sync_folder_path': syncFolderPath,
-        'sync_download_policy': syncDownloadPolicy,
-        'auto_update_enabled': autoUpdateEnabled,
-        'auto_update_folder': autoUpdateFolder,
-        'auto_update_auto_install': autoUpdateAutoInstall,
-        'registry_columns': registryColumns,
-        'registry_group_by': registryGroupBy,
-      };
+    'theme_mode': themeMode,
+    'theme_accent': themeAccent,
+    'theme_density': themeDensity,
+    'high_contrast': highContrast,
+    'notifications_enabled': notificationsEnabled,
+    'hide_notification_titles': hideNotificationTitles,
+    'reminder_days_before': reminderDaysBefore,
+    'daily_digest_enabled': dailyDigestEnabled,
+    'digest_hour': digestHour,
+    'digest_minute': digestMinute,
+    'tray_enabled': trayEnabled,
+    'minimize_to_tray': minimizeToTray,
+    'autostart': autostart,
+    'panic_hotkey_enabled': panicHotkeyEnabled,
+    'lock_on_hide': lockOnHide,
+    'auto_lock_minutes': autoLockMinutes,
+    'secure_screen': secureScreen,
+    'quiet_hours_enabled': quietHoursEnabled,
+    'quiet_start_hour': quietStartHour,
+    'quiet_end_hour': quietEndHour,
+    'sync_port': syncPort,
+    'last_backup_at': lastBackupAt,
+    'webdav_url': webdavUrl,
+    'webdav_user': webdavUser,
+    'webdav_folder': webdavFolder,
+    'webdav_sync_folder': webdavSyncFolder,
+    'webdav_retention': webdavRetention,
+    'backup_auto_enabled': backupAutoEnabled,
+    'backup_interval_days': backupIntervalDays,
+    'backup_retention': backupRetention,
+    'watch_folder_enabled': watchFolderEnabled,
+    'watch_folder_path': watchFolderPath,
+    'watch_folder_action': watchFolderAction,
+    'sync_folder_path': syncFolderPath,
+    'sync_download_policy': syncDownloadPolicy,
+    'auto_update_enabled': autoUpdateEnabled,
+    'auto_update_folder': autoUpdateFolder,
+    'auto_update_auto_install': autoUpdateAutoInstall,
+    'registry_columns': registryColumns,
+    'registry_group_by': registryGroupBy,
+  };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
-        themeMode: (json['theme_mode'] ?? 'system').toString(),
-        notificationsEnabled: json['notifications_enabled'] != false,
-        reminderDaysBefore: (json['reminder_days_before'] as num?)?.toInt() ?? 3,
-        dailyDigestEnabled: json['daily_digest_enabled'] != false,
-        digestHour: (json['digest_hour'] as num?)?.toInt() ?? 9,
-        digestMinute: (json['digest_minute'] as num?)?.toInt() ?? 0,
-        trayEnabled: json['tray_enabled'] != false,
-        minimizeToTray: json['minimize_to_tray'] != false,
-        autostart: json['autostart'] == true,
-        panicHotkeyEnabled: json['panic_hotkey_enabled'] != false,
-        lockOnHide: json['lock_on_hide'] == true,
-        autoLockMinutes: (json['auto_lock_minutes'] as num?)?.toInt() ?? 5,
-        secureScreen: json['secure_screen'] == true,
-        quietHoursEnabled: json['quiet_hours_enabled'] == true,
-        quietStartHour: (json['quiet_start_hour'] as num?)?.toInt() ?? 23,
-        quietEndHour: (json['quiet_end_hour'] as num?)?.toInt() ?? 8,
-        syncPort: (json['sync_port'] as num?)?.toInt() ?? 47653,
-        lastBackupAt: (json['last_backup_at'] as num?)?.toInt(),
-        webdavUrl: (json['webdav_url'] ?? '').toString(),
-        webdavUser: (json['webdav_user'] ?? '').toString(),
-        webdavFolder: (json['webdav_folder'] ?? 'docradar-backups').toString(),
-        webdavSyncFolder: (json['webdav_sync_folder'] ?? 'docradar-sync').toString(),
-        webdavRetention: (json['webdav_retention'] as num?)?.toInt() ?? 7,
-        backupAutoEnabled: json['backup_auto_enabled'] == true,
-        backupIntervalDays: (json['backup_interval_days'] as num?)?.toInt() ?? 1,
-        backupRetention: (json['backup_retention'] as num?)?.toInt() ?? 10,
-        watchFolderEnabled: json['watch_folder_enabled'] == true,
-        watchFolderPath: (json['watch_folder_path'] ?? '').toString(),
-        watchFolderAction: (json['watch_folder_action'] ?? 'move').toString(),
-        syncFolderPath: (json['sync_folder_path'] ?? '').toString(),
-        syncDownloadPolicy: (json['sync_download_policy'] ?? 'hybrid').toString(),
-        autoUpdateEnabled: json['auto_update_enabled'] != false,
-        autoUpdateFolder: (json['auto_update_folder'] ?? '').toString(),
-        autoUpdateAutoInstall: json['auto_update_auto_install'] == true,
-        registryColumns: (json['registry_columns'] as List?)?.map((e) => e.toString()).toList(),
-        registryGroupBy: (json['registry_group_by'] ?? 'none').toString(),
-      );
+    themeMode: (json['theme_mode'] ?? 'system').toString(),
+    themeAccent: (json['theme_accent'] ?? 'petrol').toString(),
+    themeDensity: (json['theme_density'] ?? 'standard').toString(),
+    highContrast: json['high_contrast'] == true,
+    notificationsEnabled: json['notifications_enabled'] != false,
+    hideNotificationTitles: json['hide_notification_titles'] == true,
+    reminderDaysBefore: (json['reminder_days_before'] as num?)?.toInt() ?? 3,
+    dailyDigestEnabled: json['daily_digest_enabled'] != false,
+    digestHour: (json['digest_hour'] as num?)?.toInt() ?? 9,
+    digestMinute: (json['digest_minute'] as num?)?.toInt() ?? 0,
+    trayEnabled: json['tray_enabled'] != false,
+    minimizeToTray: json['minimize_to_tray'] != false,
+    autostart: json['autostart'] == true,
+    panicHotkeyEnabled: json['panic_hotkey_enabled'] != false,
+    lockOnHide: json['lock_on_hide'] == true,
+    autoLockMinutes: (json['auto_lock_minutes'] as num?)?.toInt() ?? 5,
+    secureScreen: json['secure_screen'] == true,
+    quietHoursEnabled: json['quiet_hours_enabled'] == true,
+    quietStartHour: (json['quiet_start_hour'] as num?)?.toInt() ?? 23,
+    quietEndHour: (json['quiet_end_hour'] as num?)?.toInt() ?? 8,
+    syncPort: (json['sync_port'] as num?)?.toInt() ?? 47653,
+    lastBackupAt: (json['last_backup_at'] as num?)?.toInt(),
+    webdavUrl: (json['webdav_url'] ?? '').toString(),
+    webdavUser: (json['webdav_user'] ?? '').toString(),
+    webdavFolder: (json['webdav_folder'] ?? 'docradar-backups').toString(),
+    webdavSyncFolder: (json['webdav_sync_folder'] ?? 'docradar-sync')
+        .toString(),
+    webdavRetention: (json['webdav_retention'] as num?)?.toInt() ?? 7,
+    backupAutoEnabled: json['backup_auto_enabled'] == true,
+    backupIntervalDays: (json['backup_interval_days'] as num?)?.toInt() ?? 1,
+    backupRetention: (json['backup_retention'] as num?)?.toInt() ?? 10,
+    watchFolderEnabled: json['watch_folder_enabled'] == true,
+    watchFolderPath: (json['watch_folder_path'] ?? '').toString(),
+    watchFolderAction: (json['watch_folder_action'] ?? 'move').toString(),
+    syncFolderPath: (json['sync_folder_path'] ?? '').toString(),
+    syncDownloadPolicy: (json['sync_download_policy'] ?? 'hybrid').toString(),
+    autoUpdateEnabled: json['auto_update_enabled'] != false,
+    autoUpdateFolder: (json['auto_update_folder'] ?? '').toString(),
+    autoUpdateAutoInstall: json['auto_update_auto_install'] == true,
+    registryColumns: (json['registry_columns'] as List?)
+        ?.map((e) => e.toString())
+        .toList(),
+    registryGroupBy: (json['registry_group_by'] ?? 'none').toString(),
+  );
 
   static AppSettings load(File file) {
     try {
       if (file.existsSync()) {
         final map = jsonDecode(file.readAsStringSync());
-        if (map is Map) return AppSettings.fromJson(map.cast<String, dynamic>());
+        if (map is Map)
+          return AppSettings.fromJson(map.cast<String, dynamic>());
       }
     } catch (_) {}
     return AppSettings();
@@ -198,7 +229,10 @@ class AppSettings {
   Future<void> save(File file) async {
     file.parent.createSync(recursive: true);
     final tmp = File('${file.path}.tmp');
-    await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(toJson()), flush: true);
+    await tmp.writeAsString(
+      const JsonEncoder.withIndent('  ').convert(toJson()),
+      flush: true,
+    );
     if (file.existsSync()) await file.delete();
     await tmp.rename(file.path);
   }
@@ -206,16 +240,24 @@ class AppSettings {
 
 /// Local device identity (stored beside the vault; not secret).
 class DeviceIdentity {
-  const DeviceIdentity({required this.id, required this.name, required this.platform});
+  const DeviceIdentity({
+    required this.id,
+    required this.name,
+    required this.platform,
+  });
   final String id;
   final String name;
   final String platform;
 
-  Map<String, dynamic> toJson() => {'device_id': id, 'device_name': name, 'platform': platform};
+  Map<String, dynamic> toJson() => {
+    'device_id': id,
+    'device_name': name,
+    'platform': platform,
+  };
 
   factory DeviceIdentity.fromJson(Map<String, dynamic> json) => DeviceIdentity(
-        id: json['device_id'].toString(),
-        name: (json['device_name'] ?? 'Устройство').toString(),
-        platform: (json['platform'] ?? 'unknown').toString(),
-      );
+    id: json['device_id'].toString(),
+    name: (json['device_name'] ?? 'Устройство').toString(),
+    platform: (json['platform'] ?? 'unknown').toString(),
+  );
 }

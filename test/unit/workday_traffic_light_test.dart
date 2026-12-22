@@ -29,21 +29,48 @@ void main() {
 
     test('addWorkdays skips weekends and holidays', () {
       // Friday 6 March 2026 + 1 workday: 9 March is a holiday, so 10 March.
-      expect(calendar.addWorkdays(DateTime(2026, 3, 6), 1), DateTime(2026, 3, 10));
+      expect(
+        calendar.addWorkdays(DateTime(2026, 3, 6), 1),
+        DateTime(2026, 3, 10),
+      );
       // Thursday 30 April + 1 workday -> 4 May (1-3 May weekend; 4 May Monday).
-      expect(calendar.addWorkdays(DateTime(2026, 4, 30), 1), DateTime(2026, 5, 4));
+      expect(
+        calendar.addWorkdays(DateTime(2026, 4, 30), 1),
+        DateTime(2026, 5, 4),
+      );
       // 10 workdays after Monday 12 January 2026 -> Monday 26 January.
-      expect(calendar.addWorkdays(DateTime(2026, 1, 12), 10), DateTime(2026, 1, 26));
+      expect(
+        calendar.addWorkdays(DateTime(2026, 1, 12), 10),
+        DateTime(2026, 1, 26),
+      );
       // Zero stays put, negative walks backwards.
-      expect(calendar.addWorkdays(DateTime(2026, 1, 12), 0), DateTime(2026, 1, 12));
-      expect(calendar.addWorkdays(DateTime(2026, 1, 12), -1), DateTime(2025, 12, 31));
+      expect(
+        calendar.addWorkdays(DateTime(2026, 1, 12), 0),
+        DateTime(2026, 1, 12),
+      );
+      expect(
+        calendar.addWorkdays(DateTime(2026, 1, 12), -1),
+        DateTime(2025, 12, 31),
+      );
     });
 
     test('workdaysBetween counts only workdays', () {
-      expect(calendar.workdaysBetween(DateTime(2026, 1, 8), DateTime(2026, 1, 12)), 1);
-      expect(calendar.workdaysBetween(DateTime(2026, 1, 12), DateTime(2026, 1, 23)), 9);
-      expect(calendar.workdaysBetween(DateTime(2026, 1, 23), DateTime(2026, 1, 12)), -9);
-      expect(calendar.workdaysBetween(DateTime(2026, 1, 12), DateTime(2026, 1, 12)), 0);
+      expect(
+        calendar.workdaysBetween(DateTime(2026, 1, 8), DateTime(2026, 1, 12)),
+        1,
+      );
+      expect(
+        calendar.workdaysBetween(DateTime(2026, 1, 12), DateTime(2026, 1, 23)),
+        9,
+      );
+      expect(
+        calendar.workdaysBetween(DateTime(2026, 1, 23), DateTime(2026, 1, 12)),
+        -9,
+      );
+      expect(
+        calendar.workdaysBetween(DateTime(2026, 1, 12), DateTime(2026, 1, 12)),
+        0,
+      );
     });
 
     test('weekend warning points to the previous working day', () {
@@ -55,8 +82,14 @@ void main() {
     });
 
     test('deadlineFrom supports calendar and workday modes', () {
-      expect(calendar.deadlineFrom(DateTime(2026, 4, 30), 1, 'calendar'), DateTime(2026, 5, 1));
-      expect(calendar.deadlineFrom(DateTime(2026, 4, 30), 1, 'workdays'), DateTime(2026, 5, 4));
+      expect(
+        calendar.deadlineFrom(DateTime(2026, 4, 30), 1, 'calendar'),
+        DateTime(2026, 5, 1),
+      );
+      expect(
+        calendar.deadlineFrom(DateTime(2026, 4, 30), 1, 'workdays'),
+        DateTime(2026, 5, 4),
+      );
     });
   });
 
@@ -64,12 +97,20 @@ void main() {
     const ev = TrafficLightEvaluator();
 
     test('archived has highest priority even when overdue', () {
-      final r = ev.evaluate(today: DateTime(2026, 3, 1), dueDate: DateTime(2026, 2, 1), statusOverride: 'archived');
+      final r = ev.evaluate(
+        today: DateTime(2026, 3, 1),
+        dueDate: DateTime(2026, 2, 1),
+        statusOverride: 'archived',
+      );
       expect(r.status, TrafficStatus.archived);
     });
 
     test('done overrides deadline states', () {
-      final r = ev.evaluate(today: DateTime(2026, 3, 1), dueDate: DateTime(2026, 2, 1), statusOverride: 'done');
+      final r = ev.evaluate(
+        today: DateTime(2026, 3, 1),
+        dueDate: DateTime(2026, 2, 1),
+        statusOverride: 'done',
+      );
       expect(r.status, TrafficStatus.done);
     });
 
@@ -81,7 +122,11 @@ void main() {
     });
 
     test('overdue is never masked by in_progress override', () {
-      final r = ev.evaluate(today: DateTime(2026, 3, 1), dueDate: DateTime(2026, 2, 20), statusOverride: 'in_progress');
+      final r = ev.evaluate(
+        today: DateTime(2026, 3, 1),
+        dueDate: DateTime(2026, 2, 20),
+        statusOverride: 'in_progress',
+      );
       expect(r.status, TrafficStatus.overdue);
       expect(r.isInProgressOverdue, isTrue);
       expect(r.daysLeft, -9);
@@ -89,28 +134,49 @@ void main() {
     });
 
     test('in_progress is blue while the deadline has not passed', () {
-      final r = ev.evaluate(today: DateTime(2026, 3, 1), dueDate: DateTime(2026, 3, 2), statusOverride: 'in_progress');
+      final r = ev.evaluate(
+        today: DateTime(2026, 3, 1),
+        dueDate: DateTime(2026, 3, 2),
+        statusOverride: 'in_progress',
+      );
       expect(r.status, TrafficStatus.inProgress);
     });
 
     test('critical / warning / ok thresholds', () {
       final today = DateTime(2026, 3, 1);
-      final critical = ev.evaluate(today: today, dueDate: today, bufferDays: [60, 30, 7, 1]);
+      final critical = ev.evaluate(
+        today: today,
+        dueDate: today,
+        bufferDays: [60, 30, 7, 1],
+      );
       expect(critical.status, TrafficStatus.critical);
       expect(critical.daysLeft, 0);
 
-      final warning = ev.evaluate(today: today, dueDate: addCalendarDays(today, 20), bufferDays: [60, 30, 7, 1]);
+      final warning = ev.evaluate(
+        today: today,
+        dueDate: addCalendarDays(today, 20),
+        bufferDays: [60, 30, 7, 1],
+      );
       expect(warning.status, TrafficStatus.warning);
       expect(warning.daysLeft, 20);
 
-      final ok = ev.evaluate(today: today, dueDate: addCalendarDays(today, 120), bufferDays: [60, 30, 7, 1]);
+      final ok = ev.evaluate(
+        today: today,
+        dueDate: addCalendarDays(today, 120),
+        bufferDays: [60, 30, 7, 1],
+      );
       expect(ok.status, TrafficStatus.ok);
     });
 
     test('lead-time window expands warning and flags submission window', () {
       final today = DateTime(2026, 3, 1);
       // Due in 45 days, buffers warning at 30, but registration lead time 60 days.
-      final r = ev.evaluate(today: today, dueDate: addCalendarDays(today, 45), leadTimeDays: 60, bufferDays: [30, 14, 7, 1]);
+      final r = ev.evaluate(
+        today: today,
+        dueDate: addCalendarDays(today, 45),
+        leadTimeDays: 60,
+        bufferDays: [30, 14, 7, 1],
+      );
       expect(r.status, TrafficStatus.warning);
       expect(r.submissionWindowTriggered, isTrue);
       expect(r.effectiveWarning, 60);
@@ -120,12 +186,21 @@ void main() {
 
     test('critical still wins inside the lead-time window', () {
       final today = DateTime(2026, 3, 1);
-      final r = ev.evaluate(today: today, dueDate: addCalendarDays(today, 5), leadTimeDays: 60, bufferDays: [30, 14, 7, 1]);
+      final r = ev.evaluate(
+        today: today,
+        dueDate: addCalendarDays(today, 5),
+        leadTimeDays: 60,
+        bufferDays: [30, 14, 7, 1],
+      );
       expect(r.status, TrafficStatus.critical);
     });
 
     test('all action items done marks a prescription as done', () {
-      final r = ev.evaluate(today: DateTime(2026, 3, 1), dueDate: DateTime(2026, 2, 1), allActionItemsDone: true);
+      final r = ev.evaluate(
+        today: DateTime(2026, 3, 1),
+        dueDate: DateTime(2026, 2, 1),
+        allActionItemsDone: true,
+      );
       expect(r.status, TrafficStatus.done);
     });
 
@@ -146,12 +221,12 @@ void main() {
     });
 
     test('clear mapping of all statuses to traffic colours', () {
-      expect(TrafficStatus.ok.color.toARGB32(), 0xFF16A34A);
-      expect(TrafficStatus.inProgress.color.toARGB32(), 0xFF2563EB);
-      expect(TrafficStatus.warning.color.toARGB32(), 0xFFD97706);
-      expect(TrafficStatus.critical.color.toARGB32(), 0xFFEA580C);
-      expect(TrafficStatus.overdue.color.toARGB32(), 0xFFDC2626);
-      expect(TrafficStatus.archived.color.toARGB32(), 0xFF64748B);
+      expect(TrafficStatus.ok.color.toARGB32(), 0xFF2E7D4F);
+      expect(TrafficStatus.inProgress.color.toARGB32(), 0xFF2B6CB0);
+      expect(TrafficStatus.warning.color.toARGB32(), 0xFFB26A00);
+      expect(TrafficStatus.critical.color.toARGB32(), 0xFFC2410C);
+      expect(TrafficStatus.overdue.color.toARGB32(), 0xFFB42318);
+      expect(TrafficStatus.archived.color.toARGB32(), 0xFF6B7280);
     });
   });
 }

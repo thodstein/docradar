@@ -44,7 +44,10 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _controller.addListener(_onControllerChanged);
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
-    _idleTimer = Timer.periodic(const Duration(seconds: 20), (_) => _checkIdleLock());
+    _idleTimer = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => _checkIdleLock(),
+    );
     // ignore: discarded_futures
     _bootstrap();
   }
@@ -62,10 +65,13 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
   void _checkIdleLock() {
     final s = _settingsOrNull();
     if (s == null || s.autoLockMinutes <= 0) return;
-    if (!_controller.isUnlocked || _controller.onboardingRecoveryKey != null) return;
+    if (!_controller.isUnlocked || _controller.onboardingRecoveryKey != null)
+      return;
     final idle = DateTime.now().difference(_lastActivity);
     if (idle >= Duration(minutes: s.autoLockMinutes)) {
       _lastActivity = DateTime.now();
+      if (_controller.busy || _controller.importing || _controller.syncing)
+        return;
       unawaited(_controller.lock());
     }
   }
@@ -93,7 +99,11 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
         onSync: () async {
           if (!_controller.isUnlocked) return;
           final devices = await _controller.pairedDevices();
-          final active = devices.where((d) => d.isRevoked == 0 && (d.lastKnownIp ?? '').isNotEmpty).toList();
+          final active = devices
+              .where(
+                (d) => d.isRevoked == 0 && (d.lastKnownIp ?? '').isNotEmpty,
+              )
+              .toList();
           if (active.isNotEmpty) await _controller.syncWithDevice(active.first);
         },
         onHiddenCb: () async {
@@ -106,7 +116,8 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
     try {
       await NotificationService.instance.init(
         onTap: (payload) => _controller.handleDeepLink(payload),
-        onAction: (actionId, payload) => _controller.handleNotificationAction(actionId, payload),
+        onAction: (actionId, payload) =>
+            _controller.handleNotificationAction(actionId, payload),
       );
     } catch (_) {}
     unawaited(_controller.init());
@@ -114,9 +125,11 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.hidden && state != AppLifecycleState.paused) return;
+    if (state != AppLifecycleState.hidden && state != AppLifecycleState.paused)
+      return;
     if (!mounted) return;
-    if (!_controller.isUnlocked || _controller.onboardingRecoveryKey != null) return;
+    if (!_controller.isUnlocked || _controller.onboardingRecoveryKey != null)
+      return;
     AppSettings? s;
     try {
       s = _controller.settings;
@@ -127,7 +140,8 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
   }
 
   void _onControllerChanged() {
-    if (_controller.stage == VaultStage.unlocked && _controller.onboardingRecoveryKey == null) {
+    if (_controller.stage == VaultStage.unlocked &&
+        _controller.onboardingRecoveryKey == null) {
       _scheduleDeepLinkCheck();
     }
   }
@@ -142,7 +156,8 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
       if (!mounted) return;
       final router = _router;
       if (router == null) return;
-      if (!_controller.isUnlocked || _controller.onboardingRecoveryKey != null) return;
+      if (!_controller.isUnlocked || _controller.onboardingRecoveryKey != null)
+        return;
       final raw = _controller.consumePendingDeepLink();
       if (raw == null) return;
       final target = _routeForDeepLink(raw);
@@ -162,11 +177,14 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
     final qp = uri.queryParameters;
     String route(String path, [Map<String, String> extra = const {}]) {
       final merged = <String, String>{...extra, ...qp};
-      return merged.isEmpty ? path : Uri(path: path, queryParameters: merged).toString();
+      return merged.isEmpty
+          ? path
+          : Uri(path: path, queryParameters: merged).toString();
     }
 
     if (seg.length >= 2 && seg[0] == 'doc') return route('/doc/${seg[1]}');
-    if (seg.length >= 2 && seg[0] == 'dossier') return route('/dossiers', {'open': seg[1]});
+    if (seg.length >= 2 && seg[0] == 'dossier')
+      return route('/dossiers', {'open': seg[1]});
     if (seg.isNotEmpty) {
       return switch (seg[0]) {
         'inbox' => route('/inbox'),
@@ -198,10 +216,10 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
   }
 
   ThemeMode _themeMode() => switch (_settingsOrNull()?.themeMode) {
-        'light' => ThemeMode.light,
-        'dark' => ThemeMode.dark,
-        _ => ThemeMode.system,
-      };
+    'light' => ThemeMode.light,
+    'dark' => ThemeMode.dark,
+    _ => ThemeMode.system,
+  };
 
   static const _delegates = <LocalizationsDelegate<dynamic>>[
     GlobalMaterialLocalizations.delegate,
@@ -231,16 +249,32 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
     // Depend on the controller so the root switches screens on stage changes.
     final c = AppScope.of(context);
     final mode = _themeMode();
+    final s = _settingsOrNull();
+    final accentId = s?.themeAccent ?? 'petrol';
+    final densityId = s?.themeDensity ?? 'standard';
+    final highContrast = s?.highContrast ?? false;
+    final lightTheme = DocRadarTheme.light(
+      accentId: accentId,
+      densityId: densityId,
+      highContrast: highContrast,
+    );
+    final darkTheme = DocRadarTheme.dark(
+      accentId: accentId,
+      densityId: densityId,
+      highContrast: highContrast,
+    );
     final stage = c.stage;
-    final showOnboarding = stage == VaultStage.onboarding || (stage == VaultStage.unlocked && c.onboardingRecoveryKey != null);
+    final showOnboarding =
+        stage == VaultStage.onboarding ||
+        (stage == VaultStage.unlocked && c.onboardingRecoveryKey != null);
 
     if (showOnboarding) {
       return MaterialApp(
         key: const ValueKey('docradar-onboarding'),
         title: 'DocRadar',
         debugShowCheckedModeBanner: false,
-        theme: DocRadarTheme.light(),
-        darkTheme: DocRadarTheme.dark(),
+        theme: lightTheme,
+        darkTheme: darkTheme,
         themeMode: mode,
         locale: const Locale('ru'),
         supportedLocales: _supportedLocales,
@@ -254,8 +288,8 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
         key: const ValueKey('docradar-locked'),
         title: 'DocRadar',
         debugShowCheckedModeBanner: false,
-        theme: DocRadarTheme.light(),
-        darkTheme: DocRadarTheme.dark(),
+        theme: lightTheme,
+        darkTheme: darkTheme,
         themeMode: mode,
         locale: const Locale('ru'),
         supportedLocales: _supportedLocales,
@@ -271,8 +305,8 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
         key: const ValueKey('docradar-shell'),
         title: 'DocRadar',
         debugShowCheckedModeBanner: false,
-        theme: DocRadarTheme.light(),
-        darkTheme: DocRadarTheme.dark(),
+        theme: lightTheme,
+        darkTheme: darkTheme,
         themeMode: mode,
         locale: const Locale('ru'),
         supportedLocales: _supportedLocales,
@@ -285,8 +319,8 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
       key: const ValueKey('docradar-splash'),
       title: 'DocRadar',
       debugShowCheckedModeBanner: false,
-      theme: DocRadarTheme.light(),
-      darkTheme: DocRadarTheme.dark(),
+      theme: lightTheme,
+      darkTheme: darkTheme,
       themeMode: mode,
       locale: const Locale('ru'),
       supportedLocales: _supportedLocales,
@@ -313,7 +347,9 @@ class _SplashScreen extends StatelessWidget {
             end: Alignment.bottomRight,
             colors: [
               theme.colorScheme.surface,
-              theme.colorScheme.primaryContainer.withValues(alpha: theme.brightness == Brightness.dark ? 0.25 : 0.45),
+              theme.colorScheme.primaryContainer.withValues(
+                alpha: theme.brightness == Brightness.dark ? 0.25 : 0.45,
+              ),
             ],
           ),
         ),
@@ -331,37 +367,81 @@ class _SplashScreen extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: DocRadarColors.petrol,
                       borderRadius: BorderRadius.circular(24),
-                      boxShadow: [BoxShadow(color: DocRadarColors.petrol.withValues(alpha: 0.32), blurRadius: 28, offset: const Offset(0, 10))],
+                      boxShadow: [
+                        BoxShadow(
+                          color: DocRadarColors.petrol.withValues(alpha: 0.32),
+                          blurRadius: 28,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
                     ),
-                    child: const Icon(Icons.radar_rounded, color: Colors.white, size: 46),
+                    child: const Icon(
+                      Icons.radar_rounded,
+                      color: Colors.white,
+                      size: 46,
+                    ),
                   ),
                   const SizedBox(height: 20),
-                  Text('DocRadar', style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.5)),
+                  Text(
+                    'DocRadar',
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.5,
+                    ),
+                  ),
                   const SizedBox(height: 6),
                   Text(
                     'Локальное зашифрованное хранилище документов и сроков',
                     textAlign: TextAlign.center,
-                    style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
                   const SizedBox(height: 28),
                   if (error == null) ...[
-                    const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.6)),
+                    const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(strokeWidth: 2.6),
+                    ),
                     const SizedBox(height: 14),
-                    Text('Подготовка хранилища…', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                    Text(
+                      'Подготовка хранилища…',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                   ] else ...[
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: DocRadarColors.trafficOverdue.withValues(alpha: 0.1),
+                        color: DocRadarColors.trafficOverdue.withValues(
+                          alpha: 0.1,
+                        ),
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: DocRadarColors.trafficOverdue.withValues(alpha: 0.35)),
+                        border: Border.all(
+                          color: DocRadarColors.trafficOverdue.withValues(
+                            alpha: 0.35,
+                          ),
+                        ),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Icon(Icons.error_outline_rounded, color: DocRadarColors.trafficOverdue, size: 20),
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            color: DocRadarColors.trafficOverdue,
+                            size: 20,
+                          ),
                           const SizedBox(width: 10),
-                          Expanded(child: Text(error!, style: theme.textTheme.bodySmall?.copyWith(height: 1.4))),
+                          Expanded(
+                            child: Text(
+                              error!,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                height: 1.4,
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                     ),
