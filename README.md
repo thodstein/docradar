@@ -61,7 +61,9 @@
 2. **CI** (`ci.yml`) автоматически запускает `flutter analyze --no-fatal-infos`
    и `flutter test --concurrency=2` на каждый push/PR.
 3. **Build Windows and Android** (`build-all.yml`) запускается автоматически
-   на каждый push в `main`, по тегу `v*` и вручную (**Run workflow**).
+   на каждый push в `main`, по тегу `v*` и вручную (**Run workflow**). Сборка
+   уже проверена в GitHub Actions: собираются Windows x64 zip и Android
+   debug/universal/split APK + AAB (используются JDK 21, compileSdk 37).
    В артефактах появляются:
    - `DocRadar-windows-x64-release.zip` — готовая Windows-сборка;
    - `DocRadar-android-debug.apk`, `DocRadar-android-release-universal.apk`,
@@ -69,7 +71,9 @@
    - `DocRadar-update-package` — `docradar_update.json` (SHA-256 манифест) и
      пакеты для Windows/Android.
 4. На push в `main` автоматически создаётся/обновляется prerelease
-   **`auto-latest`** с этими файлами; тег `v*` публикует обычный релиз.
+   **[`auto-latest`](https://github.com/thodstein/docradar/releases/tag/auto-latest)**
+   с этими файлами (включая `docradar_update.json`); тег `v*` публикует
+   обычный релиз.
 5. Для подписи release-APK добавьте секреты репозитория
    `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
    `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`; без них release подписывается

@@ -27,9 +27,12 @@ the app.
   deprecation notices from the pinned Flutter/pdfrx packages and
   `package:flutter/material.dart`). `flutter analyze --no-fatal-infos` exits 0
   (used by CI because info-level lints are non-fatal).
-- `flutter test --concurrency=2` — **150 tests passed, 0 failed** (on this
-  machine the default parallel file concurrency can exhaust thread limits with
-  isolate-heavy tests, so CI and local runs use `--concurrency=2`):
+- `flutter test --concurrency=2` — **150 tests passed, 0 failed** on Windows; on
+  Linux CI **149 passed, 1 skipped** (the PDFium thumbnail rendering test is
+  skipped on headless Ubuntu because pdfrx 2.4.8 cannot load pdfium there; the
+  app targets Windows and Android and the test runs on Windows locally). On
+  this machine the default parallel file concurrency can exhaust thread limits
+  with isolate-heavy tests, so CI and local runs use `--concurrency=2`:
   - `test/unit/crypto_vault_test.dart` — Argon2id/AES-GCM, chunked 11 MiB blob,
     AAD binding, SQLCipher opening & no-plaintext check, vault create/unlock/
     recovery-key reset/panic lock/backup container round-trip.
@@ -85,21 +88,34 @@ the app.
 ## Build limitations (honest notes)
 
 - **Windows desktop build (`flutter build windows`)**: not produced on the
-  build machine because Visual Studio C++ workload (MSVC) is absent. Source
-  code, Windows runner and FFI/native-asset hooks are in place. GitHub Actions
-  workflow `.github/workflows/build-all.yml` builds the Windows x64 release zip
-  on `windows-latest` (Visual Studio C++ is preinstalled there); trigger it via
-  **Actions → Build Windows and Android → Run workflow** or push a `v*` tag to
-  attach artifacts to a GitHub Release.
-- **Android APK**: not compiled locally because no JDK (`JAVA_HOME`) is
-  installed on this machine, although Android SDK 36 is present. The workflow
-  builds debug APK, universal release APK, split-per-ABI release APKs
-  (arm64-v8a / armeabi-v7a / x86_64) and an `.aab` on `ubuntu-latest` with
-  Temurin JDK 17. Release signing is automatic when repository secrets
+  local build machine (Visual Studio C++ workload / MSVC is absent), but
+  **GitHub Actions run 50941677963 successfully built `flutter build windows
+  --release`** on `windows-latest` (VS 2026 / MSVC 14.52) and published
+  `DocRadar-windows-x64-release.zip` (27.3 MB). Required fix:
+  `_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS` in
+  `windows/CMakeLists.txt` because MSVC 14.52 rejects C++/WinRT's
+  `<experimental/coroutine>` used by `local_auth_windows` (STL1011).
+- **Android APK**: not compiled on the local machine (no JDK installed,
+  Android SDK 36 present), but **GitHub Actions run 50941677963 successfully
+  built** the debug APK, universal release APK, split-per-ABI release APKs
+  (arm64-v8a / armeabi-v7a / x86_64) and `.aab` on `ubuntu-latest` with
+  Temurin JDK 21. Required fixes: app `compileSdk = 37` +
+  `coreLibraryDesugaring` (`desugar_jdk_libs:2.1.4`) for
+  `flutter_local_notifications 23` / `receive_sharing_intent` /
+  `androidx.core`; root Groovy `android/build.gradle` forces `compileSdk 37`
+  on every plugin module after evaluation (old plugins declare 33/34) and
+  disables release `lintVital` (AGP 9.3.1 lint crashes on plugin sources under
+  JDK 17); CI uses JDK 21. Release signing is automatic when repository secrets
   `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` are set (see
-  `android/app/build.gradle.kts`); otherwise the release build falls back to
-  debug signing so the artifacts remain installable.
+  `android/app/build.gradle.kts`); otherwise release builds fall back to debug
+  signing so the artifacts remain installable.
+- **Auto-update release verified**: the same run built
+  `DocRadar-update-package` with `docradar_update.json` (version `1.1.0`,
+  build `2`, SHA-256 for Windows zip and universal APK) and created/updated the
+  rolling prerelease
+  [`auto-latest`](https://github.com/thodstein/docradar/releases/tag/auto-latest)
+  containing all artifacts, the manifest and the `.aab`.
 - **Offline auto-update**: the app never checks the network. `UpdateService`
   reads `docradar_update.json` + package from a local folder (default
   `<appDir>/updates`, configurable in Settings → Автообновление, e.g. a
@@ -110,8 +126,11 @@ the app.
   (`REQUEST_INSTALL_PACKAGES`; user grants unknown-sources permission when
   prompted). Automatic installation is opt-in because the manifest is not
   cryptographically signed (SHA-256 proves integrity, not authorship). The
-  Windows updater script and Android FileProvider/Kotlin changes were not
-  compiled/exercised locally (no MSVC/JDK); they are built on GitHub runners.
+  app builds successfully on GitHub Actions (Windows + Android, see above);
+  the Windows self-updater script and Android FileProvider/installer flow have
+  not yet been exercised on a real installed release / device (only unit tests
+  with fake installers and ZIP validation), so verify the first real update on
+  a test installation.
   The production calendar can also be updated offline by importing a JSON file
   (merged into `<appDir>/calendar_update.json` and auto-loaded on start).
 - **Auto-build on GitHub Actions**: pushing to `main` now builds Windows and
