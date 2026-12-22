@@ -165,6 +165,16 @@ the app.
   `4f8c4f222e2b5ecf8f79e6d90971af0560d95929929d1a54f6eae23fc73e1123`);
   all 8 assets show `updatedAt 2026-12-22T05:06Z` (GitHub keeps the release's
   original `publishedAt` when assets are replaced).
+- **Per-build prereleases verified**: run
+  [50979196020](https://github.com/thodstein/docradar/actions/runs/50979196020)
+  (commit `a9c68f9`) created
+  [`auto-build-1.2.0-b3-20261222-053214-a9c68f9`](https://github.com/thodstein/docradar/releases/tag/auto-build-1.2.0-b3-20261222-053214-a9c68f9)
+  as a fresh prerelease (`createdAt 2026-12-22T05:32:43Z`, 8 assets with
+  `updatedAt 05:32Z`, body with version/build/commit/run) and updated the
+  rolling `auto-latest` alias (body points to the new build, assets
+  `updatedAt 05:32:55Z`). Each `main` build now creates its own dated release;
+  only the newest 5 `auto-build-*` releases are kept (`KEEP_BUILD_RELEASES`),
+  old ones are pruned automatically.
 - **Offline auto-update**: the app never checks the network. `UpdateService`
   reads `docradar_update.json` + package from a local folder (default
   `<appDir>/updates`, configurable in Settings → Автообновление, e.g. a
