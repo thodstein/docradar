@@ -3,9 +3,9 @@ name: Build Windows and Android
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [main]
     tags:
-      - 'v*'
+      - "v*"
 
 permissions:
   contents: write
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: "21"
 
       - uses: subosito/flutter-action@v2
         with:
@@ -196,7 +196,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish or update rolling prerelease (main)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
