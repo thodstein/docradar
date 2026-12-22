@@ -301,6 +301,11 @@ class ArchiveRepository {
       if (f == null || f.isDeleted == 1) {
         throw const ArchiveException('Целевая папка не найдена.');
       }
+      if (f.workspaceId != row.workspaceId) {
+        throw const ArchiveException(
+          'Папка архива принадлежит другому пространству.',
+        );
+      }
     }
     final changes = DocumentsCompanion(
       folderId: d.Value(folderId),

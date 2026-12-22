@@ -95,8 +95,22 @@ class AutoRouterEngine {
       } else if (targetFolderId != null) {
         final folders = await archive.allFolders();
         final byId = {for (final f in folders) f.id: f};
-        resolvedPath = _pathOf(folders, targetFolderId) ?? '';
-        if (!byId.containsKey(targetFolderId)) targetFolderId = null;
+        final target = byId[targetFolderId];
+        if (target == null ||
+            target.workspaceId != view.doc.workspaceId ||
+            target.isDeleted == 1) {
+          targetFolderId = null;
+        } else {
+          resolvedPath = _pathOf(folders, targetFolderId) ?? '';
+        }
+      }
+      if (targetFolderId != null) {
+        final f = await archive.folderById(targetFolderId);
+        if (f == null ||
+            f.isDeleted == 1 ||
+            f.workspaceId != view.doc.workspaceId) {
+          targetFolderId = null;
+        }
       }
       return RoutingDecision(
         documentId: documentId,

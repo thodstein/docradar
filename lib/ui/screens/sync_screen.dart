@@ -2245,6 +2245,17 @@ class _NetworkDialogState extends State<_NetworkDialog> {
         ),
         FilledButton.icon(
           onPressed: () {
+            final host = _vpnHost.text.trim();
+            if (host.isNotEmpty &&
+                (host.contains('://') ||
+                    host.contains('/') ||
+                    host.contains(' ') ||
+                    !RegExp(r'^[A-Za-z0-9._:\[\]-]+$').hasMatch(host))) {
+              setState(
+                () => _error = 'VPN-адрес укажите без схемы и пути (например 100.64.0.15).',
+              );
+              return;
+            }
             final port = int.tryParse(_vpnPort.text.trim());
             if (port == null || port < 1 || port > 65535) {
               setState(() => _error = 'VPN-порт должен быть от 1 до 65535.');
@@ -2254,7 +2265,7 @@ class _NetworkDialogState extends State<_NetworkDialog> {
               context,
               _NetworkConfig(
                 role: _role,
-                vpnHost: _vpnHost.text.trim(),
+                vpnHost: host,
                 vpnPort: port,
                 fallbackMirror: _mirror,
               ),

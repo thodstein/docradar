@@ -418,7 +418,6 @@ class _RuleDialogState extends State<_RuleDialog> {
   late final TextEditingController _tags;
   late final TextEditingController _buffer;
   late final TextEditingController _retention;
-  late final TextEditingController _minConfidence;
   bool _isArchived = false;
   late String _logic;
   late List<_ConditionRow> _conditions;
@@ -472,23 +471,12 @@ class _RuleDialogState extends State<_RuleDialog> {
     _retention = TextEditingController(
       text: actions['retention_years']?.toString() ?? '',
     );
-    _minConfidence = TextEditingController(
-      text: (r?.minConfidence ?? 0.80).toString(),
-    );
     _isArchived = actions['is_archived'] == true;
   }
 
   @override
   void dispose() {
-    for (final c in [
-      _name,
-      _priority,
-      _template,
-      _tags,
-      _buffer,
-      _retention,
-      _minConfidence,
-    ]) {
+    for (final c in [_name, _priority, _template, _tags, _buffer, _retention]) {
       c.dispose();
     }
     for (final c in _conditions) {
@@ -498,10 +486,13 @@ class _RuleDialogState extends State<_RuleDialog> {
   }
 
   Future<void> _pickTargetFolder() async {
+    final controller = widget.controller;
     final picked = await showArchiveFolderPicker(
       context,
-      widget.controller.archiveFolders,
+      controller.archiveFolders,
       selectedId: _targetFolderId,
+      workspaceId:
+          widget.existing?.workspaceId ?? controller.workspaces.firstOrNull?.id,
       title: 'Целевая папка правила',
     );
     if (picked == null || !mounted) return;
@@ -546,10 +537,6 @@ class _RuleDialogState extends State<_RuleDialog> {
       actions['retention_years'] = retention;
     }
     if (_isArchived) actions['is_archived'] = true;
-    final minConf =
-        (double.tryParse(_minConfidence.text.trim().replaceAll(',', '.')) ??
-                0.8)
-            .clamp(0.0, 1.0);
     Navigator.pop(
       context,
       _RuleFormResult(
@@ -559,7 +546,7 @@ class _RuleDialogState extends State<_RuleDialog> {
         targetFolderId: _targetFolderId,
         targetPathTemplate: _template.text.trim(),
         actions: actions,
-        minConfidence: minConf,
+        minConfidence: widget.existing?.minConfidence ?? 0.80,
       ),
     );
   }
@@ -672,20 +659,6 @@ class _RuleDialogState extends State<_RuleDialog> {
                       controller: _priority,
                       keyboardType: TextInputType.number,
                       decoration: const InputDecoration(labelText: 'Приоритет'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 120,
-                    child: TextField(
-                      controller: _minConfidence,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: const InputDecoration(
-                        labelText: 'Мин. уверенность',
-                        hintText: '0.80',
-                      ),
                     ),
                   ),
                   const SizedBox(width: 8),

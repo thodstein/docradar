@@ -74,6 +74,25 @@ class IncrementalBackupService {
       if (!outputDir.existsSync()) {
         return (backupId: null, knownBlobs: <String>{});
       }
+      // Fast path: latest manifest is mirrored in a tiny JSON sidecar so
+      // continuing a chain never decompresses a multi-GB container.
+      final sidecar = File(p.join(outputDir.path, '.drbak_state.json'));
+      if (sidecar.existsSync()) {
+        try {
+          final state = (jsonDecode(await sidecar.readAsString()) as Map)
+              .cast<String, dynamic>();
+          if (state['format'] == 2 &&
+              state['kind'] == 'drbak_state' &&
+              state['backup_id'] != null) {
+            return (
+              backupId: state['backup_id'].toString(),
+              knownBlobs: (state['known_blobs'] as List? ?? const [])
+                  .map((e) => e.toString())
+                  .toSet(),
+            );
+          }
+        } catch (_) {}
+      }
       final files =
           outputDir
               .listSync()
@@ -202,6 +221,20 @@ class IncrementalBackupService {
       } finally {
         await encoder.close();
       }
+      final stateFile = File(p.join(outputDir.path, '.drbak_state.json'));
+      final stateTmp = File('${stateFile.path}.tmp');
+      await stateTmp.writeAsString(
+        jsonEncode({
+          'format': 2,
+          'kind': 'drbak_state',
+          'vault_id': vaultId,
+          'backup_id': backupId,
+          'known_blobs': known.toList()..sort(),
+        }),
+        flush: true,
+      );
+      if (stateFile.existsSync()) await stateFile.delete();
+      await stateTmp.rename(stateFile.path);
       final result = IncrementalBackupResult(
         file: outFile,
         backupId: backupId,
@@ -308,15 +341,44 @@ class IncrementalBackupService {
         );
       }
     }
-    // Validate chain link when present.
+    // Require a complete chain: earliest backup must be a root, every next
+    // manifest must reference its immediate predecessor by id.
+    final firstPrev = (manifests.first.manifest['previous_backup_id'] ?? '')
+        .toString()
+        .trim();
+    if (firstPrev.isNotEmpty) {
+      throw const IncrementalBackupException(
+        'Цепочка инкрементальных копий неполная: выберите более раннюю копию.',
+      );
+    }
     for (var i = 1; i < manifests.length; i++) {
-      final prev = manifests[i - 1].manifest['backup_id']?.toString();
-      final linked = manifests[i].manifest['previous_backup_id']?.toString();
-      if (linked != null && linked.isNotEmpty && prev != linked) {
+      final prevId = (manifests[i - 1].manifest['backup_id'] ?? '')
+          .toString()
+          .trim();
+      final linked = (manifests[i].manifest['previous_backup_id'] ?? '')
+          .toString()
+          .trim();
+      if (prevId.isEmpty || linked != prevId) {
         throw const IncrementalBackupException(
-          'Цепочка инкрементальных копий разорвана.',
+          'Цепочка инкрементальных копий разорвана или неполная.',
         );
       }
+    }
+    final expectedBlobs = (latest.manifest['known_blobs'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toSet();
+    final presentBlobs = <String>{};
+    for (final m in manifests) {
+      for (final name in m.contents.keys) {
+        if (name.startsWith('blobs/')) {
+          presentBlobs.add(p.basenameWithoutExtension(name));
+        }
+      }
+    }
+    if (!expectedBlobs.every(presentBlobs.contains)) {
+      throw const IncrementalBackupException(
+        'В выбранной цепочке отсутствуют блобы из последнего манифеста.',
+      );
     }
     if (targetVaultDir.existsSync()) {
       targetVaultDir.deleteSync(recursive: true);

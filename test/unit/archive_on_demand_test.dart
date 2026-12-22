@@ -641,6 +641,14 @@ void main() {
         sha256.convert([9, 8, 7, 6, 5]).toString(),
       );
 
+      // Incomplete chain (missing root) must be rejected before restoring DB.
+      await expectLater(
+        service.restoreChain(
+          chain: [second.file],
+          targetVaultDir: Directory(p.join(t.dir.path, 'incomplete_target')),
+        ),
+        throwsA(isA<IncrementalBackupException>()),
+      );
       // Corrupted container is rejected cleanly.
       final corrupt = File(p.join(t.dir.path, 'corrupt.drbak'))
         ..writeAsBytesSync([1, 2, 3, 4, 5]);
@@ -811,6 +819,44 @@ void main() {
             .fetchRemotePagePreview(clientAtt.id, 0, dpi: 120);
         expect(ThumbnailGenerator.isWebP(preview), isTrue);
         expect(preview.length, lessThan(250 * 1024));
+
+        // 3) Incremental .drbak v2 created in vault/backups restores from the
+        // same folder without losing device identity/local vault files.
+        final backup = await controller.createIncrementalBackupV2();
+        expect(backup, isNotNull);
+        final deviceBefore = controller.device.id;
+        await controller.repo.createDocument(
+          const DocumentDraft(title: 'После резервной копии'),
+        );
+        await controller.refresh();
+        expect(
+          controller.visibleViews.any(
+            (v) => v.title == 'После резервной копии',
+          ),
+          isTrue,
+        );
+        final wrong = await controller.restoreIncrementalBackupChain([
+          backup!.file,
+        ], 'Wrong-Password-1');
+        expect(wrong, isNotNull);
+        expect(controller.isUnlocked, isTrue);
+        expect(controller.device.id, deviceBefore);
+        final restoreErr = await controller.restoreIncrementalBackupChain([
+          backup.file,
+        ], 'Correct-Horse-9');
+        expect(restoreErr, isNull);
+        expect(controller.isUnlocked, isTrue);
+        expect(controller.device.id, deviceBefore);
+        expect(
+          controller.visibleViews.any(
+            (v) => v.title == 'После резервной копии',
+          ),
+          isFalse,
+        );
+        expect(
+          controller.visibleViews.any((v) => v.title == 'On-demand договор'),
+          isTrue,
+        );
       },
       timeout: const Timeout(Duration(minutes: 2)),
     );

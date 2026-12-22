@@ -97,6 +97,11 @@ class RoutingRepository {
       if (f == null || f.isDeleted == 1) {
         throw const ArchiveException('Целевая папка правила не найдена.');
       }
+      if (f.workspaceId != ws) {
+        throw const ArchiveException(
+          'Целевая папка правила должна быть в том же пространстве.',
+        );
+      }
     }
     final existing = await (db.select(
       db.routingRules,

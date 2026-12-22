@@ -36,11 +36,13 @@ class _DryRow {
     required this.decision,
     required this.title,
     required this.currentPath,
+    this.workspaceId,
   });
 
   RoutingDecision decision;
   final String title;
   final String currentPath;
+  final String? workspaceId;
   bool selected = true;
 }
 
@@ -84,6 +86,7 @@ class _DryRunSortDialogState extends State<DryRunSortDialog> {
           _DryRow(
             decision: d,
             title: view?.title ?? d.documentId,
+            workspaceId: view?.doc.workspaceId,
             currentPath:
                 controller.archiveFolderPath(view?.doc.folderId) ??
                 'Без папки / Неразобранное',
@@ -112,6 +115,7 @@ class _DryRunSortDialogState extends State<DryRunSortDialog> {
       context,
       controller.archiveFolders,
       selectedId: row.decision.targetFolderId,
+      workspaceId: row.workspaceId,
       title: 'Папка для «${row.title}»',
     );
     if (picked == null || picked == '__root__') return;

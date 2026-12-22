@@ -105,6 +105,14 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
     return out;
   }
 
+  String? _effectiveWorkspace(AppController controller) {
+    if (_workspaceId != null) return _workspaceId;
+    for (final f in controller.archiveFolders) {
+      if (f.id == _selectedFolderId) return f.workspaceId;
+    }
+    return controller.workspaces.firstOrNull?.id;
+  }
+
   List<DocumentView> _filterDocs(AppController controller) {
     final query = _searchCtrl.text.trim().toLowerCase();
     final tokens = query
@@ -114,9 +122,14 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
     final folderSet = _scope == 'folder'
         ? _folderWithDescendants(controller, _selectedFolderId)
         : const <String>{};
+    final effectiveWorkspace = _effectiveWorkspace(controller);
     final out = <DocumentView>[];
     for (final v in controller.visibleViews) {
       if (v.doc.isDeleted != 0) continue;
+      if (effectiveWorkspace != null &&
+          v.doc.workspaceId != effectiveWorkspace) {
+        continue;
+      }
       if (_smartFilter != null && !_smartFilter!.matches(v)) continue;
       if (_smartFilter == null) {
         if (_scope == 'archive' && !v.isArchived) continue;
@@ -148,6 +161,15 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
       return db.compareTo(da);
     });
     return out;
+  }
+
+  Future<String?> _resolveSelectedFolderWorkspace(
+    AppController controller,
+  ) async {
+    final id = _selectedFolderId;
+    if (id == null) return null;
+    final folder = await controller.archiveRepo.folderById(id);
+    return folder?.workspaceId;
   }
 
   Future<void> _createFolder(AppController controller) async {
@@ -187,6 +209,7 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
         parentId: _selectedFolderId,
         workspaceId:
             _workspaceId ??
+            (await _resolveSelectedFolderWorkspace(controller)) ??
             controller.workspaces.firstOrNull?.id ??
             await controller.archiveRepo.defaultWorkspaceId(),
       );
@@ -295,11 +318,12 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
   }
 
   Future<void> _createArchiveDocument(AppController controller) async {
+    final effectiveWorkspaceId = _effectiveWorkspace(controller);
     final view = await showNewDocumentDialog(
       context,
       initialFolderId: _selectedFolderId,
       initialArchived: true,
-      initialWorkspaceId: _workspaceId ?? controller.workspaces.firstOrNull?.id,
+      initialWorkspaceId: effectiveWorkspaceId,
     );
     if (view != null && mounted) {
       await controller.refresh();
@@ -326,6 +350,7 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
         query: result.query,
         workspaceId:
             _workspaceId ??
+            (await _resolveSelectedFolderWorkspace(controller)) ??
             controller.workspaces.firstOrNull?.id ??
             await controller.archiveRepo.defaultWorkspaceId(),
       );
@@ -354,10 +379,13 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
     final controller = AppScope.of(context);
     final theme = Theme.of(context);
     final docs = _filterDocs(controller);
+    final effectiveWorkspaceId = _effectiveWorkspace(controller);
     DocumentView? selected;
     if (_selectedDocId != null) {
       for (final v in controller.visibleViews) {
-        if (v.id == _selectedDocId) {
+        if (v.id == _selectedDocId &&
+            (effectiveWorkspaceId == null ||
+                v.doc.workspaceId == effectiveWorkspaceId)) {
           selected = v;
           break;
         }
@@ -365,11 +393,13 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
     }
     final counts = <String, int>{};
     for (final v in controller.visibleViews) {
+      if (effectiveWorkspaceId != null &&
+          v.doc.workspaceId != effectiveWorkspaceId) {
+        continue;
+      }
       final fid = v.doc.folderId;
       if (fid != null) counts[fid] = (counts[fid] ?? 0) + 1;
     }
-    final effectiveWorkspaceId =
-        _workspaceId ?? controller.workspaces.firstOrNull?.id;
     final folders = controller.archiveFolders
         .where(
           (f) =>
@@ -499,6 +529,7 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                                           onChanged: (v) => setState(() {
                                             _workspaceId = v;
                                             _selectedFolderId = null;
+                                            _selectedDocId = null;
                                             _smartFilter = null;
                                             _smartName = null;
                                           }),

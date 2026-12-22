@@ -95,6 +95,14 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
     return out;
   }
 
+  String? _effectiveWorkspace(AppController controller) {
+    if (_workspaceId != null) return _workspaceId;
+    for (final f in controller.archiveFolders) {
+      if (f.id == _folderId) return f.workspaceId;
+    }
+    return controller.workspaces.firstOrNull?.id;
+  }
+
   List<DocumentView> _docs(AppController controller) {
     final query = _searchCtrl.text.trim().toLowerCase();
     final tokens = query
@@ -102,8 +110,7 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
         .where((t) => t.isNotEmpty)
         .toList();
     final folderSet = _descendants(controller, _folderId);
-    final effectiveWorkspace =
-        _workspaceId ?? controller.workspaces.firstOrNull?.id;
+    final effectiveWorkspace = _effectiveWorkspace(controller);
     final out = <DocumentView>[];
     for (final v in controller.visibleViews) {
       if (v.doc.isDeleted != 0) continue;
@@ -153,8 +160,7 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
     final controller = AppScope.of(context);
     final theme = Theme.of(context);
     final docs = _docs(controller);
-    final effectiveWorkspace =
-        _workspaceId ?? controller.workspaces.firstOrNull?.id;
+    final effectiveWorkspace = _effectiveWorkspace(controller);
     final childFolders = controller.archiveFolders
         .where(
           (f) =>
@@ -434,6 +440,7 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
                             context,
                             controller.archiveFolders,
                             selectedId: view.doc.folderId,
+                            workspaceId: view.doc.workspaceId,
                             title: 'Переместить документ',
                           );
                           if (picked != null) {

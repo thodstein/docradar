@@ -3038,6 +3038,7 @@ class AppController extends ChangeNotifier {
     // Endpoint cache must be re-probed after editing addresses/VPN/mirror.
     pcEndpoint = const ResolvedEndpoint(transport: EndpointTransport.offline);
     notifyListeners();
+    unawaited(refreshPcConnection());
   }
 
   SyncClient _syncClient() => SyncClient(
@@ -3978,12 +3979,31 @@ class AppController extends ChangeNotifier {
   /// in `<vault>/backups`, continuing the previous chain automatically.
   Future<IncrementalBackupResult?> createIncrementalBackupV2() async {
     if (!isUnlocked || busy) return null;
+    _setBusy(true, 'Инкрементальная копия .drbak');
     try {
       // Flush WAL before copying the encrypted DB snapshot so the container is
       // self-consistent even if a background writer was active.
-      try {
-        await repo.db.customStatement('PRAGMA wal_checkpoint(FULL)');
-      } catch (_) {}
+      var checkpointBusy = true;
+      for (var attempt = 0; attempt < 3 && checkpointBusy; attempt++) {
+        try {
+          final rows = await repo.db
+              .customSelect('PRAGMA wal_checkpoint(FULL)')
+              .get();
+          checkpointBusy =
+              rows.isNotEmpty &&
+              ((rows.first.data.values.first as num?)?.toInt() ?? 0) != 0;
+          if (checkpointBusy && attempt < 2) {
+            await Future<void>.delayed(const Duration(milliseconds: 80));
+          }
+        } catch (_) {
+          break;
+        }
+      }
+      if (checkpointBusy) {
+        throw const IncrementalBackupException(
+          'Не удалось зафиксировать журнал WAL: повторите копирование.',
+        );
+      }
       final outputDir = Directory(p.join(vaultDir.path, 'backups'))
         ..createSync(recursive: true);
       final state = await incrementalBackup.latestState(outputDir);
@@ -3996,18 +4016,55 @@ class AppController extends ChangeNotifier {
         previousBackupId: state.backupId,
       );
       errorMessage = null;
-      notifyListeners();
       return result;
     } catch (e) {
       errorMessage = _friendlyError(e);
-      notifyListeners();
       return null;
+    } finally {
+      _setBusy(false);
     }
   }
 
+  void _copyVaultLocalState(Directory from, Directory to) {
+    for (final name in const [
+      'device.json',
+      'private_workspaces.json',
+      'sync_log.json',
+      'transport_state.json',
+    ]) {
+      final src = File(p.join(from.path, name));
+      if (src.existsSync()) {
+        src.copySync(p.join(to.path, name));
+      }
+    }
+    void copyDir(Directory src, Directory dst) {
+      if (!src.existsSync()) return;
+      dst.createSync(recursive: true);
+      for (final e in src.listSync(followLinks: false)) {
+        final name = p.basename(e.path);
+        if (e is Directory) {
+          copyDir(e, Directory(p.join(dst.path, name)));
+        } else if (e is File) {
+          e.copySync(p.join(dst.path, name));
+        }
+      }
+    }
+
+    copyDir(
+      Directory(p.join(from.path, 'lan_tls')),
+      Directory(p.join(to.path, 'lan_tls')),
+    );
+    copyDir(
+      Directory(p.join(from.path, 'backups')),
+      Directory(p.join(to.path, 'backups')),
+    );
+  }
+
   /// Restores a verified chain of `.drbak` v2 files into the vault (locks and
-  /// re-opens it with [password]). The previous vault is kept beside as
-  /// `vault.pre-restore-*` and restored back on failure.
+  /// re-opens it with [password]). The chain is copied into an isolated
+  /// staging folder first, verified + unlocked before touching the live vault;
+  /// device-local files (device.json, PINs, logs, TLS identity, backups) are
+  /// preserved. The previous vault is kept beside as `vault.pre-restore-*`.
   Future<String?> restoreIncrementalBackupChain(
     List<File> chain,
     String password,
@@ -4016,23 +4073,57 @@ class AppController extends ChangeNotifier {
     if (chain.isEmpty) return 'Выберите файлы цепочки .drbak.';
     errorMessage = null;
     _setBusy(true, 'Восстановление цепочки .drbak');
+    Directory? stageRoot;
     Directory? previous;
     try {
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      stageRoot = Directory(
+        p.join(vaultDir.parent.path, 'restore_stage_$stamp'),
+      )..createSync(recursive: true);
+      final copiesDir = Directory(p.join(stageRoot.path, 'chain'))
+        ..createSync(recursive: true);
+      final copies = <File>[];
+      for (var i = 0; i < chain.length; i++) {
+        final src = chain[i];
+        if (!src.existsSync()) {
+          throw IncrementalBackupException('Файл не найден: ${src.path}');
+        }
+        final dst = File(
+          p.join(copiesDir.path, '${i}_${p.basename(src.path)}'),
+        );
+        await src.copy(dst.path);
+        copies.add(dst);
+      }
+      final stagedVault = Directory(p.join(stageRoot.path, 'vault'));
+      await incrementalBackup.restoreChain(
+        chain: copies,
+        targetVaultDir: stagedVault,
+      );
+      // Validate the master password against the staged vault before any
+      // live vault/device state is modified.
+      final probe = VaultManager(
+        crypto: cryptoService,
+        vaultDir: stagedVault,
+        secureStore: secureStore,
+        kdfParams: kdfParams,
+      );
+      try {
+        await probe.unlockWithPassword(password);
+      } finally {
+        probe.lock();
+      }
       if (isUnlocked) {
         await _closeVault();
         vault.lock();
         stage = VaultStage.locked;
       }
-      final stamp = DateTime.now().millisecondsSinceEpoch;
       if (vaultDir.existsSync()) {
         previous = Directory('${vaultDir.path}.pre-restore-$stamp');
         vaultDir.renameSync(previous.path);
+        _copyVaultLocalState(previous, stagedVault);
       }
       try {
-        await incrementalBackup.restoreChain(
-          chain: chain,
-          targetVaultDir: vaultDir,
-        );
+        stagedVault.renameSync(vaultDir.path);
         vault = VaultManager(
           crypto: cryptoService,
           vaultDir: vaultDir,
@@ -4045,10 +4136,25 @@ class AppController extends ChangeNotifier {
         return null;
       } catch (e) {
         try {
+          if (isUnlocked) await _closeVault();
+        } catch (_) {}
+        try {
+          vault.lock();
+        } catch (_) {}
+        try {
           if (vaultDir.existsSync()) vaultDir.deleteSync(recursive: true);
           if (previous != null && previous.existsSync()) {
             previous.renameSync(vaultDir.path);
           }
+        } catch (_) {}
+        try {
+          vault = VaultManager(
+            crypto: cryptoService,
+            vaultDir: vaultDir,
+            secureStore: secureStore,
+            kdfParams: kdfParams,
+          );
+          device = _loadOrCreateDevice();
         } catch (_) {}
         rethrow;
       }
@@ -4056,6 +4162,11 @@ class AppController extends ChangeNotifier {
       errorMessage = _friendlyError(e);
       return errorMessage;
     } finally {
+      try {
+        if (stageRoot != null && stageRoot.existsSync()) {
+          stageRoot.deleteSync(recursive: true);
+        }
+      } catch (_) {}
       _setBusy(false);
     }
   }
@@ -4738,30 +4849,48 @@ class AppController extends ChangeNotifier {
           .toList();
       final lan = <EndpointCandidate>[];
       final vpn = <EndpointCandidate>[];
+      void addCandidate(
+        List<EndpointCandidate> out,
+        String rawHost,
+        int port,
+        String fp,
+        EndpointTransport transport,
+      ) {
+        final host = rawHost.trim();
+        if (host.isEmpty) return;
+        final formatted = host.contains(':') && !host.startsWith('[')
+            ? '[$host]'
+            : host;
+        try {
+          final uri = Uri.parse('https://$formatted:$port');
+          if (uri.host.isNotEmpty) {
+            out.add(
+              EndpointCandidate(
+                uri: uri,
+                transport: transport,
+                pinnedCertSha256: fp,
+              ),
+            );
+          }
+        } catch (_) {}
+      }
+
       for (final d in active) {
         final fp = d.certFingerprintSha256;
-        final ip = (d.lastKnownIp ?? '').trim();
-        final port = d.lastKnownPort ?? settings.syncPort;
-        if (ip.isNotEmpty) {
-          final host = ip.contains(':') && !ip.startsWith('[') ? '[$ip]' : ip;
-          lan.add(
-            EndpointCandidate(
-              uri: Uri.parse('https://$host:$port'),
-              transport: EndpointTransport.lan,
-              pinnedCertSha256: fp,
-            ),
-          );
-        }
-        final vpnHost = (d.vpnHost ?? '').trim();
-        if (vpnHost.isNotEmpty) {
-          vpn.add(
-            EndpointCandidate(
-              uri: Uri.parse('https://$vpnHost:${d.vpnPort}'),
-              transport: EndpointTransport.vpn,
-              pinnedCertSha256: fp,
-            ),
-          );
-        }
+        addCandidate(
+          lan,
+          d.lastKnownIp ?? '',
+          d.lastKnownPort ?? settings.syncPort,
+          fp,
+          EndpointTransport.lan,
+        );
+        addCandidate(
+          vpn,
+          d.vpnHost ?? '',
+          d.vpnPort,
+          fp,
+          EndpointTransport.vpn,
+        );
       }
       final mirror = <EndpointCandidate>[];
       final mirrorPath = settings.syncFolderPath.trim();

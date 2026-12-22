@@ -48,7 +48,18 @@ class _BulkImportDialogState extends State<BulkImportDialog> {
   bool _queueOcr = true;
   bool _toArchive = true;
   bool _busy = false;
+  bool _defaultsLoaded = false;
   String? _error;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_defaultsLoaded) return;
+    _defaultsLoaded = true;
+    final settings = AppScope.read(context).settings;
+    _autoSort = settings.archiveAutoRouteEnabled;
+    _queueOcr = settings.ocrAutoOnImport;
+  }
 
   @override
   void initState() {
