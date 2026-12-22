@@ -1,0 +1,53 @@
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+def newBuildDir = rootProject.layout.buildDirectory.dir("../../build").get()
+rootProject.layout.buildDirectory.value(newBuildDir)
+
+subprojects {
+    def newSubprojectBuildDir = newBuildDir.dir(project.name)
+    project.layout.buildDirectory.value(newSubprojectBuildDir)
+}
+
+// Several third-party Flutter plugins still declare old compileSdk versions
+// (33/34) while their transitive AndroidX dependencies require API 37.
+// Force compileSdk 37 for every Android library/app module after its own
+// build script has been evaluated.
+subprojects { project ->
+    def applyCompileSdkOverride = {
+        def androidExt = project.extensions.findByName("android")
+        if (androidExt == null) return
+        def applied = false
+        def apply = { closure ->
+            if (applied) return
+            try {
+                closure.call()
+                applied = true
+            } catch (Throwable ignored) {}
+        }
+        apply { androidExt.compileSdk(37) }
+        apply { androidExt.compileSdk = 37 }
+        apply { androidExt.compileSdkVersion(37) }
+        apply { androidExt.compileSdkVersion("android-37") }
+        if (!applied) {
+            project.logger.warn("DocRadar: could not force compileSdk 37 for ${project.name}")
+        }
+    }
+    if (project.state.executed) {
+        applyCompileSdkOverride()
+    } else {
+        project.afterEvaluate { applyCompileSdkOverride() }
+    }
+}
+
+subprojects {
+    project.evaluationDependsOn(":app")
+}
+
+tasks.register("clean", Delete) {
+    delete(rootProject.layout.buildDirectory)
+}
