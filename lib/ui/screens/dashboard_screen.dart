@@ -397,25 +397,16 @@ class DashboardScreen extends StatelessWidget {
                           count: pendingOcr.length,
                           busy: controller.busy,
                           onRun: () async {
-                            final done = await controller.runPendingOcr();
+                            final summary = await controller
+                                .runPendingOcrQueue();
                             if (context.mounted) {
-                              if (done > 0) {
-                                showSnack(
-                                  context,
-                                  'Распознано вложений: $done.',
-                                );
-                              } else if (controller.cancelRequested) {
-                                showSnack(
-                                  context,
-                                  'Распознавание отменено — прогресс сохранён.',
-                                );
-                              } else {
-                                showSnack(
-                                  context,
-                                  'Не удалось распознать вложения: проверьте OCR-движок в справке.',
-                                  error: true,
-                                );
-                              }
+                              showSnack(
+                                context,
+                                summary.messageRu,
+                                error:
+                                    summary.failed > 0 ||
+                                    summary.unavailable > 0,
+                              );
                             }
                           },
                         ),

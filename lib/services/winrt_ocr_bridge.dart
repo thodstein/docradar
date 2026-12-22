@@ -14,25 +14,63 @@ const String windowsOcrLanguage = 'ru-RU';
 /// decrypted content is ever written outside the vault temp directory.
 class WindowsOcrBridge {
   WindowsOcrBridge({
-    Future<ProcessResult> Function(String executable, List<String> arguments, Map<String, String> environment)? runProcess,
+    Future<ProcessResult> Function(
+      String executable,
+      List<String> arguments,
+      Map<String, String> environment,
+    )?
+    runProcess,
     Duration timeout = const Duration(seconds: 60),
-  })  : _runProcess = runProcess ?? _defaultRun,
-        _timeout = timeout;
+  }) : _runProcess = runProcess,
+       _timeout = timeout;
 
-  final Future<ProcessResult> Function(String executable, List<String> arguments, Map<String, String> environment) _runProcess;
+  final Future<ProcessResult> Function(
+    String executable,
+    List<String> arguments,
+    Map<String, String> environment,
+  )?
+  _runProcess;
   final Duration _timeout;
 
   bool get isSupported => !kIsWeb && Platform.isWindows;
 
-  static Future<ProcessResult> _defaultRun(String executable, List<String> arguments, Map<String, String> environment) {
-    return Process.run(
+  /// Runs the process with a hard timeout; on timeout the child is killed so
+  /// a hung PowerShell can never write OCR text after cleanup.
+  Future<ProcessResult> _runManaged(
+    String executable,
+    List<String> arguments,
+    Map<String, String> environment,
+  ) async {
+    final process = await Process.start(
       executable,
       arguments,
       environment: environment,
-      stdoutEncoding: utf8,
-      stderrEncoding: utf8,
-      runInShell: false,
     );
+    final stdoutFuture = process.stdout.transform(utf8.decoder).join();
+    final stderrFuture = process.stderr.transform(utf8.decoder).join();
+    try {
+      final code = await process.exitCode.timeout(_timeout);
+      return ProcessResult(
+        process.pid,
+        code,
+        await stdoutFuture,
+        await stderrFuture,
+      );
+    } on TimeoutException {
+      try {
+        process.kill();
+      } catch (_) {}
+      try {
+        await process.exitCode.timeout(const Duration(seconds: 3));
+      } catch (_) {}
+      try {
+        await Future.wait([
+          stdoutFuture.timeout(const Duration(seconds: 1), onTimeout: () => ''),
+          stderrFuture.timeout(const Duration(seconds: 1), onTimeout: () => ''),
+        ]);
+      } catch (_) {}
+      rethrow;
+    }
   }
 
   static const String script = r'''
@@ -86,6 +124,16 @@ try {
     return out;
   }
 
+  /// Maps the OCR language selection (`rus+eng`, `rus`, `eng`) to a WinRT
+  /// BCP-47 language tag. `ru-RU` also recognizes Latin text, so mixed
+  /// Russian+English documents use the Russian model on Windows.
+  static String languageTagFor(String languages) {
+    final normalized = languages.toLowerCase();
+    if (normalized.contains('rus')) return windowsOcrLanguage;
+    if (normalized.contains('eng')) return 'en-US';
+    return windowsOcrLanguage;
+  }
+
   /// `-EncodedCommand` payload: Base64 of UTF-16LE script text.
   static String get encodedCommand => base64.encode(_utf16LeCodeUnits(script));
 
@@ -102,9 +150,12 @@ try {
   }
 
   /// Recognizes text in [image] via WinRT. Returns `null` when the bridge is
-  /// unavailable or PowerShell failed (caller may fall back to Tesseract);
-  /// returns `''` when the engine ran but found no text.
-  Future<String?> recognizeFile(File image, {String language = windowsOcrLanguage}) async {
+  /// unavailable or PowerShell failed/timed out (caller may fall back to
+  /// Tesseract); returns `''` when the engine ran but found no text.
+  Future<String?> recognizeFile(
+    File image, {
+    String language = windowsOcrLanguage,
+  }) async {
     if (!isSupported) return null;
     if (!image.existsSync()) return null;
     // OCR text is written by PowerShell into a UTF-8 sibling file inside the
@@ -113,21 +164,35 @@ try {
     final output = File('${image.path}.ocr.txt');
     try {
       if (output.existsSync()) output.deleteSync();
-      final result = await _runProcess(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodedCommand],
-        {
-          'DOCRADAR_OCR_IMAGE': image.path,
-          'DOCRADAR_OCR_LANG': language,
-          'DOCRADAR_OCR_OUT': output.path,
-        },
-      ).timeout(_timeout);
+      final arguments = [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-EncodedCommand',
+        encodedCommand,
+      ];
+      final environment = {
+        'DOCRADAR_OCR_IMAGE': image.path,
+        'DOCRADAR_OCR_LANG': language,
+        'DOCRADAR_OCR_OUT': output.path,
+      };
+      final inject = _runProcess;
+      final result = inject != null
+          ? await inject(
+              'powershell.exe',
+              arguments,
+              environment,
+            ).timeout(_timeout)
+          : await _runManaged('powershell.exe', arguments, environment);
       if (result.exitCode != 0) return null;
       if (output.existsSync()) {
         final text = await output.readAsString(encoding: utf8);
         return normalizeOutput(text);
       }
-      final raw = result.stdout is String ? result.stdout as String : utf8.decode(result.stdout as List<int>, allowMalformed: true);
+      final raw = result.stdout is String
+          ? result.stdout as String
+          : utf8.decode(result.stdout as List<int>, allowMalformed: true);
       return normalizeOutput(raw);
     } catch (_) {
       return null;

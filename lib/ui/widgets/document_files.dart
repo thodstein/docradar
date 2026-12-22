@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import 'dart:convert';
 
@@ -9,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
 import 'package:printing/printing.dart';
 
+import '../../app/app_controller.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
 import '../../core/database/app_database.dart';
@@ -88,9 +90,11 @@ class _DocumentFilesTabState extends State<DocumentFilesTab> {
       final imported = results.where((r) => r.status == 'imported').length;
       final dup = results.where((r) => r.status == 'duplicate').length;
       final failed = results.where((r) => r.status == 'failed').length;
+      final cancelled = results.where((r) => r.status == 'cancelled').length;
       final parts = [
         if (imported > 0) 'добавлено: $imported',
         if (dup > 0) 'дубликатов: $dup',
+        if (cancelled > 0) 'отменено: $cancelled',
         if (failed > 0) 'ошибок: $failed',
       ];
       showSnack(
@@ -117,15 +121,26 @@ class _DocumentFilesTabState extends State<DocumentFilesTab> {
     final atts = widget.view.attachments;
     final selected = atts.where((a) => a.id == _selectedId).firstOrNull;
 
-    final list = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
+    final header = LayoutBuilder(
+      builder: (context, constraints) {
+        final title = Text(
+          'Вложения · ${atts.length}',
+          style: theme.textTheme.titleMedium,
+        );
+        final actions = Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
-            Expanded(
-              child: Text(
-                'Вложения · ${atts.length}',
-                style: theme.textTheme.titleMedium,
+            OutlinedButton.icon(
+              onPressed: controller.importing
+                  ? null
+                  : () => context.go('/scan?doc=${widget.view.id}'),
+              icon: const Icon(Icons.document_scanner_outlined, size: 17),
+              label: const Text('Сканировать'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 38),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                visualDensity: VisualDensity.compact,
               ),
             ),
             FilledButton.tonalIcon(
@@ -139,7 +154,27 @@ class _DocumentFilesTabState extends State<DocumentFilesTab> {
               ),
             ),
           ],
-        ),
+        );
+        if (constraints.maxWidth < 560) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [title, const SizedBox(height: 8), actions],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: title),
+            const SizedBox(width: 8),
+            actions,
+          ],
+        );
+      },
+    );
+
+    final list = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        header,
         const SizedBox(height: 10),
         if (atts.isEmpty)
           Container(
@@ -180,6 +215,7 @@ class _DocumentFilesTabState extends State<DocumentFilesTab> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: _AttachmentTile(
+                key: ValueKey(att.id),
                 attachment: att,
                 selected: att.id == _selectedId,
                 zonesCount:
@@ -216,7 +252,7 @@ class _DocumentFilesTabState extends State<DocumentFilesTab> {
             ),
           )
         : _AttachmentViewer(
-            key: ValueKey('${selected.id}_${selected.hlcUpdatedAt}'),
+            key: ValueKey(selected.id),
             attachment: selected,
             zones: widget.redactions[selected.id] ?? const {},
             onZonesChanged: (z) => widget.onRedactionsChanged(selected.id, z),
@@ -257,6 +293,7 @@ class _DocumentFilesTabState extends State<DocumentFilesTab> {
 
 class _AttachmentTile extends StatelessWidget {
   const _AttachmentTile({
+    super.key,
     required this.attachment,
     required this.selected,
     required this.zonesCount,
@@ -395,25 +432,33 @@ class _AttachmentThumb extends StatefulWidget {
 }
 
 class _AttachmentThumbState extends State<_AttachmentThumb> {
-  static final Map<String, Uint8List> _cache = {};
   Uint8List? _bytes;
+  int _loadToken = 0;
 
   @override
   void initState() {
     super.initState();
     final uuid = widget.attachment.thumbBlobUuid;
     if (uuid == null || uuid.isEmpty) return;
-    final cached = _cache[uuid];
-    if (cached != null) {
-      _bytes = cached;
-    } else {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _load(uuid);
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _load(uuid);
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _AttachmentThumb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final uuid = widget.attachment.thumbBlobUuid;
+    final oldUuid = oldWidget.attachment.thumbBlobUuid;
+    if (uuid == oldUuid) return;
+    _loadToken++;
+    _bytes = null;
+    if (uuid == null || uuid.isEmpty) return;
+    _load(uuid);
   }
 
   Future<void> _load(String uuid) async {
+    final token = ++_loadToken;
     try {
       final controller = AppScope.read(context);
       if (!controller.isUnlocked || !controller.repo.blobs.exists(uuid)) return;
@@ -421,8 +466,11 @@ class _AttachmentThumbState extends State<_AttachmentThumb> {
         uuid,
         controller.vault.dek,
       );
-      _cache[uuid] = bytes;
-      if (mounted) setState(() => _bytes = bytes);
+      if (mounted &&
+          token == _loadToken &&
+          widget.attachment.thumbBlobUuid == uuid) {
+        setState(() => _bytes = bytes);
+      }
     } catch (_) {}
   }
 
@@ -489,6 +537,43 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
     _load();
   }
 
+  @override
+  void didUpdateWidget(covariant _AttachmentViewer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final a = widget.attachment;
+    final b = oldWidget.attachment;
+    if (a.id != b.id) return;
+    if (a.blobUuid != b.blobUuid || a.sha256Hash != b.sha256Hash) {
+      setState(() {
+        _loading = true;
+        _error = null;
+        _bytes = null;
+      });
+      _load();
+      return;
+    }
+    if ((a.hlcUpdatedAt != b.hlcUpdatedAt || a.ocrStatus != b.ocrStatus) &&
+        !_ocrBusy) {
+      _reloadStoredOcr();
+    }
+  }
+
+  Future<void> _reloadStoredOcr() async {
+    final controller = AppScope.read(context);
+    final text = await controller.ocrTextForAttachment(widget.attachment);
+    if (!mounted) return;
+    setState(() {
+      _ocrText = text;
+      _suggestions = _suggestionsFromText(controller, text);
+    });
+  }
+
+  OcrSuggestions? _suggestionsFromText(AppController controller, String text) {
+    if (text.trim().isEmpty) return null;
+    return OcrFieldParser(calendar: controller.calendar)
+        .parse(text, today: controller.repo.today);
+  }
+
   Future<void> _load() async {
     final controller = AppScope.read(context);
     final att = widget.attachment;
@@ -516,6 +601,7 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
       setState(() {
         _bytes = bytes;
         _ocrText = text;
+        _suggestions = _suggestionsFromText(controller, text);
         _loading = false;
       });
     } catch (e) {
@@ -567,6 +653,12 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
 
   Future<void> _runOcr() async {
     final controller = AppScope.read(context);
+    if (controller.ocrRunningIds.isNotEmpty) {
+      setState(
+        () => _ocrMessage = 'Распознавание уже выполняется. Дождитесь завершения текущей операции.',
+      );
+      return;
+    }
     controller.cancelRequested = false;
     setState(() {
       _ocrBusy = true;
@@ -586,19 +678,25 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
           _ocrText = o.text;
           _suggestions = job.suggestions;
           _showOcr = true;
-          _ocrMessage = switch (o.status) {
-            OcrStatus.done =>
-              o.usedTextLayer
-                  ? 'Текст извлечён из PDF · качество ${o.qualityScore}%'
-                  : 'Распознано офлайн · качество ${o.qualityScore}%${o.qualityReason != null ? ' · ${o.qualityReason}' : ''}',
-            OcrStatus.lowQuality =>
-              'Низкое качество: ${o.qualityReason ?? o.qualityScore}%. Проверьте поля вручную.',
-            OcrStatus.empty => 'Текст на изображении не обнаружен.',
-            OcrStatus.engineUnavailable =>
-              o.engineMessage ?? 'Движок OCR недоступен.',
-            OcrStatus.failed => o.engineMessage ?? 'Ошибка распознавания.',
-            OcrStatus.cancelled => 'Распознавание отменено.',
-          };
+          _ocrMessage = o.preservedExistingText
+              ? (o.engineMessage ?? 'Сохранён прежний текст OCR.')
+              : switch (o.status) {
+                  OcrStatus.done =>
+                    '${o.usedTextLayer ? 'Текст извлечён из PDF' : 'Распознано офлайн'} · качество ${o.qualityScore}%'
+                        '${o.meanConfidence != null ? ' · уверенность ${o.meanConfidence!.round()}%' : ''}'
+                        '${o.retried ? ' · выполнен повтор' : ''}'
+                        '${o.qualityReason != null ? ' · ${o.qualityReason}' : ''}'
+                        '${o.engineMessage != null ? ' · ${o.engineMessage}' : ''}',
+                  OcrStatus.lowQuality =>
+                    'Низкое качество: ${o.qualityReason ?? o.qualityScore}%. Проверьте поля вручную и при необходимости повторите OCR с настройками «Ч/Б документ» или другим PSM.',
+                  OcrStatus.empty =>
+                    o.engineMessage ?? 'Текст на изображении не обнаружен.',
+                  OcrStatus.engineUnavailable =>
+                    o.engineMessage ?? 'Движок OCR недоступен.',
+                  OcrStatus.failed =>
+                    o.engineMessage ?? 'Ошибка распознавания.',
+                  OcrStatus.cancelled => 'Распознавание отменено.',
+                };
         });
         widget.onOcrUpdated();
       }
@@ -617,6 +715,74 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
     if (!mounted) return;
     setState(() => _suggestions = null);
     showSnack(context, 'Подсказки OCR применены к пустым полям карточки.');
+  }
+
+  Future<void> _copyOcrText() async {
+    if (_ocrText.trim().isEmpty) return;
+    await ClipboardGuard.copy(_ocrText.trim());
+    if (!mounted) return;
+    showSnack(
+      context,
+      'Текст OCR скопирован. При блокировке буфер обмена будет очищен.',
+    );
+  }
+
+  Future<void> _editOcrText() async {
+    final controller = AppScope.read(context);
+    if (controller.ocrRunningIds.isNotEmpty) {
+      setState(
+        () => _ocrMessage = 'Распознавание уже выполняется. Дождитесь завершения перед ручной правкой текста.',
+      );
+      return;
+    }
+    final textCtrl = TextEditingController(text: _ocrText);
+    final edited = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Редактирование текста OCR'),
+        content: SizedBox(
+          width: 520,
+          child: TextField(
+            controller: textCtrl,
+            minLines: 6,
+            maxLines: 14,
+            decoration: const InputDecoration(
+              labelText: 'Распознанный текст',
+              helperText: 'Правки сохраняются в зашифрованной БД и переиндексируются для поиска.',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(textCtrl.text),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+    textCtrl.dispose();
+    if (edited == null || !mounted) return;
+    final job = await controller.updateOcrTextManually(
+      widget.attachment.id,
+      edited,
+    );
+    if (!mounted) return;
+    if (job == null) {
+      setState(() => _ocrMessage = 'Не удалось сохранить текст OCR.');
+      return;
+    }
+    setState(() {
+      _ocrText = job.outcome.text;
+      _suggestions = job.suggestions;
+      _showOcr = true;
+      _ocrMessage =
+          'Текст OCR сохранён · качество ${job.outcome.qualityScore}%';
+    });
+    widget.onOcrUpdated();
   }
 
   Future<void> _changeRole(String role) async {
@@ -687,6 +853,7 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final controller = AppScope.of(context);
     final att = widget.attachment;
     final isPdf = PdfRenderService.isPdfMime(
       att.mimeType,
@@ -919,6 +1086,18 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
                       ),
                       label: Text(_showOcr ? 'Скрыть текст OCR' : 'Текст OCR'),
                     ),
+                  if (_ocrText.trim().isNotEmpty) ...[
+                    OutlinedButton.icon(
+                      onPressed: _copyOcrText,
+                      icon: const Icon(Icons.copy_rounded, size: 17),
+                      label: const Text('Копировать текст'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _ocrBusy ? null : _editOcrText,
+                      icon: const Icon(Icons.edit_note_rounded, size: 17),
+                      label: const Text('Изменить текст'),
+                    ),
+                  ],
                   if (isPdf || isImage) ...[
                     OutlinedButton.icon(
                       onPressed: _loading || bytes == null
@@ -954,7 +1133,7 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
                   ),
                 ],
               ),
-              if (_ocrMessage != null) ...[
+              if (_ocrMessage != null || _ocrBusy) ...[
                 const SizedBox(height: 10),
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -965,19 +1144,35 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
                     color: theme.colorScheme.surfaceContainerLow,
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Icon(
-                        Icons.info_outline_rounded,
-                        size: 16,
-                        color: theme.colorScheme.primary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _ocrMessage!,
-                          style: theme.textTheme.bodySmall,
+                      if (_ocrBusy) ...[
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: LinearProgressIndicator(
+                            value:
+                                controller.ocrProgressByAttachment[att.id] ?? 0,
+                            minHeight: 4,
+                          ),
                         ),
+                        const SizedBox(height: 6),
+                      ],
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.info_outline_rounded,
+                            size: 16,
+                            color: theme.colorScheme.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _ocrMessage ?? 'Распознавание текста…',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -1553,6 +1748,7 @@ class _PageEditorDialogState extends State<_PageEditorDialog> {
       );
       final att = res.attachment;
       if (att != null) {
+        controller.cancelRequested = false;
         await controller.runOcrForAttachment(att.id);
       }
       await controller.refresh();

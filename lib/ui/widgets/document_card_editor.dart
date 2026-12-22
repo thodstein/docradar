@@ -43,6 +43,11 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
   final _vin = TextEditingController();
   final _plate = TextEditingController();
   final _passport = TextEditingController();
+  final _snils = TextEditingController();
+  final _kpp = TextEditingController();
+  final _bik = TextEditingController();
+  final _bankAccount = TextEditingController();
+  final _birthDate = TextEditingController();
   final _recurrence = TextEditingController();
   final _buffers = TextEditingController();
   final _workdays = TextEditingController();
@@ -115,6 +120,11 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
     _vin.text = s('vin');
     _plate.text = s('vehicle_plate');
     _passport.text = s('passport');
+    _snils.text = s('snils');
+    _kpp.text = s('kpp');
+    _bik.text = s('bik');
+    _bankAccount.text = s('bank_account');
+    _birthDate.text = s('birth_date');
     _error = null;
   }
 
@@ -137,6 +147,11 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
       _vin,
       _plate,
       _passport,
+      _snils,
+      _kpp,
+      _bik,
+      _bankAccount,
+      _birthDate,
       _recurrence,
       _buffers,
       _workdays,
@@ -247,6 +262,11 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
       put('vin', _vin.text);
       put('vehicle_plate', _plate.text);
       put('passport', _passport.text);
+      put('snils', _snils.text);
+      put('kpp', _kpp.text);
+      put('bik', _bik.text);
+      put('bank_account', _bankAccount.text);
+      put('birth_date', _birthDate.text);
 
       final draft = DocumentDraft(
         workspaceId: _workspaceId,
@@ -750,7 +770,7 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
               const SizedBox(height: 16),
               SectionCard(
                 title: 'Реквизиты',
-                subtitle: 'ИНН, ОГРН, VIN, СТС, паспорт — извлекаются OCR и участвуют в поиске',
+                subtitle: 'ИНН, ОГРН, СНИЛС, КПП, банковские реквизиты, VIN, СТС, паспорт — извлекаются OCR и участвуют в поиске',
                 icon: Icons.fingerprint_rounded,
                 child: Wrap(
                   spacing: 12,
@@ -771,6 +791,34 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
                         Icons.tag_rounded,
                         keyboardType: TextInputType.number,
                       ),
+                    ),
+                    cell(
+                      _field(
+                        'СНИЛС',
+                        _snils,
+                        Icons.badge_outlined,
+                        keyboardType: TextInputType.number,
+                      ),
+                    ),
+                    cell(_field('КПП', _kpp, Icons.apartment_outlined)),
+                    cell(
+                      _field(
+                        'БИК банка',
+                        _bik,
+                        Icons.account_balance_outlined,
+                        keyboardType: TextInputType.number,
+                      ),
+                    ),
+                    cell(
+                      _field(
+                        'Расчётный счёт',
+                        _bankAccount,
+                        Icons.numbers_rounded,
+                        keyboardType: TextInputType.number,
+                      ),
+                    ),
+                    cell(
+                      _field('Дата рождения', _birthDate, Icons.cake_outlined),
                     ),
                     cell(
                       _field(

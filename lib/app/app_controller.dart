@@ -20,6 +20,7 @@ import '../core/crypto/crypto_service.dart';
 import '../core/crypto/vault_manager.dart';
 import '../core/database/app_database.dart';
 import '../core/ocr/ocr_field_parser.dart';
+import '../core/ocr/ocr_quality.dart';
 import '../core/pdf/bundle_models.dart';
 import '../core/pdf/qr_label_builder.dart';
 import '../core/sync/hlc_clock.dart';
@@ -85,6 +86,49 @@ class OcrJobOutcome {
   final OcrSuggestions? suggestions;
 }
 
+/// Honest summary of an offline OCR queue pass.
+class OcrQueueSummary {
+  const OcrQueueSummary({
+    this.processed = 0,
+    this.recognized = 0,
+    this.lowQuality = 0,
+    this.empty = 0,
+    this.failed = 0,
+    this.unavailable = 0,
+    this.cancelled = 0,
+    this.remaining = 0,
+  });
+
+  final int processed;
+  final int recognized;
+  final int lowQuality;
+  final int empty;
+  final int failed;
+  final int unavailable;
+  final int cancelled;
+  final int remaining;
+
+  bool get isCancelled => cancelled > 0;
+
+  String get messageRu {
+    if (processed == 0 && remaining == 0 && cancelled == 0) {
+      return 'Ожидающих распознавания вложений нет.';
+    }
+    if (processed == 0 && cancelled > 0) {
+      return 'Распознавание отменено. Осталось в очереди: $remaining.';
+    }
+    final parts = <String>['Обработано: $processed'];
+    if (recognized > 0) parts.add('распознано: $recognized');
+    if (lowQuality > 0) parts.add('низкое качество: $lowQuality');
+    if (empty > 0) parts.add('без текста: $empty');
+    if (failed > 0) parts.add('ошибок: $failed');
+    if (unavailable > 0) parts.add('движок недоступен: $unavailable');
+    if (cancelled > 0) parts.add('отменено');
+    if (remaining > 0) parts.add('осталось: $remaining');
+    return parts.join(' · ');
+  }
+}
+
 /// Central application controller: vault lifecycle, repository, settings,
 /// OCR/import pipeline, exports, sync and backups. UI listens via [Listenable].
 class AppController extends ChangeNotifier {
@@ -112,6 +156,16 @@ class AppController extends ChangeNotifier {
   double progress = 0;
   String? errorMessage;
   bool cancelRequested = false;
+  final Set<String> ocrRunningIds = {};
+  final Map<String, double> ocrProgressByAttachment = {};
+  String? activeOcrAttachmentId;
+  OcrQueueSummary? lastOcrSummary;
+  Future<void> _settingsWriteQueue = Future<void>.value();
+  int _settingsWritesPending = 0;
+
+  /// Whether serialized `settings.json` writes are still in flight (used by
+  /// tests and diagnostics; the writes themselves are already serialized).
+  bool get settingsWritesPending => _settingsWritesPending > 0;
 
   late AppSettings settings;
   late Directory appDir;
@@ -219,7 +273,7 @@ class AppController extends ChangeNotifier {
       );
       device = _loadOrCreateDevice();
       ocr = OcrService(
-        tempDirProvider: () async => vaultDir,
+        tempDirProvider: () async => vault.tempDir,
         tessDataDirProvider: () async => appDir,
       );
       backupService = BackupService(crypto: cryptoService);
@@ -943,6 +997,10 @@ class AppController extends ChangeNotifier {
     _allAttachments = const [];
     _allTags = const [];
     notificationPlan = null;
+    ocrRunningIds.clear();
+    ocrProgressByAttachment.clear();
+    activeOcrAttachmentId = null;
+    lastOcrSummary = null;
     try {
       await db?.close();
     } catch (_) {}
@@ -1481,7 +1539,12 @@ class AppController extends ChangeNotifier {
     final autoUpdateFolderWas = settings.autoUpdateFolder;
     final autoInstallWas = settings.autoUpdateAutoInstall;
     mutate(settings);
-    await settings.save(settingsFile);
+    _settingsWritesPending++;
+    final write = _settingsWriteQueue
+        .then((_) => settings.save(settingsFile))
+        .whenComplete(() => _settingsWritesPending--);
+    _settingsWriteQueue = write.catchError((_) {});
+    await write;
     notifyListeners();
     unawaited(applyDesktopSettings());
     if (isUnlocked) {
@@ -1642,7 +1705,7 @@ class AppController extends ChangeNotifier {
           results.add(
             ImportItemResult(
               filename: p.basename(files[i].path),
-              status: 'failed',
+              status: 'cancelled',
               message: 'Импорт отменён.',
             ),
           );
@@ -1747,77 +1810,87 @@ class AppController extends ChangeNotifier {
 
     OcrOutcome? outcome;
     OcrSuggestions? suggestions;
-    try {
-      outcome = await ocr.recognizeFile(
-        file,
-        filename: name,
-        mimeType: mime,
-        onProgress: (pr) {
-          progress = baseProgress + span * (0.25 + 0.7 * pr.fraction);
-          busyLabel = '${pr.stage} · $name';
-          notifyListeners();
-        },
-        isCancelled: () => cancelRequested,
-      );
-      final pageCount = outcome.pageCount > 0
-          ? outcome.pageCount
-          : (PdfRenderService.isImageMime(mime, name)
-                ? 1
-                : await PdfRenderService.pdfPageCount(
-                    await file.readAsBytes(),
-                  ));
-      await repository.updateAttachmentOcr(
-        att.id,
-        ocrText: outcome.text,
-        qualityScore: outcome.qualityScore,
-        status: outcome.dbStatus,
-        pageCount: pageCount > 0 ? pageCount : 1,
-      );
-      if (outcome.text.trim().isNotEmpty) {
-        suggestions = OcrFieldParser(calendar: calendar)
-            .parse(outcome.text, today: repository.today);
-        await _applySuggestions(
-          created.id,
-          suggestions,
-          fallbackTitle: title,
-          onlyIfInbox: toInbox,
-        );
-      }
-    } catch (e) {
-      SafeLog.warn(
-        'OCR during import failed: ${e.runtimeType}',
-        name: 'import',
-      );
+    if (settings.ocrAutoOnImport) {
       try {
+        outcome = await ocr.recognizeFile(
+          file,
+          filename: name,
+          mimeType: mime,
+          options: settings.ocrOptions,
+          onProgress: (pr) {
+            progress = baseProgress + span * (0.25 + 0.7 * pr.fraction);
+            busyLabel = '${pr.stage} · $name';
+            notifyListeners();
+          },
+          isCancelled: () => cancelRequested,
+        );
+        final pageCount = outcome.pageCount > 0
+            ? outcome.pageCount
+            : (PdfRenderService.isImageMime(mime, name)
+                  ? 1
+                  : await PdfRenderService.pdfPageCount(
+                      await file.readAsBytes(),
+                    ));
         await repository.updateAttachmentOcr(
           att.id,
-          ocrText: '',
-          qualityScore: 0,
-          status: 'failed',
+          ocrText: outcome.text,
+          qualityScore: outcome.qualityScore,
+          status: outcome.dbStatus,
+          pageCount: pageCount > 0 ? pageCount : 1,
         );
-      } catch (_) {}
+        if (outcome.text.trim().isNotEmpty) {
+          suggestions = OcrFieldParser(calendar: calendar)
+              .parse(outcome.text, today: repository.today);
+          await _applySuggestions(
+            created.id,
+            suggestions,
+            fallbackTitle: title,
+            onlyIfInbox: toInbox,
+          );
+        }
+      } catch (e) {
+        SafeLog.warn(
+          'OCR during import failed: ${e.runtimeType}',
+          name: 'import',
+        );
+        try {
+          await repository.updateAttachmentOcr(
+            att.id,
+            ocrText: '',
+            qualityScore: 0,
+            status: 'failed',
+          );
+        } catch (_) {}
+      }
     }
-    final msg = switch (outcome?.status) {
-      OcrStatus.done =>
-        outcome!.usedTextLayer
-            ? 'Текст извлечён из PDF · качество ${outcome.qualityScore}%'
-            : 'Распознано офлайн · качество ${outcome.qualityScore}%',
-      OcrStatus.lowQuality =>
-        'Низкое качество скана: проверьте поля вручную (${outcome!.qualityScore}%).',
-      OcrStatus.empty => 'Текст не обнаружен — заполните поля вручную.',
-      OcrStatus.engineUnavailable =>
-        outcome?.engineMessage ?? 'Движок OCR недоступен на этом устройстве.',
-      OcrStatus.failed =>
-        outcome?.engineMessage ?? 'Не удалось распознать файл.',
-      OcrStatus.cancelled => 'Распознавание отменено.',
-      null => 'Файл сохранён в зашифрованном виде.',
-    };
+    final msg = !settings.ocrAutoOnImport
+        ? 'Файл сохранён. OCR отложен — запустите очередь распознавания.'
+        : switch (outcome?.status) {
+            OcrStatus.done =>
+              (outcome!.usedTextLayer
+                      ? 'Текст извлечён из PDF · качество ${outcome.qualityScore}%'
+                      : 'Распознано офлайн · качество ${outcome.qualityScore}%') +
+                  (outcome.engineMessage != null
+                      ? ' · ${outcome.engineMessage}'
+                      : ''),
+            OcrStatus.lowQuality =>
+              'Низкое качество скана: проверьте поля вручную (${outcome!.qualityScore}%).${outcome.engineMessage != null ? ' ${outcome.engineMessage}' : ''}',
+            OcrStatus.empty =>
+              'Текст не обнаружен — заполните поля вручную.${outcome?.engineMessage != null ? ' ${outcome!.engineMessage}' : ''}',
+            OcrStatus.engineUnavailable =>
+              outcome?.engineMessage ??
+                  'Движок OCR недоступен на этом устройстве.',
+            OcrStatus.failed =>
+              outcome?.engineMessage ?? 'Не удалось распознать файл.',
+            OcrStatus.cancelled => 'Распознавание отменено.',
+            null => 'Файл сохранён в зашифрованном виде.',
+          };
     return ImportItemResult(
       filename: name,
       status: 'imported',
       message: msg,
       documentId: created.id,
-      ocrStatus: outcome?.dbStatus,
+      ocrStatus: settings.ocrAutoOnImport ? outcome?.dbStatus : 'pending',
       qualityScore: outcome?.qualityScore,
       suggestions: suggestions,
     );
@@ -1850,6 +1923,11 @@ class AppController extends ChangeNotifier {
     final extraFields = <String, Object?>{
       if (s.inn != null) 'inn': s.inn,
       if (s.ogrn != null) 'ogrn': s.ogrn,
+      if (s.kpp != null) 'kpp': s.kpp,
+      if (s.snils != null) 'snils': s.snils,
+      if (s.birthDate != null) 'birth_date': formatDate(s.birthDate),
+      if (s.bik != null) 'bik': s.bik,
+      if (s.bankAccount != null) 'bank_account': s.bankAccount,
       if (s.vin != null) 'vin': s.vin,
       if (s.vehiclePlate != null) 'vehicle_plate': s.vehiclePlate,
       if (s.passportSeriesNumber != null) 'passport': s.passportSeriesNumber,
@@ -1912,29 +1990,60 @@ class AppController extends ChangeNotifier {
   }
 
   /// Re-runs OCR for a stored attachment (decrypting it into the isolated temp
-  /// folder and always deleting the temp file afterwards).
+  /// folder and always deleting the temp file afterwards). If the new pass
+  /// returns no text while the attachment already has saved OCR text, the old
+  /// text/status/quality are preserved.
   Future<OcrJobOutcome?> runOcrForAttachment(String attachmentId) async {
     if (!isUnlocked) return null;
     final repository = repo;
-    final att = _allAttachments.where((a) => a.id == attachmentId).firstOrNull;
-    if (att == null) return null;
+    Attachment? att = _allAttachments
+        .where((a) => a.id == attachmentId)
+        .firstOrNull;
+    if (att == null) {
+      // A freshly attached file is not in the cached list until the debounced
+      // refresh completes; read it directly so OCR during add-attachment works.
+      try {
+        final rows = await repository.db
+            .select(repository.db.attachments)
+            .get();
+        att = rows
+            .where((a) => a.id == attachmentId && a.isDeleted == 0)
+            .firstOrNull;
+      } catch (_) {
+        att = null;
+      }
+    }
+    final target = att;
+    if (target == null) return null;
     // Never OCR attachments of deleted documents or locked private spaces.
-    if (viewById(att.documentId) == null) return null;
+    if (viewById(target.documentId) == null) return null;
+    if (ocrRunningIds.isNotEmpty) {
+      errorMessage = 'Распознавание уже выполняется. Дождитесь завершения или отмените текущую операцию.';
+      return null;
+    }
+    ocrRunningIds.add(target.id);
+    ocrProgressByAttachment[target.id] = 0;
+    activeOcrAttachmentId = target.id;
+    notifyListeners();
     File? tmp;
     try {
       tmp = await repository.blobs.decryptToTemp(
-        att.blobUuid,
+        target.blobUuid,
         repository.dek,
-        filename: att.originalFilename,
-        expectedSha256: att.sha256Hash,
+        filename: target.originalFilename,
+        expectedSha256: target.sha256Hash,
       );
       final outcome = await ocr.recognizeFile(
         tmp,
-        filename: att.originalFilename,
-        mimeType: att.mimeType,
+        filename: target.originalFilename,
+        mimeType: target.mimeType,
+        options: settings.ocrOptions,
         onProgress: (pr) {
-          progress = pr.fraction;
-          busyLabel = '${pr.stage} · ${att.originalFilename}';
+          ocrProgressByAttachment[target.id] = pr.fraction.clamp(0, 1);
+          if (busy) {
+            progress = pr.fraction;
+            busyLabel = '${pr.stage} · ${target.originalFilename}';
+          }
           notifyListeners();
         },
         isCancelled: () => cancelRequested,
@@ -1942,11 +2051,32 @@ class AppController extends ChangeNotifier {
       if (outcome.status == OcrStatus.cancelled) {
         return OcrJobOutcome(outcome: outcome, suggestions: null);
       }
+      final oldText = await repository.readOcrText(target) ?? '';
+      if (outcome.text.trim().isEmpty && oldText.trim().isNotEmpty) {
+        final preserved = OcrOutcome(
+          text: oldText,
+          status: _ocrStatusFromDb(target.ocrStatus),
+          qualityScore: target.ocrQualityScore ?? outcome.qualityScore,
+          qualityReason: outcome.qualityReason,
+          engineMessage:
+              'Сохранён прежний текст OCR: новое распознавание не дало текста. ${outcome.engineMessage ?? ''}'
+                  .trim(),
+          pageCount: target.pageCount,
+          pagesProcessed: outcome.pagesProcessed,
+          meanConfidence: outcome.meanConfidence,
+          pagesSkipped: outcome.pagesSkipped,
+          retried: outcome.retried,
+          preservedExistingText: true,
+        );
+        final suggestions = OcrFieldParser(calendar: calendar)
+            .parse(oldText, today: repository.today);
+        return OcrJobOutcome(outcome: preserved, suggestions: suggestions);
+      }
       final pageCount = outcome.pageCount > 0
           ? outcome.pageCount
-          : att.pageCount;
+          : target.pageCount;
       await repository.updateAttachmentOcr(
-        att.id,
+        target.id,
         ocrText: outcome.text,
         qualityScore: outcome.qualityScore,
         status: outcome.dbStatus,
@@ -1968,7 +2098,61 @@ class AppController extends ChangeNotifier {
           repository.blobs.deleteTempFile(tmp);
         } catch (_) {}
       }
+      ocrRunningIds.remove(target.id);
+      ocrProgressByAttachment.remove(target.id);
+      if (activeOcrAttachmentId == target.id) activeOcrAttachmentId = null;
+      notifyListeners();
     }
+  }
+
+  static OcrStatus _ocrStatusFromDb(String status) => switch (status) {
+    'low_quality' => OcrStatus.lowQuality,
+    'empty' => OcrStatus.empty,
+    'unavailable' => OcrStatus.engineUnavailable,
+    'failed' => OcrStatus.failed,
+    'cancelled' => OcrStatus.cancelled,
+    _ => OcrStatus.done,
+  };
+
+  /// Saves operator-edited OCR text (recomputes heuristic quality and
+  /// re-indexes full-text search through the repository).
+  Future<OcrJobOutcome?> updateOcrTextManually(
+    String attachmentId,
+    String text,
+  ) async {
+    if (!isUnlocked) return null;
+    final repository = repo;
+    final att = _allAttachments.where((a) => a.id == attachmentId).firstOrNull;
+    if (att == null || viewById(att.documentId) == null) return null;
+    final normalized = OcrService.normalizeOcrText(text);
+    final quality = const OcrQualityEvaluator().evaluate(
+      text: normalized,
+      textLayer: false,
+    );
+    final status = normalized.isEmpty
+        ? OcrStatus.empty
+        : (quality.isLow ? OcrStatus.lowQuality : OcrStatus.done);
+    final outcome = OcrOutcome(
+      text: normalized,
+      status: status,
+      qualityScore: normalized.isEmpty ? 0 : quality.score,
+      qualityReason: quality.reason,
+      engineMessage: 'Текст отредактирован вручную.',
+      pageCount: att.pageCount,
+      pagesProcessed: att.pageCount,
+    );
+    await repository.updateAttachmentOcr(
+      att.id,
+      ocrText: normalized,
+      qualityScore: outcome.qualityScore,
+      status: outcome.dbStatus,
+      pageCount: att.pageCount,
+    );
+    final suggestions = normalized.isEmpty
+        ? null
+        : OcrFieldParser(calendar: calendar)
+              .parse(normalized, today: repository.today);
+    return OcrJobOutcome(outcome: outcome, suggestions: suggestions);
   }
 
   Future<String> ocrTextForAttachment(Attachment att) async {
@@ -1994,15 +2178,32 @@ class AppController extends ChangeNotifier {
         .toList();
   }
 
-  /// Sequential background OCR pass over all [pendingOcrAttachments].
-  /// Returns the number of processed attachments; respects [cancelRequested].
-  Future<int> runPendingOcr() async {
-    if (!isUnlocked || busy) return 0;
-    final pending = pendingOcrAttachments;
-    if (pending.isEmpty) return 0;
+  /// Sequential background OCR pass over all [pendingOcrAttachments] (or only
+  /// failed ones when [onlyFailed] is true). Returns honest counters; respects
+  /// [cancelRequested].
+  Future<OcrQueueSummary> runPendingOcrQueue({bool onlyFailed = false}) async {
+    if (!isUnlocked || busy) {
+      return OcrQueueSummary(remaining: pendingOcrAttachments.length);
+    }
+    var pending = pendingOcrAttachments;
+    if (onlyFailed) {
+      pending = pending.where((a) => a.ocrStatus == 'failed').toList();
+    }
+    if (pending.isEmpty) {
+      final summary = OcrQueueSummary(remaining: pendingOcrAttachments.length);
+      lastOcrSummary = summary;
+      notifyListeners();
+      return summary;
+    }
     cancelRequested = false;
     _setBusy(true, 'Распознавание: 0 из ${pending.length}');
-    var done = 0;
+    var processed = 0;
+    var recognized = 0;
+    var lowQuality = 0;
+    var empty = 0;
+    var failed = 0;
+    var unavailable = 0;
+    var cancelled = 0;
     try {
       for (var i = 0; i < pending.length; i++) {
         if (cancelRequested) break;
@@ -2010,17 +2211,63 @@ class AppController extends ChangeNotifier {
             'Распознавание: ${i + 1} из ${pending.length} · ${pending[i].originalFilename}';
         progress = i / pending.length;
         notifyListeners();
-        final outcome = await runOcrForAttachment(pending[i].id);
-        if (outcome != null) done++;
+        final job = await runOcrForAttachment(pending[i].id);
+        if (job == null) {
+          failed++;
+          if (!isUnlocked) break;
+          continue;
+        }
+        switch (job.outcome.status) {
+          case OcrStatus.done:
+            processed++;
+            recognized++;
+          case OcrStatus.lowQuality:
+            processed++;
+            lowQuality++;
+          case OcrStatus.empty:
+            processed++;
+            empty++;
+          case OcrStatus.engineUnavailable:
+            processed++;
+            unavailable++;
+          case OcrStatus.failed:
+            processed++;
+            failed++;
+          case OcrStatus.cancelled:
+            cancelled++;
+        }
+        if (job.outcome.status == OcrStatus.cancelled) break;
         progress = (i + 1) / pending.length;
         notifyListeners();
       }
+      if (cancelRequested && cancelled == 0 && processed < pending.length) {
+        cancelled = 1;
+      }
       await refresh();
-      return done;
+      final summary = OcrQueueSummary(
+        processed: processed,
+        recognized: recognized,
+        lowQuality: lowQuality,
+        empty: empty,
+        failed: failed,
+        unavailable: unavailable,
+        cancelled: cancelled,
+        remaining: pendingOcrAttachments.length,
+      );
+      lastOcrSummary = summary;
+      notifyListeners();
+      return summary;
     } finally {
       _setBusy(false);
       notifyListeners();
     }
+  }
+
+  /// Backwards-compatible helper: returns the number of OCR attempts that
+  /// were processed (use [runPendingOcrQueue] for detailed counters).
+  Future<int> runPendingOcr() async {
+    final summary = await runPendingOcrQueue();
+    return summary.processed;
   }
 
   /// Returns a human-readable description of the active OCR engine backend.
@@ -2258,7 +2505,7 @@ class AppController extends ChangeNotifier {
           final att = res.attachment;
           OcrOutcome? outcome;
           OcrSuggestions? suggestions;
-          if (att != null) {
+          if (att != null && settings.ocrAutoOnImport) {
             try {
               final job = await runOcrForAttachment(att.id);
               outcome = job?.outcome;
@@ -2271,14 +2518,21 @@ class AppController extends ChangeNotifier {
             ImportItemResult(
               filename: name,
               status: 'imported',
-              message: outcome == null
-                  ? 'Файл добавлен в зашифрованном виде.'
-                  : (outcome.status == OcrStatus.done
-                        ? 'Распознано · качество ${outcome.qualityScore}%'
-                        : (outcome.engineMessage ??
-                              'Файл добавлен. Текст не распознан.')),
+              message: !settings.ocrAutoOnImport
+                  ? 'Файл добавлен. OCR отложен — запустите очередь распознавания.'
+                  : (outcome == null
+                        ? 'Файл добавлен в зашифрованном виде.'
+                        : (outcome.preservedExistingText
+                              ? (outcome.engineMessage ??
+                                    'Сохранён прежний текст OCR.')
+                              : outcome.status == OcrStatus.done
+                              ? 'Распознано · качество ${outcome.qualityScore}%${outcome.engineMessage != null ? ' · ${outcome.engineMessage}' : ''}'
+                              : (outcome.engineMessage ??
+                                    'Файл добавлен. Текст не распознан.'))),
               documentId: docId,
-              ocrStatus: outcome?.dbStatus,
+              ocrStatus: settings.ocrAutoOnImport
+                  ? outcome?.dbStatus
+                  : 'pending',
               qualityScore: outcome?.qualityScore,
               suggestions: suggestions,
             ),

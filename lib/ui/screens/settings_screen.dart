@@ -15,6 +15,7 @@ import '../../app/scope.dart';
 import '../../app/theme.dart';
 import '../../core/app_version.dart';
 import '../../core/database/app_database.dart';
+import '../../core/ocr/ocr_options.dart';
 import '../../core/utils/clipboard_guard.dart';
 import '../../core/utils/dr_date.dart';
 import '../../services/backup_service.dart';
@@ -196,7 +197,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _runPendingOcr() async {
+  Future<void> _runPendingOcr({bool onlyFailed = false}) async {
     if (_working) return;
     final controller = AppScope.read(context);
     setState(() {
@@ -204,15 +205,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _message = null;
     });
     try {
-      final done = await controller.runPendingOcr();
-      if (mounted)
-        _say(
-          done > 0
-              ? 'Распознавание завершено: обработано вложений — $done.'
-              : 'Ожидающих распознавания вложений нет.',
-        );
+      final summary = await controller.runPendingOcrQueue(
+        onlyFailed: onlyFailed,
+      );
+      if (mounted) _say(summary.messageRu);
     } finally {
       if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _probeOcrEngine() async {
+    final controller = AppScope.read(context);
+    try {
+      final desc = await controller.ocrEngineDescription();
+      if (mounted) {
+        _say(desc);
+      }
+    } catch (_) {
+      if (mounted) {
+        _say('Не удалось проверить движок OCR.', error: true);
+      }
     }
   }
 
@@ -1887,6 +1899,279 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                               label: const Text('Импортировать JSON'),
                             ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // ---------------- OCR & scanner preferences ----------------
+                    SectionCard(
+                      title: 'Распознавание текста (OCR) и сканер',
+                      subtitle: 'Языки, сегментация и предобработка применяются к новым запускам OCR и сканированию; всё работает офлайн',
+                      icon: Icons.document_scanner_outlined,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'Язык распознавания',
+                            style: theme.textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final lang in OcrOptions.supportedLanguages)
+                                ChoiceChip(
+                                  key: ValueKey('ocr-lang-$lang'),
+                                  label: Text(
+                                    OcrOptions.languageLabels[lang] ?? lang,
+                                  ),
+                                  selected: s.ocrLanguage == lang,
+                                  onSelected: (_) => controller.updateSettings(
+                                    (s) => s.ocrLanguage = lang,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            'Сегментация страницы (Tesseract PSM)',
+                            style: theme.textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final psm in OcrOptions.supportedPsm)
+                                ChoiceChip(
+                                  key: ValueKey('ocr-psm-$psm'),
+                                  label: Text(
+                                    OcrOptions.psmLabels[psm] ?? '$psm',
+                                  ),
+                                  selected: s.ocrPsm == psm,
+                                  onSelected: (_) => controller.updateSettings(
+                                    (s) => s.ocrPsm = psm,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            'Предобработка изображений перед OCR',
+                            style: theme.textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final mode in OcrPreprocessMode.values)
+                                ChoiceChip(
+                                  key: ValueKey('ocr-preprocess-${mode.name}'),
+                                  label: Text(mode.labelRu),
+                                  selected: s.ocrPreprocess == mode.name,
+                                  onSelected: (_) => controller.updateSettings(
+                                    (s) => s.ocrPreprocess = mode.name,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            OcrPreprocessModeX.parse(s.ocrPreprocess)
+                                .descriptionRu,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          SwitchListTile(
+                            key: const ValueKey('ocr-autocrop'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            value: s.ocrAutoCrop,
+                            onChanged: (v) => controller.updateSettings(
+                              (s) => s.ocrAutoCrop = v,
+                            ),
+                            title: const Text('Автообрезка белых полей'),
+                            subtitle: const Text(
+                              'Убирает поля скана перед распознаванием',
+                            ),
+                          ),
+                          SwitchListTile(
+                            key: const ValueKey('ocr-deskew'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            value: s.ocrDeskew,
+                            onChanged: (v) => controller.updateSettings(
+                              (s) => s.ocrDeskew = v,
+                            ),
+                            title: const Text('Выравнивание перекоса'),
+                            subtitle: const Text(
+                              'Компенсирует наклон страницы до ±8°',
+                            ),
+                          ),
+                          SwitchListTile(
+                            key: const ValueKey('ocr-retry'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            value: s.ocrRetryLowQuality,
+                            onChanged: (v) => controller.updateSettings(
+                              (s) => s.ocrRetryLowQuality = v,
+                            ),
+                            title: const Text('Повтор при плохом результате'),
+                            subtitle: const Text(
+                              'Второй проход с альтернативной обработкой или PSM',
+                            ),
+                          ),
+                          SwitchListTile(
+                            key: const ValueKey('ocr-auto-import'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            value: s.ocrAutoOnImport,
+                            onChanged: (v) => controller.updateSettings(
+                              (s) => s.ocrAutoOnImport = v,
+                            ),
+                            title: const Text('Распознавать сразу при импорте'),
+                            subtitle: const Text(
+                              'Если выключено, файлы ждут в очереди OCR',
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Лимит страниц PDF для OCR',
+                            style: theme.textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final n in const [20, 40, 80, 120])
+                                ChoiceChip(
+                                  key: ValueKey('ocr-max-pages-$n'),
+                                  label: Text('$n'),
+                                  selected: s.ocrMaxPages == n,
+                                  onSelected: (_) => controller.updateSettings(
+                                    (s) => s.ocrMaxPages = n,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            'DPI растрирования PDF',
+                            style: theme.textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final dpi in const [200, 250, 300])
+                                ChoiceChip(
+                                  key: ValueKey('ocr-dpi-$dpi'),
+                                  label: Text('$dpi'),
+                                  selected: s.ocrRasterDpi.round() == dpi,
+                                  onSelected: (_) => controller.updateSettings(
+                                    (s) => s.ocrRasterDpi = dpi.toDouble(),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            'Сканер по умолчанию',
+                            style: theme.textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final entry in const {
+                                'bw': 'Ч/Б документ',
+                                'gray': 'Серый',
+                                'color': 'Цветной',
+                                'original': 'Оригинал',
+                              }.entries)
+                                ChoiceChip(
+                                  key: ValueKey('scan-default-${entry.key}'),
+                                  label: Text(entry.value),
+                                  selected: s.scanDefaultFilter == entry.key,
+                                  onSelected: (_) => controller.updateSettings(
+                                    (s) => s.scanDefaultFilter = entry.key,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          SwitchListTile(
+                            key: const ValueKey('scan-default-autocrop'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            value: s.scanAutoCrop,
+                            onChanged: (v) => controller.updateSettings(
+                              (s) => s.scanAutoCrop = v,
+                            ),
+                            title: const Text('Автообрезка полей в сканере'),
+                          ),
+                          SwitchListTile(
+                            key: const ValueKey('scan-default-deskew'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            value: s.scanAutoStraighten,
+                            onChanged: (v) => controller.updateSettings(
+                              (s) => s.scanAutoStraighten = v,
+                            ),
+                            title: const Text(
+                              'Выравнивание перекоса в сканере',
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: _probeOcrEngine,
+                                icon: const Icon(
+                                  Icons.fact_check_outlined,
+                                  size: 17,
+                                ),
+                                label: const Text('Проверить движок OCR'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed:
+                                    _working ||
+                                        controller.busy ||
+                                        controller.pendingOcrAttachments.isEmpty
+                                    ? null
+                                    : _runPendingOcr,
+                                icon: const Icon(
+                                  Icons.playlist_play_rounded,
+                                  size: 17,
+                                ),
+                                label: Text(
+                                  'Очередь OCR (${controller.pendingOcrAttachments.length})',
+                                ),
+                              ),
+                              if (controller.pendingOcrAttachments.any(
+                                (a) => a.ocrStatus == 'failed',
+                              ))
+                                OutlinedButton.icon(
+                                  onPressed: _working || controller.busy
+                                      ? null
+                                      : () => _runPendingOcr(onlyFailed: true),
+                                  icon: const Icon(
+                                    Icons.replay_rounded,
+                                    size: 17,
+                                  ),
+                                  label: const Text('Только ошибки'),
+                                ),
+                            ],
                           ),
                         ],
                       ),

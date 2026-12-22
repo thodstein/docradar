@@ -1,136 +1,383 @@
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
+import 'package:path/path.dart' as p;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
-/// A page captured by the built-in document scanner.
+import '../core/ocr/scan_filters.dart';
+
+/// A processed page captured by the built-in document scanner.
 class ScanPageResult {
-  const ScanPageResult({required this.bytes, required this.width, required this.height});
+  const ScanPageResult({
+    required this.bytes,
+    required this.width,
+    required this.height,
+    this.previewBytes,
+  });
+
   final Uint8List bytes;
   final int width;
   final int height;
+
+  /// Small JPEG (longest side <= [DocumentScannerService.previewMaxDimension])
+  /// used by the page grid so full-resolution images are not decoded there.
+  final Uint8List? previewBytes;
+
+  bool get isValid => width > 0 && height > 0;
+}
+
+/// Options for rendering a single scan page non-destructively from its
+/// stored original bytes.
+class ScanPageOptions {
+  const ScanPageOptions({
+    this.filter = ScanFilterMode.bw,
+    this.autoCrop = true,
+    this.autoStraighten = true,
+    this.quarterTurns = 0,
+    this.crop,
+    this.maxDimension = DocumentScannerService.maxCapturedDimension,
+    this.jpegQuality = 90,
+  });
+
+  final ScanFilterMode filter;
+  final bool autoCrop;
+  final bool autoStraighten;
+
+  /// Clockwise rotation in quarter turns (0..3).
+  final int quarterTurns;
+
+  /// Manual crop applied after the filter (normalized to processed page).
+  final ScanCrop? crop;
+
+  final int maxDimension;
+  final int jpegQuality;
+
+  int get normalizedQuarterTurns => ((quarterTurns % 4) + 4) % 4;
+
+  ScanPageOptions copyWith({
+    ScanFilterMode? filter,
+    bool? autoCrop,
+    bool? autoStraighten,
+    int? quarterTurns,
+    ScanCrop? crop,
+    bool clearCrop = false,
+    int? maxDimension,
+    int? jpegQuality,
+  }) => ScanPageOptions(
+    filter: filter ?? this.filter,
+    autoCrop: autoCrop ?? this.autoCrop,
+    autoStraighten: autoStraighten ?? this.autoStraighten,
+    quarterTurns: quarterTurns ?? this.quarterTurns,
+    crop: clearCrop ? null : (crop ?? this.crop),
+    maxDimension: maxDimension ?? this.maxDimension,
+    jpegQuality: jpegQuality ?? this.jpegQuality,
+  );
+}
+
+/// Stored original + current filtered rendering of a captured page.
+class ScanPreparedPage {
+  const ScanPreparedPage({required this.original, required this.rendered});
+  final ScanPageResult original;
+  final ScanPageResult rendered;
 }
 
 /// Offline multi-page document scanner pipeline (Android/desktop):
 /// camera/gallery captures are normalized (EXIF orientation), optionally
-/// converted to a high-contrast "Ч/Б документ" look and assembled into a
+/// straightened, auto-cropped and converted with a selected filter
+/// (adaptive "Ч/Б документ", gray, colour or original) then assembled into a
 /// single A4 PDF. All heavy image work runs in a background isolate.
 class DocumentScannerService {
-  static const int maxCapturedDimension = 3000;
+  static const int maxCapturedDimension = ScanFilters.defaultMaxDimension;
   static const double defaultDpi = 144;
+  static const int previewMaxDimension = 420;
 
-  /// Filters one captured page. With [blackWhite] the image is converted to
-  /// an adaptive-threshold monochrome scan; otherwise it is normalized to a
-  /// crisp high-contrast colour document.
-  Future<ScanPageResult> processPage(Uint8List source, {bool blackWhite = true}) {
-    return Isolate.run(() => _processPageSync(source, blackWhite));
+  static const Set<String> supportedImageExtensions = {
+    'jpg',
+    'jpeg',
+    'png',
+    'webp',
+    'bmp',
+    'tif',
+    'tiff',
+    'gif',
+  };
+
+  /// Whether [filename] has an extension decodable by the bundled `image`
+  /// package (HEIC/HEIF/PDF are deliberately excluded from the scanner).
+  static bool isSupportedImageFilename(String filename) {
+    final ext = p.extension(filename).replaceFirst('.', '').toLowerCase();
+    return supportedImageExtensions.contains(ext);
   }
 
-  static ScanPageResult _processPageSync(Uint8List source, bool blackWhite) {
+  /// Decides whether a picked source file may be deleted after reading.
+  ///
+  /// Camera captures are app-owned copies. Gallery/file picks on desktop are
+  /// real user files and must never be deleted; only cached copies inside the
+  /// app's temporary directory may be cleaned up on mobile.
+  static bool shouldDeletePickedSource({
+    required String path,
+    required String? appCacheRoot,
+    required bool fromCamera,
+    bool allowCacheCleanup = true,
+  }) {
+    if (fromCamera) return true;
+    if (!allowCacheCleanup) return false;
+    if (path.trim().isEmpty || appCacheRoot == null || appCacheRoot.isEmpty) {
+      return false;
+    }
+    final target = p.normalize(p.absolute(path));
+    final root = p.normalize(p.absolute(appCacheRoot));
+    if (target == root) return false;
+    return p.isWithin(root, target);
+  }
+
+  /// Normalizes a capture to an EXIF-oriented, downscaled JPEG that serves as
+  /// the non-destructive original for later filter/rotation/crop edits.
+  Future<ScanPageResult> normalizeOriginal(
+    Uint8List source, {
+    int maxDimension = maxCapturedDimension,
+    int jpegQuality = 95,
+  }) {
+    return Isolate.run(() {
+      final decoded = img.decodeImage(source);
+      if (decoded == null) {
+        throw const FormatException('Не удалось декодировать изображение.');
+      }
+      final normalized = ScanFilters.orientAndResize(
+        decoded,
+        maxDimension: maxDimension,
+      );
+      final bytes = Uint8List.fromList(
+        img.encodeJpg(normalized, quality: jpegQuality.clamp(70, 98)),
+      );
+      return ScanPageResult(
+        bytes: bytes,
+        width: normalized.width,
+        height: normalized.height,
+      );
+    });
+  }
+
+  /// Normalizes an original and renders it with [options] in a single
+  /// isolate pass (used when adding a page).
+  Future<ScanPreparedPage> preparePage(
+    Uint8List source, {
+    ScanPageOptions options = const ScanPageOptions(),
+  }) {
+    return Isolate.run(() => _preparePageSync(source, options));
+  }
+
+  static ScanPreparedPage _preparePageSync(
+    Uint8List source,
+    ScanPageOptions options,
+  ) {
     final decoded = img.decodeImage(source);
     if (decoded == null) {
-      return ScanPageResult(bytes: source, width: 0, height: 0);
+      throw const FormatException('Не удалось декодировать изображение.');
     }
-    var image = img.bakeOrientation(decoded);
-    if (image.width > maxCapturedDimension || image.height > maxCapturedDimension) {
-      final ratio = maxCapturedDimension / (image.width > image.height ? image.width : image.height);
-      image = img.copyResize(
-        image,
-        width: (image.width * ratio).round().clamp(1, maxCapturedDimension),
-        height: (image.height * ratio).round().clamp(1, maxCapturedDimension),
-        interpolation: img.Interpolation.average,
-      );
-    }
-    final out = blackWhite ? applyScanFilter(image) : _enhanceColor(image);
-    final bytes = Uint8List.fromList(img.encodeJpg(out, quality: 88));
-    return ScanPageResult(bytes: bytes, width: out.width, height: out.height);
+    final normalized = ScanFilters.orientAndResize(
+      decoded,
+      maxDimension: options.maxDimension,
+    );
+    final originalBytes = Uint8List.fromList(
+      img.encodeJpg(normalized, quality: 95),
+    );
+    final out = _finishPipeline(normalized, options);
+    final renderedBytes = Uint8List.fromList(
+      img.encodeJpg(out, quality: options.jpegQuality.clamp(50, 98)),
+    );
+    return ScanPreparedPage(
+      original: ScanPageResult(
+        bytes: originalBytes,
+        width: normalized.width,
+        height: normalized.height,
+      ),
+      rendered: ScanPageResult(
+        bytes: renderedBytes,
+        width: out.width,
+        height: out.height,
+        previewBytes: _encodePreview(out),
+      ),
+    );
   }
 
-  /// Pure image filter used by the scanner and unit tests: grayscale +
-  /// contrast normalisation + adaptive threshold (Otsu-like) producing a
-  /// clean black-on-white document look.
-  static img.Image applyScanFilter(img.Image source) {
-    final w = source.width;
-    final h = source.height;
-    final gray = Uint8List(w * h);
-    var minL = 255;
-    var maxL = 0;
-    for (var y = 0; y < h; y++) {
-      for (var x = 0; x < w; x++) {
-        final p = source.getPixel(x, y);
-        final lum = (0.299 * p.r + 0.587 * p.g + 0.114 * p.b).round().clamp(0, 255);
-        gray[y * w + x] = lum;
-        if (lum < minL) minL = lum;
-        if (lum > maxL) maxL = lum;
-      }
+  /// Re-renders a stored original with [options] (non-destructive).
+  Future<ScanPageResult> renderPage(
+    Uint8List source, {
+    ScanPageOptions options = const ScanPageOptions(),
+  }) {
+    return Isolate.run(() => _renderPageSync(source, options));
+  }
+
+  static ScanPageResult _renderPageSync(
+    Uint8List source,
+    ScanPageOptions options,
+  ) {
+    final decoded = img.decodeImage(source);
+    if (decoded == null) {
+      throw const FormatException('Не удалось декодировать изображение.');
     }
-    // Normalize contrast between the 2nd and 98th percentile approximated by
-    // min/max, then threshold around the global mean shifted slightly darker.
-    var sum = 0;
-    for (final v in gray) {
-      sum += v;
-    }
-    final mean = gray.isEmpty ? 128.0 : sum / gray.length;
-    final range = (maxL - minL).clamp(1, 255);
-    final threshold = (minL + range * 0.58).clamp(70.0, 200.0);
-    final adaptive = ((mean + threshold) / 2).clamp(60.0, 210.0);
-    final out = img.Image(width: w, height: h, numChannels: 3);
-    for (var y = 0; y < h; y++) {
-      for (var x = 0; x < w; x++) {
-        final v = gray[y * w + x];
-        final normalized = ((v - minL) * 255 / range).clamp(0, 255);
-        final bw = normalized < adaptive ? 0 : 255;
-        out.setPixelRgb(x, y, bw, bw, bw);
-      }
+    final oriented = ScanFilters.orientAndResize(
+      decoded,
+      maxDimension: options.maxDimension,
+    );
+    final out = _finishPipeline(oriented, options);
+    final bytes = Uint8List.fromList(
+      img.encodeJpg(out, quality: options.jpegQuality.clamp(50, 98)),
+    );
+    return ScanPageResult(
+      bytes: bytes,
+      width: out.width,
+      height: out.height,
+      previewBytes: _encodePreview(out),
+    );
+  }
+
+  static img.Image _finishPipeline(
+    img.Image oriented,
+    ScanPageOptions options,
+  ) {
+    var image = oriented;
+    final turns = options.normalizedQuarterTurns;
+    if (turns != 0) image = ScanFilters.rotate90(image, turns);
+    if (options.autoStraighten) image = ScanFilters.deskew(image);
+    if (options.autoCrop) image = ScanFilters.autoCrop(image);
+    var out = ScanFilters.apply(image, options.filter);
+    if (options.crop != null) {
+      out = ScanFilters.cropNormalized(out, options.crop);
     }
     return out;
   }
 
-  static img.Image _enhanceColor(img.Image source) {
-    // Slight contrast boost while keeping colours recognisable.
-    return img.adjustColor(source, contrast: 1.08, saturation: 0.95);
+  static Uint8List _encodePreview(img.Image out) {
+    final longest = math.max(out.width, out.height);
+    var small = out;
+    if (longest > previewMaxDimension) {
+      final ratio = previewMaxDimension / longest;
+      small = img.copyResize(
+        out,
+        width: math.max(1, (out.width * ratio).round()),
+        height: math.max(1, (out.height * ratio).round()),
+        interpolation: img.Interpolation.average,
+      );
+    }
+    return Uint8List.fromList(img.encodeJpg(small, quality: 72));
   }
 
-  /// Rotates a page 90° clockwise (re-encoded JPEG).
-  Future<ScanPageResult> rotatePage(Uint8List source) {
+  /// Filters one captured page. [filter] overrides [blackWhite] when provided.
+  Future<ScanPageResult> processPage(
+    Uint8List source, {
+    bool blackWhite = true,
+    ScanFilterMode? filter,
+    bool autoCrop = true,
+    bool autoStraighten = true,
+    int maxDimension = maxCapturedDimension,
+    int jpegQuality = 90,
+    int quarterTurns = 0,
+    ScanCrop? crop,
+  }) {
+    final options = ScanPageOptions(
+      filter: filter ?? (blackWhite ? ScanFilterMode.bw : ScanFilterMode.color),
+      autoCrop: autoCrop,
+      autoStraighten: autoStraighten,
+      maxDimension: maxDimension,
+      jpegQuality: jpegQuality,
+      quarterTurns: quarterTurns,
+      crop: crop,
+    );
+    return renderPage(source, options: options);
+  }
+
+  /// Pure adaptive-threshold "Ч/Б документ" filter used by the scanner and
+  /// tests (black-on-white document look, resistant to uneven lighting).
+  static img.Image applyScanFilter(img.Image source) =>
+      ScanFilters.applyBw(source);
+
+  /// Colour/photo document enhancement preset.
+  static img.Image enhanceColor(img.Image source) =>
+      ScanFilters.applyColor(source);
+
+  /// Rotates a page by [quarterTurns] × 90° (positive = clockwise).
+  Future<ScanPageResult> rotatePage(Uint8List source, {int quarterTurns = 1}) {
+    final turns = quarterTurns == 0 ? 1 : quarterTurns;
     return Isolate.run(() {
       final decoded = img.decodeImage(source);
-      if (decoded == null) return ScanPageResult(bytes: source, width: 0, height: 0);
-      final rotated = img.copyRotate(decoded, angle: 90);
+      if (decoded == null) {
+        throw const FormatException('Не удалось декодировать изображение.');
+      }
+      final rotated = ScanFilters.rotate90(decoded, turns);
+      final bytes = Uint8List.fromList(img.encodeJpg(rotated, quality: 90));
       return ScanPageResult(
-        bytes: Uint8List.fromList(img.encodeJpg(rotated, quality: 88)),
+        bytes: bytes,
         width: rotated.width,
         height: rotated.height,
+        previewBytes: _encodePreview(rotated),
+      );
+    });
+  }
+
+  /// Crops an image by a normalized [crop] rectangle.
+  Future<ScanPageResult> cropPage(
+    Uint8List source,
+    ScanCrop crop, {
+    int jpegQuality = 90,
+  }) {
+    return Isolate.run(() {
+      final decoded = img.decodeImage(source);
+      if (decoded == null) {
+        throw const FormatException('Не удалось декодировать изображение.');
+      }
+      final out = ScanFilters.cropNormalized(decoded, crop);
+      final bytes = Uint8List.fromList(
+        img.encodeJpg(out, quality: jpegQuality.clamp(50, 98)),
+      );
+      return ScanPageResult(
+        bytes: bytes,
+        width: out.width,
+        height: out.height,
+        previewBytes: _encodePreview(out),
       );
     });
   }
 
   /// Builds a single A4 PDF from filtered JPEG/PNG pages. Runs in an isolate.
-  Future<Uint8List> buildPdf(List<Uint8List> pageBytes) {
+  Future<Uint8List> buildPdf(
+    List<Uint8List> pageBytes, {
+    String title = 'Скан документа',
+  }) {
     if (pageBytes.isEmpty) throw ArgumentError('Нет страниц для PDF.');
     final copy = [for (final b in pageBytes) Uint8List.fromList(b)];
-    return Isolate.run(() => _buildPdfSync(copy));
+    return Isolate.run(() => _buildPdfSync(copy, title));
   }
 
-  static Future<Uint8List> _buildPdfSync(List<Uint8List> pages) async {
+  static Future<Uint8List> _buildPdfSync(
+    List<Uint8List> pages,
+    String title,
+  ) async {
     final pdf = pw.Document(
       author: 'DocRadar',
       creator: 'DocRadar',
-      title: 'Скан документа',
+      title: title,
       compress: true,
     );
     for (final bytes in pages) {
       final decoded = img.decodeImage(bytes);
-      final landscape = decoded != null && decoded.width > decoded.height;
-      pdf.addPage(pw.Page(
-        pageFormat: landscape ? PdfPageFormat.a4.landscape : PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(12),
-        build: (context) => pw.Center(
-          child: pw.Image(pw.MemoryImage(bytes), fit: pw.BoxFit.contain),
+      if (decoded == null) {
+        throw const FormatException('Некорректное изображение страницы.');
+      }
+      final landscape = decoded.width > decoded.height;
+      pdf.addPage(
+        pw.Page(
+          pageFormat: landscape ? PdfPageFormat.a4.landscape : PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(12),
+          build: (context) => pw.Center(
+            child: pw.Image(pw.MemoryImage(bytes), fit: pw.BoxFit.contain),
+          ),
         ),
-      ));
+      );
     }
     return Uint8List.fromList(await pdf.save());
   }

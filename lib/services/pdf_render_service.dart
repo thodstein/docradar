@@ -31,12 +31,27 @@ class PdfRenderService {
       final scale = dpi / 72.0;
       for (var i = 0; i < count; i++) {
         final page = doc.pages[i];
-        final targetW = (page.width * scale).clamp(200.0, 4200.0).toDouble();
-        final targetH = (page.height * scale).clamp(200.0, 5800.0).toDouble();
-        final rendered = await page.render(fullWidth: targetW, fullHeight: targetH);
+        var targetW = page.width * scale;
+        var targetH = page.height * scale;
+        final down = math.min(
+          1.0,
+          math.min(4200.0 / targetW, 5800.0 / targetH),
+        );
+        targetW *= down;
+        targetH *= down;
+        final rendered = await page.render(
+          fullWidth: targetW,
+          fullHeight: targetH,
+        );
         if (rendered == null) continue;
         try {
-          pages.add(encodeRendered(rendered, jpegQuality: jpegQuality, sourceLabel: '$sourceLabel · стр. ${i + 1}'));
+          pages.add(
+            encodeRendered(
+              rendered,
+              jpegQuality: jpegQuality,
+              sourceLabel: '$sourceLabel · стр. ${i + 1}',
+            ),
+          );
         } finally {
           rendered.dispose();
         }
@@ -57,21 +72,36 @@ class PdfRenderService {
     int? maxBytes,
     String sourceLabel = 'PDF',
   }) async {
-    var pages = await rasterizePdfBytes(bytes, dpi: dpi, jpegQuality: jpegQuality, sourceLabel: sourceLabel);
+    var pages = await rasterizePdfBytes(
+      bytes,
+      dpi: dpi,
+      jpegQuality: jpegQuality,
+      sourceLabel: sourceLabel,
+    );
     if (maxBytes == null) return pages;
     var currentDpi = dpi;
     var currentQuality = jpegQuality;
     var guard = 0;
-    while (pages.fold<int>(0, (s, p) => s + p.imageBytes.length) > maxBytes && guard < 4) {
+    while (pages.fold<int>(0, (s, p) => s + p.imageBytes.length) > maxBytes &&
+        guard < 4) {
       guard++;
       currentDpi = math.max<double>(72, currentDpi * 0.8);
       currentQuality = math.max(55, currentQuality - 8);
-      pages = await rasterizePdfBytes(bytes, dpi: currentDpi, jpegQuality: currentQuality, sourceLabel: sourceLabel);
+      pages = await rasterizePdfBytes(
+        bytes,
+        dpi: currentDpi,
+        jpegQuality: currentQuality,
+        sourceLabel: sourceLabel,
+      );
     }
     return pages;
   }
 
-  static RasterPage encodeRendered(PdfImage rendered, {int jpegQuality = 85, String sourceLabel = ''}) {
+  static RasterPage encodeRendered(
+    PdfImage rendered, {
+    int jpegQuality = 85,
+    String sourceLabel = '',
+  }) {
     final image = img.Image.fromBytes(
       width: rendered.width,
       height: rendered.height,
@@ -105,17 +135,31 @@ class PdfRenderService {
 
   /// Converts an image file into a raster page. Images are normalized to JPEG
   /// (EXIF orientation is applied, unsupported formats are re-encoded).
-  static Future<List<RasterPage>> rasterizeImageFile(File file, {int jpegQuality = 88, String sourceLabel = ''}) async {
+  static Future<List<RasterPage>> rasterizeImageFile(
+    File file, {
+    int jpegQuality = 88,
+    String sourceLabel = '',
+  }) async {
     final bytes = await file.readAsBytes();
     final decoded = img.decodeImage(bytes);
     if (decoded == null) {
-      throw FormatException('Не удалось декодировать изображение: ${file.uri.pathSegments.last}');
+      throw FormatException(
+        'Не удалось декодировать изображение: ${file.uri.pathSegments.last}',
+      );
     }
     final oriented = img.bakeOrientation(decoded);
     final jpg = img.encodeJpg(oriented, quality: jpegQuality);
-    final label = sourceLabel.isEmpty ? file.uri.pathSegments.last : sourceLabel;
+    final label = sourceLabel.isEmpty
+        ? file.uri.pathSegments.last
+        : sourceLabel;
     return [
-      RasterPage(imageBytes: jpg, width: oriented.width, height: oriented.height, mimeType: 'image/jpeg', sourceLabel: label),
+      RasterPage(
+        imageBytes: jpg,
+        width: oriented.width,
+        height: oriented.height,
+        mimeType: 'image/jpeg',
+        sourceLabel: label,
+      ),
     ];
   }
 
@@ -130,12 +174,24 @@ class PdfRenderService {
   }) async {
     if (isPdfMime(mimeType, filename)) {
       final bytes = await file.readAsBytes();
-      return rasterizePdfBytesCompressed(bytes, dpi: dpi, jpegQuality: jpegQuality, maxBytes: maxBytes, sourceLabel: filename);
+      return rasterizePdfBytesCompressed(
+        bytes,
+        dpi: dpi,
+        jpegQuality: jpegQuality,
+        maxBytes: maxBytes,
+        sourceLabel: filename,
+      );
     }
     if (isImageMime(mimeType, filename)) {
-      return rasterizeImageFile(file, jpegQuality: jpegQuality, sourceLabel: filename);
+      return rasterizeImageFile(
+        file,
+        jpegQuality: jpegQuality,
+        sourceLabel: filename,
+      );
     }
-    throw FormatException('Формат «$filename» не поддерживается для вложения (PDF или изображение).');
+    throw FormatException(
+      'Формат «$filename» не поддерживается для вложения (PDF или изображение).',
+    );
   }
 
   /// Maximum size of a stored preview thumbnail (spec: up to 30 KB JPEG).
@@ -143,7 +199,11 @@ class PdfRenderService {
 
   /// Builds a small JPEG preview of the first page / image (<= [maxThumbBytes]).
   /// Returns null when the file cannot be decoded (caller then stores no thumb).
-  static Future<Uint8List?> thumbnailBytes(File file, {required String mimeType, required String filename}) async {
+  static Future<Uint8List?> thumbnailBytes(
+    File file, {
+    required String mimeType,
+    required String filename,
+  }) async {
     try {
       Uint8List? source;
       if (isPdfMime(mimeType, filename)) {
@@ -177,10 +237,12 @@ class PdfRenderService {
         if (decoded == null) return null;
         final oriented = img.bakeOrientation(decoded);
         final resized = oriented.width > 360 || oriented.height > 360
-            ? img.copyResize(oriented,
+            ? img.copyResize(
+                oriented,
                 width: oriented.width >= oriented.height ? 360 : null,
                 height: oriented.height > oriented.width ? 360 : null,
-                interpolation: img.Interpolation.average)
+                interpolation: img.Interpolation.average,
+              )
             : oriented;
         source = Uint8List.fromList(img.encodeJpg(resized, quality: 70));
       } else {
@@ -194,7 +256,11 @@ class PdfRenderService {
         final decoded = img.decodeImage(bytes);
         if (decoded == null) break;
         final nextWidth = math.max(48, (decoded.width * 0.78).round());
-        final resized = img.copyResize(decoded, width: nextWidth, interpolation: img.Interpolation.average);
+        final resized = img.copyResize(
+          decoded,
+          width: nextWidth,
+          interpolation: img.Interpolation.average,
+        );
         bytes = Uint8List.fromList(img.encodeJpg(resized, quality: quality));
         quality = math.max(30, quality - 8);
       }

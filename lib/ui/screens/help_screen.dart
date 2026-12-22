@@ -40,13 +40,22 @@ class _HelpScreenState extends State<HelpScreen> {
       _runningOcr = true;
       _ocrMessage = null;
     });
-    final done = await controller.runPendingOcr();
-    if (!mounted) return;
-    setState(() {
-      _runningOcr = false;
-      _ocrMessage = done > 0 ? 'Обработано вложений: $done.' : 'Ожидающих распознавания вложений нет.';
-    });
-    await _loadEngine();
+    try {
+      final summary = await controller.runPendingOcrQueue();
+      if (!mounted) return;
+      setState(() {
+        _runningOcr = false;
+        _ocrMessage = summary.messageRu;
+      });
+      await _loadEngine();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _runningOcr = false;
+          _ocrMessage = 'Не удалось выполнить распознавание.';
+        });
+      }
+    }
   }
 
   @override
@@ -56,134 +65,248 @@ class _HelpScreenState extends State<HelpScreen> {
     final pending = controller.pendingOcrAttachments.length;
     final zoom = MediaQuery.textScalerOf(context).scale(1).clamp(0.8, 1.6);
 
-    return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= 900;
-      final pad = wide ? 28.0 : 16.0;
-      return ListView(
-        padding: EdgeInsets.fromLTRB(pad, pad, pad, 36),
-        children: [
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1080),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const PageHeader(
-                    title: 'Справка и возможности',
-                    subtitle: 'Горячие клавиши, диагностика OCR, офлайн-безопасность и быстрые переходы к инструментам DocRadar',
-                  ),
-                  const SizedBox(height: 14),
-                  SectionCard(
-                    title: 'Распознавание текста (OCR)',
-                    subtitle: 'Движок на этом устройстве и очередь ожидающих сканов',
-                    icon: Icons.document_scanner_outlined,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(children: [
-                          Icon(controller.ocrEngineAvailable ? Icons.check_circle_rounded : Icons.error_outline_rounded, size: 20, color: controller.ocrEngineAvailable ? Colors.green.shade700 : theme.colorScheme.error),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: SelectableText(
-                              _ocrEngine,
-                              style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                        ]),
-                        const SizedBox(height: 10),
-                        for (final step in AppHelp.ocrSteps) ...[
-                          _InfoLine(entry: step),
-                          const SizedBox(height: 6),
-                        ],
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            FilledButton.tonalIcon(
-                              onPressed: _runningOcr || controller.busy || pending == 0 ? null : _runPendingOcr,
-                              icon: _runningOcr
-                                  ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
-                                  : const Icon(Icons.playlist_play_rounded, size: 18),
-                              label: Text(pending == 0 ? 'Нет ожидающих OCR' : 'Распознать ожидающие ($pending)'),
-                            ),
-                            if (controller.busy)
-                              OutlinedButton.icon(
-                                onPressed: controller.busy ? controller.requestCancel : null,
-                                icon: const Icon(Icons.stop_rounded, size: 17),
-                                label: const Text('Отменить'),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 900;
+        final pad = wide ? 28.0 : 16.0;
+        return ListView(
+          padding: EdgeInsets.fromLTRB(pad, pad, pad, 36),
+          children: [
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1080),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const PageHeader(
+                      title: 'Справка и возможности',
+                      subtitle: 'Горячие клавиши, диагностика OCR, офлайн-безопасность и быстрые переходы к инструментам DocRadar',
+                    ),
+                    const SizedBox(height: 14),
+                    SectionCard(
+                      title: 'Распознавание текста (OCR)',
+                      subtitle: 'Движок на этом устройстве и очередь ожидающих сканов',
+                      icon: Icons.document_scanner_outlined,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                controller.ocrEngineAvailable
+                                    ? Icons.check_circle_rounded
+                                    : Icons.error_outline_rounded,
+                                size: 20,
+                                color: controller.ocrEngineAvailable
+                                    ? Colors.green.shade700
+                                    : theme.colorScheme.error,
                               ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: SelectableText(
+                                  _ocrEngine,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          for (final step in AppHelp.ocrSteps) ...[
+                            _InfoLine(entry: step),
+                            const SizedBox(height: 6),
                           ],
-                        ),
-                        if (_ocrMessage != null) ...[
-                          const SizedBox(height: 8),
-                          Text(_ocrMessage!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              FilledButton.tonalIcon(
+                                onPressed:
+                                    _runningOcr ||
+                                        controller.busy ||
+                                        pending == 0
+                                    ? null
+                                    : _runPendingOcr,
+                                icon: _runningOcr
+                                    ? const SizedBox(
+                                        width: 15,
+                                        height: 15,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(
+                                        Icons.playlist_play_rounded,
+                                        size: 18,
+                                      ),
+                                label: Text(
+                                  pending == 0
+                                      ? 'Нет ожидающих OCR'
+                                      : 'Распознать ожидающие ($pending)',
+                                ),
+                              ),
+                              if (controller.busy)
+                                OutlinedButton.icon(
+                                  onPressed: controller.busy
+                                      ? controller.requestCancel
+                                      : null,
+                                  icon: const Icon(
+                                    Icons.stop_rounded,
+                                    size: 17,
+                                  ),
+                                  label: const Text('Отменить'),
+                                ),
+                            ],
+                          ),
+                          if (_ocrMessage != null) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              _ocrMessage!,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  SectionCard(
-                    title: 'Горячие клавиши и ускорители',
-                    icon: Icons.keyboard_alt_outlined,
-                    child: Column(
-                      children: [for (final e in AppHelp.shortcuts) _InfoLine(entry: e, monoKey: true)],
+                    const SizedBox(height: 14),
+                    SectionCard(
+                      title: 'Горячие клавиши и ускорители',
+                      icon: Icons.keyboard_alt_outlined,
+                      child: Column(
+                        children: [
+                          for (final e in AppHelp.shortcuts)
+                            _InfoLine(entry: e, monoKey: true),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  SectionCard(
-                    title: 'Быстрые переходы',
-                    icon: Icons.explore_outlined,
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        ActionChip(avatar: const Icon(Icons.calculate_outlined, size: 17), label: const Text('Калькулятор сроков'), onPressed: () => context.go('/calculator')),
-                        ActionChip(avatar: const Icon(Icons.document_scanner_outlined, size: 17), label: const Text('Сканер документов'), onPressed: () => context.go('/scan')),
-                        ActionChip(avatar: const Icon(Icons.file_copy_outlined, size: 17), label: const Text('Дубликаты'), onPressed: () => context.go('/duplicates')),
-                        ActionChip(avatar: const Icon(Icons.bookmarks_outlined, size: 17), label: const Text('Шаблоны карточек'), onPressed: () => context.go('/templates')),
-                        ActionChip(avatar: const Icon(Icons.history_rounded, size: 17), label: const Text('Журнал действий'), onPressed: () => context.go('/audit')),
-                        ActionChip(avatar: const Icon(Icons.grid_on_rounded, size: 17), label: const Text('Матрица контроля'), onPressed: () => context.go('/matrix')),
-                        ActionChip(avatar: const Icon(Icons.sync_rounded, size: 17), label: const Text('Синхронизация'), onPressed: () => context.go('/sync')),
-                      ],
+                    const SizedBox(height: 14),
+                    SectionCard(
+                      title: 'Быстрые переходы',
+                      icon: Icons.explore_outlined,
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ActionChip(
+                            avatar: const Icon(
+                              Icons.calculate_outlined,
+                              size: 17,
+                            ),
+                            label: const Text('Калькулятор сроков'),
+                            onPressed: () => context.go('/calculator'),
+                          ),
+                          ActionChip(
+                            avatar: const Icon(
+                              Icons.document_scanner_outlined,
+                              size: 17,
+                            ),
+                            label: const Text('Сканер документов'),
+                            onPressed: () => context.go('/scan'),
+                          ),
+                          ActionChip(
+                            avatar: const Icon(
+                              Icons.file_copy_outlined,
+                              size: 17,
+                            ),
+                            label: const Text('Дубликаты'),
+                            onPressed: () => context.go('/duplicates'),
+                          ),
+                          ActionChip(
+                            avatar: const Icon(
+                              Icons.bookmarks_outlined,
+                              size: 17,
+                            ),
+                            label: const Text('Шаблоны карточек'),
+                            onPressed: () => context.go('/templates'),
+                          ),
+                          ActionChip(
+                            avatar: const Icon(Icons.history_rounded, size: 17),
+                            label: const Text('Журнал действий'),
+                            onPressed: () => context.go('/audit'),
+                          ),
+                          ActionChip(
+                            avatar: const Icon(Icons.grid_on_rounded, size: 17),
+                            label: const Text('Матрица контроля'),
+                            onPressed: () => context.go('/matrix'),
+                          ),
+                          ActionChip(
+                            avatar: const Icon(Icons.sync_rounded, size: 17),
+                            label: const Text('Синхронизация'),
+                            onPressed: () => context.go('/sync'),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  SectionCard(
-                    title: 'Офлайн и безопасность',
-                    icon: Icons.shield_outlined,
-                    child: Column(
-                      children: [for (final e in AppHelp.securityFacts) _InfoLine(entry: e)],
+                    const SizedBox(height: 14),
+                    SectionCard(
+                      title: 'Офлайн и безопасность',
+                      icon: Icons.shield_outlined,
+                      child: Column(
+                        children: [
+                          for (final e in AppHelp.securityFacts)
+                            _InfoLine(entry: e),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  SectionCard(
-                    title: 'Сводка состояния',
-                    icon: Icons.monitor_heart_outlined,
-                    child: Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        _StatChip(label: 'Документов в реестре', value: '${controller.visibleViews.length}'),
-                        _StatChip(label: 'Во входящих', value: '${controller.inboxViews.length}'),
-                        _StatChip(label: 'В корзине', value: '${controller.trashedViews.length}'),
-                        _StatChip(label: 'Ожидают OCR', value: '$pending'),
-                        _StatChip(label: 'Напоминаний запланировано', value: '${controller.notificationsScheduled}'),
-                        _StatChip(label: 'Схема БД', value: 'v2 · SQLCipher + FTS5'),
-                        _StatChip(label: 'Масштаб текста', value: '${(zoom * 100).round()}%'),
-                        _StatChip(label: 'Версия DocRadar', value: '$appVersionName (сборка $appVersionCode)'),
-                        _StatChip(label: 'Автообновление', value: controller.settings.autoUpdateEnabled ? 'включено (офлайн-папка)' : 'выключено'),
-                      ],
+                    const SizedBox(height: 14),
+                    SectionCard(
+                      title: 'Сводка состояния',
+                      icon: Icons.monitor_heart_outlined,
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          _StatChip(
+                            label: 'Документов в реестре',
+                            value: '${controller.visibleViews.length}',
+                          ),
+                          _StatChip(
+                            label: 'Во входящих',
+                            value: '${controller.inboxViews.length}',
+                          ),
+                          _StatChip(
+                            label: 'В корзине',
+                            value: '${controller.trashedViews.length}',
+                          ),
+                          _StatChip(label: 'Ожидают OCR', value: '$pending'),
+                          _StatChip(
+                            label: 'Напоминаний запланировано',
+                            value: '${controller.notificationsScheduled}',
+                          ),
+                          _StatChip(
+                            label: 'Схема БД',
+                            value: 'v2 · SQLCipher + FTS5',
+                          ),
+                          _StatChip(
+                            label: 'Масштаб текста',
+                            value: '${(zoom * 100).round()}%',
+                          ),
+                          _StatChip(
+                            label: 'Версия DocRadar',
+                            value: '$appVersionName (сборка $appVersionCode)',
+                          ),
+                          _StatChip(
+                            label: 'Автообновление',
+                            value: controller.settings.autoUpdateEnabled
+                                ? 'включено (офлайн-папка)'
+                                : 'выключено',
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
-      );
-    });
+          ],
+        );
+      },
+    );
   }
 }
 
@@ -209,10 +332,20 @@ class _InfoLine extends StatelessWidget {
                 borderRadius: BorderRadius.circular(7),
                 border: Border.all(color: theme.colorScheme.outlineVariant),
               ),
-              child: Text(entry.key, style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w800)),
+              child: Text(
+                entry.key,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
             ),
             const SizedBox(width: 10),
-            Expanded(child: Text(entry.description, style: theme.textTheme.bodySmall?.copyWith(height: 1.4))),
+            Expanded(
+              child: Text(
+                entry.description,
+                style: theme.textTheme.bodySmall?.copyWith(height: 1.4),
+              ),
+            ),
           ],
         ),
       );
@@ -222,9 +355,22 @@ class _InfoLine extends StatelessWidget {
       children: [
         SizedBox(
           width: 170,
-          child: Text(entry.key, style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700)),
+          child: Text(
+            entry.key,
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
         ),
-        Expanded(child: Text(entry.description, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4))),
+        Expanded(
+          child: Text(
+            entry.description,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              height: 1.4,
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -241,14 +387,26 @@ class _StatChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.55),
+        color: theme.colorScheme.surfaceContainerHighest.withValues(
+          alpha: 0.55,
+        ),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('$label: ', style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-          Text(value, style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w800)),
+          Text(
+            '$label: ',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          Text(
+            value,
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
         ],
       ),
     );

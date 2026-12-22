@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/app_controller.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
+import '../../core/database/app_database.dart';
 import '../../core/utils/dr_date.dart';
 import '../../data/models.dart';
 import '../../features/registry/import_wizard.dart';
@@ -111,13 +112,12 @@ class _InboxScreenState extends State<InboxScreen> {
 
   Future<void> _runPendingOcr() async {
     final controller = AppScope.read(context);
-    final done = await controller.runPendingOcr();
+    final summary = await controller.runPendingOcrQueue();
     if (!mounted) return;
     showSnack(
       context,
-      done > 0
-          ? 'Распознавание завершено: обработано вложений — $done.'
-          : 'Ожидающих распознавания вложений нет.',
+      summary.messageRu,
+      error: summary.failed > 0 || summary.unavailable > 0,
     );
   }
 
@@ -299,7 +299,7 @@ class _InboxScreenState extends State<InboxScreen> {
                               _infoChip(
                                 theme,
                                 Icons.document_scanner_outlined,
-                                'Офлайн OCR rus+eng',
+                                'Офлайн OCR ${controller.settings.ocrLanguage}',
                               ),
                             ],
                           ),
@@ -474,145 +474,177 @@ class _ImportResultTile extends StatelessWidget {
     final r = result;
     final isDup = r.status == 'duplicate';
     final isFailed = r.status == 'failed';
+    final isCancelled = r.status == 'cancelled';
     final color = isFailed
         ? theme.colorScheme.error
-        : (isDup
-              ? DocRadarColors.trafficWarning
-              : (r.qualityScore != null && r.qualityScore! < 60
+        : (isCancelled
+              ? DocRadarColors.trafficNeutral
+              : (isDup
                     ? DocRadarColors.trafficWarning
-                    : DocRadarColors.trafficOk));
+                    : ((r.qualityScore != null && r.qualityScore! < 40)
+                          ? DocRadarColors.trafficWarning
+                          : DocRadarColors.trafficOk)));
     final icon = isFailed
         ? Icons.error_outline_rounded
-        : (isDup
-              ? Icons.content_copy_rounded
-              : Icons.check_circle_outline_rounded);
-    final title = isFailed ? 'Ошибка' : (isDup ? 'Дубликат' : 'Импортирован');
+        : (isCancelled
+              ? Icons.cancel_outlined
+              : (isDup
+                    ? Icons.content_copy_rounded
+                    : Icons.check_circle_outline_rounded));
+    final title = isFailed
+        ? 'Ошибка'
+        : (isCancelled ? 'Отменён' : (isDup ? 'Дубликат' : 'Импортирован'));
     final titleFg = isFailed
         ? color
         : trafficForegroundColor(color, theme.brightness);
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                r.filename,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              title,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: titleFg,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Text(
+          r.message,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+            height: 1.35,
+          ),
+        ),
+        if (r.qualityScore != null && !isDup && !isFailed && !isCancelled) ...[
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: 120,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: r.qualityScore! / 100,
+                    minHeight: 5,
+                    color: color,
+                    backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                  ),
+                ),
+              ),
+              Text(
+                'Качество OCR: ${r.qualityScore}%',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ],
+        if (r.suggestions != null && r.suggestions!.chips.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final chip in r.suggestions!.chips.take(8))
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    '${chip.label}: ${chip.displayValue ?? chip.value}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+    final action = r.documentId != null
+        ? FilledButton.tonalIcon(
+            onPressed: () => onOpen(r.documentId!),
+            icon: const Icon(Icons.open_in_new_rounded, size: 16),
+            label: const Text('Открыть'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 36),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              visualDensity: VisualDensity.compact,
+            ),
+          )
+        : (r.existingDocumentId != null
+              ? OutlinedButton.icon(
+                  onPressed: () => onOpen(r.existingDocumentId!),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                  label: const Text('К дубликату'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                )
+              : null);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 9),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SoftIcon(icon: icon, color: color, size: 38),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        r.filename,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      title,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: titleFg,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  r.message,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    height: 1.35,
-                  ),
-                ),
-                if (r.qualityScore != null && !isDup && !isFailed) ...[
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      SizedBox(
-                        width: 120,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(99),
-                          child: LinearProgressIndicator(
-                            value: r.qualityScore! / 100,
-                            minHeight: 5,
-                            color: color,
-                            backgroundColor:
-                                theme.colorScheme.surfaceContainerHighest,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Качество OCR: ${r.qualityScore}%',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-                if (r.suggestions != null &&
-                    r.suggestions!.chips.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final chip in r.suggestions!.chips.take(8))
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primary.withValues(
-                              alpha: 0.08,
-                            ),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            '${chip.label}: ${chip.displayValue ?? chip.value}',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: theme.colorScheme.primary,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final narrow = constraints.maxWidth < 520;
+          final body = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              info,
+              if (narrow && action != null) ...[
+                const SizedBox(height: 8),
+                Align(alignment: Alignment.centerRight, child: action),
               ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          if (r.documentId != null)
-            FilledButton.tonalIcon(
-              onPressed: () => onOpen(r.documentId!),
-              icon: const Icon(Icons.open_in_new_rounded, size: 16),
-              label: const Text('Открыть'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 36),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                visualDensity: VisualDensity.compact,
+            ],
+          );
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SoftIcon(icon: icon, color: color, size: 38),
+              const SizedBox(width: 12),
+              Expanded(
+                child: narrow
+                    ? body
+                    : Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: info),
+                          if (action != null) ...[
+                            const SizedBox(width: 8),
+                            action,
+                          ],
+                        ],
+                      ),
               ),
-            )
-          else if (r.existingDocumentId != null)
-            OutlinedButton.icon(
-              onPressed: () => onOpen(r.existingDocumentId!),
-              icon: const Icon(Icons.open_in_new_rounded, size: 16),
-              label: const Text('К дубликату'),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(0, 36),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                visualDensity: VisualDensity.compact,
-              ),
-            ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }
@@ -638,8 +670,12 @@ class _InboxRow extends StatelessWidget {
     final v = view;
     final atts = v.attachments;
     final firstAtt = atts.isEmpty ? null : atts.first;
-    final ocr = _ocrLabel(firstAtt?.ocrStatus ?? 'pending');
-    final quality = firstAtt?.ocrQualityScore;
+    final ocrStatus = _aggregateOcrStatus(atts);
+    final ocr = _ocrLabel(ocrStatus);
+    final quality = atts
+        .map((a) => a.ocrQualityScore)
+        .whereType<int>()
+        .fold<int?>(null, (min, q) => min == null || q < min ? q : min);
     final due = v.effectiveDueDate;
     final dueFg = trafficForegroundColor(
       DocRadarColors.trafficInProgress,
@@ -767,6 +803,24 @@ class _InboxRow extends StatelessWidget {
     );
   }
 
+  String _aggregateOcrStatus(List<Attachment> atts) {
+    if (atts.isEmpty) return 'pending';
+    final statuses = atts.map((a) => a.ocrStatus).toList();
+    if (statuses.every((s) => s == 'done' || s == 'low_quality')) {
+      return statuses.contains('low_quality') ? 'low_quality' : 'done';
+    }
+    if (statuses.any((s) => s == 'failed')) return 'failed';
+    if (statuses.any((s) => s == 'unavailable')) return 'unavailable';
+    if (statuses.any((s) => s == 'low_quality')) return 'low_quality';
+    if (statuses.any((s) => s == 'empty')) return 'empty';
+    if (statuses.any((s) => s == 'done') &&
+        statuses.any((s) => s == 'pending' || s == 'cancelled')) {
+      return 'partial';
+    }
+    if (statuses.any((s) => s == 'cancelled')) return 'cancelled';
+    return 'pending';
+  }
+
   ({String label, Color color, IconData icon}) _ocrLabel(String status) {
     switch (status) {
       case 'done':
@@ -774,6 +828,12 @@ class _InboxRow extends StatelessWidget {
           label: 'OCR выполнен',
           color: DocRadarColors.trafficOk,
           icon: Icons.document_scanner_rounded,
+        );
+      case 'partial':
+        return (
+          label: 'OCR готов частично',
+          color: DocRadarColors.trafficWarning,
+          icon: Icons.hourglass_bottom_rounded,
         );
       case 'low_quality':
         return (
@@ -798,6 +858,12 @@ class _InboxRow extends StatelessWidget {
           label: 'Ошибка OCR',
           color: DocRadarColors.trafficOverdue,
           icon: Icons.error_outline_rounded,
+        );
+      case 'cancelled':
+        return (
+          label: 'OCR отменён',
+          color: DocRadarColors.trafficNeutral,
+          icon: Icons.cancel_outlined,
         );
       default:
         return (

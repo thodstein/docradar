@@ -3249,6 +3249,29 @@ class VaultRepository extends ChangeNotifier {
       ..write(v.doc.notes ?? '')
       ..write(' ')
       ..write(v.tagsLine);
+    try {
+      final custom = jsonDecode(v.doc.customFieldsJson);
+      if (custom is Map) {
+        for (final key in const [
+          'inn',
+          'ogrn',
+          'kpp',
+          'snils',
+          'bik',
+          'bank_account',
+          'birth_date',
+          'vin',
+          'vehicle_plate',
+          'passport',
+        ]) {
+          final value = custom[key];
+          if (value != null && value.toString().trim().isNotEmpty) {
+            b.write(' ');
+            b.write(value);
+          }
+        }
+      }
+    } catch (_) {}
     for (final att in v.attachments) {
       final gz = att.ocrTextGz;
       if (gz != null && gz.isNotEmpty) {

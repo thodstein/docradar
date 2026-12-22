@@ -216,12 +216,14 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
           'Распознать ожидающие OCR (${controller.pendingOcrAttachments.length})',
           Icons.playlist_play_rounded,
           () async {
-            final done = await controller.runPendingOcr();
-            if (host.mounted)
+            final summary = await controller.runPendingOcrQueue();
+            if (host.mounted) {
               showSnack(
                 host,
-                done > 0 ? 'Распознано вложений: $done.' : 'Ожидающих OCR нет.',
+                summary.messageRu,
+                error: summary.failed > 0 || summary.unavailable > 0,
               );
+            }
           },
         ),
       _PaletteCommand(

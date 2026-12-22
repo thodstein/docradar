@@ -523,8 +523,16 @@ Future<void> _pasteIntoInbox(BuildContext context) async {
     if (files.isNotEmpty) {
       final res = await controller.importFiles(files, toInbox: true);
       if (context.mounted) {
-        final ok = res.where((r) => r.status != 'failed').length;
-        showSnack(context, 'Вставлено из буфера: $ok → Входящие');
+        final ok = res
+            .where((r) => r.status == 'imported' || r.status == 'duplicate')
+            .length;
+        final cancelled = res.where((r) => r.status == 'cancelled').length;
+        showSnack(
+          context,
+          cancelled > 0
+              ? 'Вставлено из буфера: $ok → Входящие · отменено: $cancelled'
+              : 'Вставлено из буфера: $ok → Входящие',
+        );
       }
       return;
     }
@@ -620,8 +628,16 @@ class _ShellEnhancementsState extends State<_ShellEnhancements> {
       if (files.isEmpty) return;
       final res = await controller.importFiles(files, toInbox: true);
       if (mounted) {
-        final ok = res.where((r) => r.status != 'failed').length;
-        showSnack(context, 'Перетащено во «Входящие»: $ok');
+        final ok = res
+            .where((r) => r.status == 'imported' || r.status == 'duplicate')
+            .length;
+        final cancelled = res.where((r) => r.status == 'cancelled').length;
+        showSnack(
+          context,
+          cancelled > 0
+              ? 'Перетащено во «Входящие»: $ok · отменено: $cancelled'
+              : 'Перетащено во «Входящие»: $ok',
+        );
       }
     } finally {
       for (final t in temp) {

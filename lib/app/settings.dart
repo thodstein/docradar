@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../core/ocr/ocr_options.dart';
+
 /// Non-sensitive local preferences persisted next to the vault.
 /// They never contain document content, passwords or key material.
 class AppSettings {
@@ -45,6 +47,18 @@ class AppSettings {
     this.autoUpdateAutoInstall = false,
     List<String>? registryColumns,
     this.registryGroupBy = 'none',
+    this.ocrLanguage = 'rus+eng',
+    this.ocrPsm = 6,
+    this.ocrPreprocess = 'auto',
+    this.ocrAutoCrop = true,
+    this.ocrDeskew = true,
+    this.ocrRetryLowQuality = true,
+    this.ocrMaxPages = 40,
+    this.ocrRasterDpi = 250,
+    this.ocrAutoOnImport = true,
+    this.scanDefaultFilter = 'bw',
+    this.scanAutoCrop = true,
+    this.scanAutoStraighten = true,
   }) : registryColumns = registryColumns ?? const [];
 
   String themeMode; // system | light | dark
@@ -126,6 +140,38 @@ class AppSettings {
   List<String> registryColumns;
   String registryGroupBy;
 
+  /// Offline OCR tuning (languages, PSM, preprocessing, raster limits).
+  String ocrLanguage;
+  int ocrPsm;
+  String ocrPreprocess;
+  bool ocrAutoCrop;
+  bool ocrDeskew;
+  bool ocrRetryLowQuality;
+  int ocrMaxPages;
+  double ocrRasterDpi;
+  bool ocrAutoOnImport;
+
+  /// Scanner defaults used for new captures (bw | gray | color | original).
+  String scanDefaultFilter;
+  bool scanAutoCrop;
+  bool scanAutoStraighten;
+
+  OcrOptions get ocrOptions => OcrOptions(
+    languages: ocrLanguage,
+    psm: ocrPsm,
+    preprocess: OcrPreprocessModeX.parse(ocrPreprocess),
+    autoCrop: ocrAutoCrop,
+    deskew: ocrDeskew,
+    retryLowQuality: ocrRetryLowQuality,
+    maxRasterPages: ocrMaxPages,
+    rasterDpi: ocrRasterDpi,
+  );
+
+  static const _ocrLanguages = {'rus+eng', 'rus', 'eng'};
+  static const _ocrPsms = {3, 4, 6, 7, 11};
+  static const _ocrPreprocessModes = {'auto', 'contrast', 'document', 'off'};
+  static const _scanFilters = {'bw', 'gray', 'color', 'original'};
+
   Map<String, dynamic> toJson() => {
     'theme_mode': themeMode,
     'theme_accent': themeAccent,
@@ -167,53 +213,91 @@ class AppSettings {
     'auto_update_auto_install': autoUpdateAutoInstall,
     'registry_columns': registryColumns,
     'registry_group_by': registryGroupBy,
+    'ocr_language': ocrLanguage,
+    'ocr_psm': ocrPsm,
+    'ocr_preprocess': ocrPreprocess,
+    'ocr_auto_crop': ocrAutoCrop,
+    'ocr_deskew': ocrDeskew,
+    'ocr_retry_low_quality': ocrRetryLowQuality,
+    'ocr_max_pages': ocrMaxPages,
+    'ocr_raster_dpi': ocrRasterDpi,
+    'ocr_auto_on_import': ocrAutoOnImport,
+    'scan_default_filter': scanDefaultFilter,
+    'scan_auto_crop': scanAutoCrop,
+    'scan_auto_straighten': scanAutoStraighten,
   };
 
-  factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
-    themeMode: (json['theme_mode'] ?? 'system').toString(),
-    themeAccent: (json['theme_accent'] ?? 'petrol').toString(),
-    themeDensity: (json['theme_density'] ?? 'standard').toString(),
-    highContrast: json['high_contrast'] == true,
-    notificationsEnabled: json['notifications_enabled'] != false,
-    hideNotificationTitles: json['hide_notification_titles'] == true,
-    reminderDaysBefore: (json['reminder_days_before'] as num?)?.toInt() ?? 3,
-    dailyDigestEnabled: json['daily_digest_enabled'] != false,
-    digestHour: (json['digest_hour'] as num?)?.toInt() ?? 9,
-    digestMinute: (json['digest_minute'] as num?)?.toInt() ?? 0,
-    trayEnabled: json['tray_enabled'] != false,
-    minimizeToTray: json['minimize_to_tray'] != false,
-    autostart: json['autostart'] == true,
-    panicHotkeyEnabled: json['panic_hotkey_enabled'] != false,
-    lockOnHide: json['lock_on_hide'] == true,
-    autoLockMinutes: (json['auto_lock_minutes'] as num?)?.toInt() ?? 5,
-    secureScreen: json['secure_screen'] == true,
-    quietHoursEnabled: json['quiet_hours_enabled'] == true,
-    quietStartHour: (json['quiet_start_hour'] as num?)?.toInt() ?? 23,
-    quietEndHour: (json['quiet_end_hour'] as num?)?.toInt() ?? 8,
-    syncPort: (json['sync_port'] as num?)?.toInt() ?? 47653,
-    lastBackupAt: (json['last_backup_at'] as num?)?.toInt(),
-    webdavUrl: (json['webdav_url'] ?? '').toString(),
-    webdavUser: (json['webdav_user'] ?? '').toString(),
-    webdavFolder: (json['webdav_folder'] ?? 'docradar-backups').toString(),
-    webdavSyncFolder: (json['webdav_sync_folder'] ?? 'docradar-sync')
-        .toString(),
-    webdavRetention: (json['webdav_retention'] as num?)?.toInt() ?? 7,
-    backupAutoEnabled: json['backup_auto_enabled'] == true,
-    backupIntervalDays: (json['backup_interval_days'] as num?)?.toInt() ?? 1,
-    backupRetention: (json['backup_retention'] as num?)?.toInt() ?? 10,
-    watchFolderEnabled: json['watch_folder_enabled'] == true,
-    watchFolderPath: (json['watch_folder_path'] ?? '').toString(),
-    watchFolderAction: (json['watch_folder_action'] ?? 'move').toString(),
-    syncFolderPath: (json['sync_folder_path'] ?? '').toString(),
-    syncDownloadPolicy: (json['sync_download_policy'] ?? 'hybrid').toString(),
-    autoUpdateEnabled: json['auto_update_enabled'] != false,
-    autoUpdateFolder: (json['auto_update_folder'] ?? '').toString(),
-    autoUpdateAutoInstall: json['auto_update_auto_install'] == true,
-    registryColumns: (json['registry_columns'] as List?)
-        ?.map((e) => e.toString())
-        .toList(),
-    registryGroupBy: (json['registry_group_by'] ?? 'none').toString(),
-  );
+  factory AppSettings.fromJson(Map<String, dynamic> json) {
+    final lang = (json['ocr_language'] ?? 'rus+eng').toString();
+    final psm = (json['ocr_psm'] as num?)?.toInt() ?? 6;
+    final preprocess = (json['ocr_preprocess'] ?? 'auto').toString();
+    final filter = (json['scan_default_filter'] ?? 'bw').toString();
+    return AppSettings(
+      themeMode: (json['theme_mode'] ?? 'system').toString(),
+      themeAccent: (json['theme_accent'] ?? 'petrol').toString(),
+      themeDensity: (json['theme_density'] ?? 'standard').toString(),
+      highContrast: json['high_contrast'] == true,
+      notificationsEnabled: json['notifications_enabled'] != false,
+      hideNotificationTitles: json['hide_notification_titles'] == true,
+      reminderDaysBefore: (json['reminder_days_before'] as num?)?.toInt() ?? 3,
+      dailyDigestEnabled: json['daily_digest_enabled'] != false,
+      digestHour: (json['digest_hour'] as num?)?.toInt() ?? 9,
+      digestMinute: (json['digest_minute'] as num?)?.toInt() ?? 0,
+      trayEnabled: json['tray_enabled'] != false,
+      minimizeToTray: json['minimize_to_tray'] != false,
+      autostart: json['autostart'] == true,
+      panicHotkeyEnabled: json['panic_hotkey_enabled'] != false,
+      lockOnHide: json['lock_on_hide'] == true,
+      autoLockMinutes: (json['auto_lock_minutes'] as num?)?.toInt() ?? 5,
+      secureScreen: json['secure_screen'] == true,
+      quietHoursEnabled: json['quiet_hours_enabled'] == true,
+      quietStartHour: (json['quiet_start_hour'] as num?)?.toInt() ?? 23,
+      quietEndHour: (json['quiet_end_hour'] as num?)?.toInt() ?? 8,
+      syncPort: (json['sync_port'] as num?)?.toInt() ?? 47653,
+      lastBackupAt: (json['last_backup_at'] as num?)?.toInt(),
+      webdavUrl: (json['webdav_url'] ?? '').toString(),
+      webdavUser: (json['webdav_user'] ?? '').toString(),
+      webdavFolder: (json['webdav_folder'] ?? 'docradar-backups').toString(),
+      webdavSyncFolder: (json['webdav_sync_folder'] ?? 'docradar-sync')
+          .toString(),
+      webdavRetention: (json['webdav_retention'] as num?)?.toInt() ?? 7,
+      backupAutoEnabled: json['backup_auto_enabled'] == true,
+      backupIntervalDays: (json['backup_interval_days'] as num?)?.toInt() ?? 1,
+      backupRetention: (json['backup_retention'] as num?)?.toInt() ?? 10,
+      watchFolderEnabled: json['watch_folder_enabled'] == true,
+      watchFolderPath: (json['watch_folder_path'] ?? '').toString(),
+      watchFolderAction: (json['watch_folder_action'] ?? 'move').toString(),
+      syncFolderPath: (json['sync_folder_path'] ?? '').toString(),
+      syncDownloadPolicy: (json['sync_download_policy'] ?? 'hybrid').toString(),
+      autoUpdateEnabled: json['auto_update_enabled'] != false,
+      autoUpdateFolder: (json['auto_update_folder'] ?? '').toString(),
+      autoUpdateAutoInstall: json['auto_update_auto_install'] == true,
+      registryColumns: (json['registry_columns'] as List?)
+          ?.map((e) => e.toString())
+          .toList(),
+      registryGroupBy: (json['registry_group_by'] ?? 'none').toString(),
+      ocrLanguage: _ocrLanguages.contains(lang) ? lang : 'rus+eng',
+      ocrPsm: _ocrPsms.contains(psm) ? psm : 6,
+      ocrPreprocess: _ocrPreprocessModes.contains(preprocess)
+          ? preprocess
+          : 'auto',
+      ocrAutoCrop: json['ocr_auto_crop'] != false,
+      ocrDeskew: json['ocr_deskew'] != false,
+      ocrRetryLowQuality: json['ocr_retry_low_quality'] != false,
+      ocrMaxPages: ((json['ocr_max_pages'] as num?)?.toInt() ?? 40).clamp(
+        1,
+        500,
+      ),
+      ocrRasterDpi: ((json['ocr_raster_dpi'] as num?)?.toDouble() ?? 250).clamp(
+        150.0,
+        300.0,
+      ),
+      ocrAutoOnImport: json['ocr_auto_on_import'] != false,
+      scanDefaultFilter: _scanFilters.contains(filter) ? filter : 'bw',
+      scanAutoCrop: json['scan_auto_crop'] != false,
+      scanAutoStraighten: json['scan_auto_straighten'] != false,
+    );
+  }
 
   static AppSettings load(File file) {
     try {

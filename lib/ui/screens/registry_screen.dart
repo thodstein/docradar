@@ -2625,6 +2625,9 @@ class _PreviewPane extends StatelessWidget {
 
   static String _ocrStatusLabel(String status) => switch (status) {
     'done' => 'OCR готов',
+    'low_quality' => 'OCR: низкое качество',
+    'empty' => 'OCR: текст не найден',
+    'unavailable' => 'OCR недоступен',
     'pending' => 'OCR ожидает',
     'running' => 'OCR идёт',
     'failed' => 'OCR ошибка',
