@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:drift/drift.dart' show Variable;
 import 'package:path/path.dart' as p;
@@ -96,55 +97,42 @@ class BulkImportService {
   BulkImportPreview scanDirectory(
     Directory directory, {
     bool recursive = true,
-  }) {
-    if (!directory.existsSync()) {
-      throw const ArchiveException('Выбранная папка не найдена.');
-    }
-    final root = p.normalize(directory.absolute.path);
-    final files = <BulkImportFileInfo>[];
-    final folders = <String>{};
-    var totalBytes = 0;
-    var skipped = 0;
-    final entities = directory.listSync(
-      recursive: recursive,
-      followLinks: false,
+  }) => _previewFromPayload(
+    _scanDirectoryPayload(directory.absolute.path, recursive),
+  );
+
+  /// Runs the recursive directory scan in a background isolate so large
+  /// folder trees never block the UI thread.
+  Future<BulkImportPreview> scanDirectoryAsync(
+    Directory directory, {
+    bool recursive = true,
+  }) async {
+    final absolute = directory.absolute.path;
+    final payload = await Isolate.run(
+      () => _scanDirectoryPayload(absolute, recursive),
     );
-    for (final entity in entities) {
-      if (entity is! File) continue;
-      final rel = p.relative(entity.path, from: root).replaceAll('\\', '/');
-      if (rel.startsWith('..')) continue;
-      final name = p.basename(entity.path);
-      if (name.startsWith('.')) continue;
-      final ext = p.extension(name).replaceFirst('.', '').toLowerCase();
-      if (!supportedExtensions.contains(ext)) {
-        skipped++;
-        continue;
-      }
-      final size = entity.lengthSync();
-      files.add(
-        BulkImportFileInfo(
-          path: entity.path,
-          relativePath: rel,
-          sizeBytes: size,
-        ),
-      );
-      totalBytes += size;
-      final dirRel = p.dirname(rel).replaceAll('\\', '/');
-      if (dirRel != '.' && dirRel.isNotEmpty) {
-        final parts = dirRel.split('/');
-        for (var i = 1; i <= parts.length; i++) {
-          folders.add(parts.take(i).join('/'));
-        }
-      }
-    }
-    files.sort((a, b) => a.relativePath.compareTo(b.relativePath));
-    final sortedFolders = folders.toList()..sort();
+    return _previewFromPayload(payload);
+  }
+
+  static BulkImportPreview _previewFromPayload(Map<String, dynamic> payload) {
+    final rawFiles = (payload['files'] as List?) ?? const [];
+    final files = [
+      for (final raw in rawFiles)
+        if (raw is Map)
+          BulkImportFileInfo(
+            path: raw['path'].toString(),
+            relativePath: raw['relativePath'].toString(),
+            sizeBytes: (raw['sizeBytes'] as num?)?.toInt() ?? 0,
+          ),
+    ];
     return BulkImportPreview(
-      rootPath: root,
+      rootPath: payload['rootPath'].toString(),
       files: files,
-      folders: sortedFolders,
-      totalBytes: totalBytes,
-      skippedUnsupported: skipped,
+      folders: {
+        for (final f in (payload['folders'] as List?) ?? const []) f.toString(),
+      }.toList(),
+      totalBytes: (payload['totalBytes'] as num?)?.toInt() ?? 0,
+      skippedUnsupported: (payload['skippedUnsupported'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -162,7 +150,7 @@ class BulkImportService {
       message: 'Сканирование папки…',
     );
     onProgress?.call(state);
-    final preview = scanDirectory(directory);
+    final preview = await scanDirectoryAsync(directory);
     final workspaceId =
         options.workspaceId ?? await archive.defaultWorkspaceId();
     final rootFolderId = options.rootFolderId;
@@ -254,6 +242,7 @@ class BulkImportService {
               title: title,
               folderId: folderId.isEmpty ? null : folderId,
               isArchived: options.toArchive,
+              statusOverride: options.toArchive ? 'archived' : null,
               archivedAt: options.toArchive ? DateTime.now() : null,
               physicalStatus: 'digital_only',
               isInbox: false,
@@ -362,4 +351,56 @@ class BulkImportService {
   Future<void> _maybeThrottle(Duration delay) async {
     if (delay > Duration.zero) await Future<void>.delayed(delay);
   }
+}
+
+/// Top-level isolate entry point: scans [absolutePath] and returns only plain
+/// Dart primitives (map/list/string/int) so it is safe to send across isolates.
+Map<String, dynamic> _scanDirectoryPayload(
+  String absolutePath,
+  bool recursive,
+) {
+  final directory = Directory(absolutePath);
+  if (!directory.existsSync()) {
+    throw const ArchiveException('Выбранная папка не найдена.');
+  }
+  final root = p.normalize(directory.absolute.path);
+  final files = <Map<String, Object>>[];
+  final folders = <String>{};
+  var totalBytes = 0;
+  var skipped = 0;
+  final entities = directory.listSync(recursive: recursive, followLinks: false);
+  for (final entity in entities) {
+    if (entity is! File) continue;
+    final rel = p.relative(entity.path, from: root).replaceAll('\\', '/');
+    if (rel.startsWith('..')) continue;
+    final name = p.basename(entity.path);
+    if (name.startsWith('.')) continue;
+    final ext = p.extension(name).replaceFirst('.', '').toLowerCase();
+    if (!BulkImportService.supportedExtensions.contains(ext)) {
+      skipped++;
+      continue;
+    }
+    final size = entity.lengthSync();
+    files.add({'path': entity.path, 'relativePath': rel, 'sizeBytes': size});
+    totalBytes += size;
+    final dirRel = p.dirname(rel).replaceAll('\\', '/');
+    if (dirRel != '.' && dirRel.isNotEmpty) {
+      final parts = dirRel.split('/');
+      for (var i = 1; i <= parts.length; i++) {
+        folders.add(parts.take(i).join('/'));
+      }
+    }
+  }
+  files.sort(
+    (a, b) =>
+        a['relativePath'].toString().compareTo(b['relativePath'].toString()),
+  );
+  final sortedFolders = folders.toList()..sort();
+  return {
+    'rootPath': root,
+    'files': files,
+    'folders': sortedFolders,
+    'totalBytes': totalBytes,
+    'skippedUnsupported': skipped,
+  };
 }

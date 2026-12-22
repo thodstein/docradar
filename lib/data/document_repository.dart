@@ -6,6 +6,7 @@ import 'package:drift/drift.dart' as d;
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/archive/thumbnail_generator.dart';
 import '../core/calendar/recurrence_rule.dart';
 import '../core/calendar/traffic_light_evaluator.dart';
 import '../core/calendar/workday_calculator.dart';
@@ -2474,7 +2475,19 @@ class VaultRepository extends ChangeNotifier {
     if ((thumbBlobUuid ?? '').isEmpty) {
       try {
         final finalMime = mimeType ?? guessMimeType(name);
-        final thumb = await PdfRenderService.thumbnailBytes(
+        Uint8List? thumb;
+        // Prefer compact WebP (spec: <= 30 KB); fall back to the legacy JPEG
+        // pipeline when the format is not decodable or pdfium is unavailable.
+        try {
+          thumb = await ThumbnailGenerator.generateWebP(
+            await source.readAsBytes(),
+            mimeType: finalMime,
+            filename: name,
+          );
+        } catch (_) {
+          thumb = null;
+        }
+        thumb ??= await PdfRenderService.thumbnailBytes(
           source,
           mimeType: finalMime,
           filename: name,

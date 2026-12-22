@@ -22,12 +22,19 @@ class AutoRouterEngine {
     required this.routing,
     RulesEvaluator rulesEvaluator = const RulesEvaluator(),
     LocalClassifier classifier = const LocalClassifier(),
+    double highThreshold = highConfidenceThreshold,
+    double mediumThreshold = mediumConfidenceThreshold,
     DateTime Function()? now,
     Uuid? uuid,
   }) : _rules = rulesEvaluator,
        _classifier = classifier,
        _now = now ?? DateTime.now,
-       _uuid = uuid ?? const Uuid();
+       _uuid = uuid ?? const Uuid(),
+       highThreshold = highThreshold.clamp(0.50, 0.99),
+       mediumThreshold = mediumThreshold.clamp(
+         0.20,
+         (highThreshold.clamp(0.50, 0.99) - 0.05).clamp(0.20, 0.79),
+       );
 
   final ArchiveRepository archive;
   final RoutingRepository routing;
@@ -36,9 +43,23 @@ class AutoRouterEngine {
   final DateTime Function() _now;
   final Uuid _uuid;
 
-  /// Thresholds from TZ §3.3.
+  /// Thresholds from TZ §3.3 (configurable from Settings).
   static const double highConfidenceThreshold = 0.80;
   static const double mediumConfidenceThreshold = 0.50;
+  double highThreshold;
+  double mediumThreshold;
+
+  /// Last batch produced by an automatic (high-confidence) routing pass, for
+  /// one-click Undo from the Archive/Rules screens.
+  String? lastAutoBatchId;
+
+  void configureThresholds({required double high, required double medium}) {
+    highThreshold = high.clamp(0.50, 0.99);
+    mediumThreshold = medium.clamp(
+      0.20,
+      (highThreshold - 0.05).clamp(0.20, 0.79),
+    );
+  }
 
   Future<RoutingDecision?> classifyDocument(
     String documentId, {
@@ -245,6 +266,7 @@ class AutoRouterEngine {
     }
     final batchId = _uuid.v4();
     if (moves.isNotEmpty) {
+      if (auto) lastAutoBatchId = batchId;
       final now = _now().millisecondsSinceEpoch;
       final hlc = repo.clock.tick();
       final description =
@@ -351,11 +373,18 @@ class AutoRouterEngine {
         auditEvent: 'manual_routed',
       );
     }
+    final custom = Map<String, dynamic>.from(
+      _decodeJsonMap(view.doc.customFieldsJson),
+    );
+    custom.remove('routing_suggestion_path');
+    custom.remove('routing_suggestion_folder_id');
+    custom.remove('routing_suggestion_rule_id');
     await repo.patchDocument(
       documentId,
-      const DocumentsCompanion(
-        routingConfirmed: d.Value(1),
-        routingConfidence: d.Value(1.0),
+      DocumentsCompanion(
+        routingConfirmed: const d.Value(1),
+        routingConfidence: const d.Value(1.0),
+        customFieldsJson: d.Value(jsonEncode(custom)),
       ),
       auditEvent: 'routing_confirmed',
     );
@@ -366,7 +395,7 @@ class AutoRouterEngine {
   Future<RoutingDecision?> autoRouteDocument(String documentId) async {
     final decision = await classifyDocument(documentId);
     if (decision == null) return null;
-    if (decision.confidence >= highConfidenceThreshold) {
+    if (decision.confidence >= highThreshold) {
       await applyBatchSort(
         [decision],
         confirmed: false,
@@ -375,7 +404,7 @@ class AutoRouterEngine {
       );
       return decision;
     }
-    if (decision.confidence >= mediumConfidenceThreshold) {
+    if (decision.confidence >= mediumThreshold) {
       final repo = archive.repo;
       final view = await repo.loadView(documentId);
       if (view == null) return decision;
@@ -397,6 +426,29 @@ class AutoRouterEngine {
         auditEvent: 'routing_suggested',
         auditPayload: {'path': decision.resolvedPath},
       );
+    } else {
+      // Low confidence: clear a stale suggestion so the previous bar does not
+      // remain stuck on the card.
+      final repo = archive.repo;
+      final view = await repo.loadView(documentId);
+      if (view != null) {
+        final custom = Map<String, dynamic>.from(
+          _decodeJsonMap(view.doc.customFieldsJson),
+        );
+        final hadSuggestion = custom.remove('routing_suggestion_path') != null;
+        custom.remove('routing_suggestion_folder_id');
+        custom.remove('routing_suggestion_rule_id');
+        if (hadSuggestion) {
+          await repo.patchDocument(
+            documentId,
+            DocumentsCompanion(
+              customFieldsJson: d.Value(jsonEncode(custom)),
+              routingConfirmed: const d.Value(1),
+            ),
+            auditEvent: 'routing_suggestion_cleared',
+          );
+        }
+      }
     }
     return decision;
   }

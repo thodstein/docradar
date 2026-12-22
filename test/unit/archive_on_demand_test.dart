@@ -5,7 +5,6 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:docradar/core/database/app_database.dart';
 import 'package:docradar/core/archive/incremental_backup_service.dart';
 import 'package:docradar/core/archive/on_demand/blob_cache_manager.dart';
 import 'package:docradar/core/archive/on_demand/endpoint_resolver.dart';
@@ -14,6 +13,7 @@ import 'package:docradar/core/archive/on_demand/page_preview_service.dart';
 import 'package:docradar/core/archive/thumbnail_generator.dart';
 import 'package:docradar/core/crypto/blob_store.dart';
 import 'package:docradar/core/crypto/crypto_service.dart';
+import 'package:docradar/core/database/app_database.dart';
 import 'package:docradar/core/sync/sync_auth.dart';
 import 'package:docradar/core/sync/sync_tls.dart';
 import 'package:docradar/core/archive/auto_router/text_tokenizer.dart';
@@ -28,6 +28,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../support/repo_harness.dart';
+import '../support/widget_harness.dart';
 
 Uint8List _noiseJpeg({int size = 900, int quality = 92}) {
   final im = img.Image(width: size, height: size, numChannels: 3);
@@ -480,6 +481,36 @@ void main() {
       await unauthResp.drain<void>();
       expect(unauthResp.statusCode, 401);
 
+      // Signed PUT upload marks the attachment as synced to primary.
+      final encBytes = await t.blobs.blobFile(att.blobUuid).readAsBytes();
+      final putTs = DateTime.now().millisecondsSinceEpoch;
+      final putPath = '/api/v1/blobs/${att.blobUuid}';
+      final putSig = SyncAuth.sign(
+        syncKey: syncKey,
+        deviceId: 'device-client-0002',
+        tsMs: putTs,
+        method: 'PUT',
+        path: putPath,
+        body: encBytes,
+      );
+      final putReq = await client.openUrl('PUT', Uri.parse('$base$putPath'));
+      putReq.headers.set('x-docradar-device', 'device-client-0002');
+      putReq.headers.set('x-docradar-ts', '$putTs');
+      putReq.headers.set('x-docradar-sig', putSig);
+      putReq.headers.set(
+        'x-content-sha256',
+        sha256.convert(encBytes).toString(),
+      );
+      putReq.add(encBytes);
+      final putResp = await putReq.close();
+      await putResp.drain<void>();
+      expect(putResp.statusCode, 200);
+      final syncedRow = await (t.db.select(
+        t.db.attachments,
+      )..where((a) => a.id.equals(att.id))).getSingle();
+      expect(syncedRow.syncedToPrimary, 1);
+      expect(syncedRow.isCachedLocally, 1);
+
       Future<HttpClientResponse> signedGet(String path, {String? query}) async {
         final ts = DateTime.now().millisecondsSinceEpoch;
         final sig = SyncAuth.sign(
@@ -508,6 +539,7 @@ void main() {
       final bytes = builder.takeBytes();
       expect(resp.statusCode, 200);
       expect(resp.headers.contentType?.mimeType, 'image/webp');
+      expect(resp.headers.contentLength, bytes.length);
       expect(bytes.length, lessThan(250 * 1024));
       expect(ThumbnailGenerator.isWebP(bytes), isTrue);
 
@@ -567,6 +599,9 @@ void main() {
       );
       expect(second.newBlobUuids, ['c']);
       expect(second.knownBlobUuids, {'a', 'b', 'c'});
+      final state = await service.latestState(outDir);
+      expect(state.backupId, second.backupId);
+      expect(state.knownBlobs, {'a', 'b', 'c'});
 
       final archive = ZipDecoder().decodeBytes(second.file.readAsBytesSync());
       final names = archive.files.map((f) => f.name).toSet();
@@ -632,6 +667,153 @@ void main() {
         throwsA(isA<IncrementalBackupException>()),
       );
     });
+  });
+
+  group('A5 AppController on-demand client integration', () {
+    test(
+      'signed HTTP downloads original + page preview from paired PC',
+      () async {
+        final prevOverrides = HttpOverrides.current;
+        HttpOverrides.global = _RealHttpOverrides();
+        addTearDown(() => HttpOverrides.global = prevOverrides);
+        final root = Directory.systemTemp.createTempSync(
+          'docradar_ondemand_ctrl_',
+        );
+        addTearDown(() {
+          try {
+            if (root.existsSync()) root.deleteSync(recursive: true);
+          } catch (_) {}
+        });
+        final controller = newTestController(root);
+        await controller.init();
+        await controller.createVault('Correct-Horse-9');
+        controller.acknowledgeRecoveryKey();
+        addTearDown(() async {
+          try {
+            if (controller.isUnlocked) await controller.lock();
+          } catch (_) {}
+          controller.dispose();
+        });
+        final serverRepo = await openTestRepo(
+          name: 'ondemand_server',
+          dek: controller.repo.dek,
+        );
+        addTearDown(serverRepo.dispose);
+        final crypto = DefaultCryptoService();
+        final server = SyncServer(
+          repo: serverRepo.repo,
+          deviceName: 'PC Primary',
+          vaultId: 'vault-ondemand-1',
+          vaultKcv: crypto.computeKcv(serverRepo.dek),
+          syncKey: crypto.hkdf(serverRepo.dek, 'sync'),
+          schemaVersion: 3,
+          port: 0,
+        );
+        await server.start();
+        addTearDown(server.stop);
+        final now = DateTime.now().millisecondsSinceEpoch;
+        await serverRepo.db
+            .into(serverRepo.db.pairedDevices)
+            .insert(
+              PairedDevicesCompanion.insert(
+                deviceId: controller.repo.deviceId,
+                deviceName: 'Android Client',
+                platform: 'android',
+                certFingerprintSha256: 'dd' * 32,
+                lastKnownIp: const d.Value('127.0.0.1'),
+                lastKnownPort: d.Value(server.actualPort),
+                createdAt: now,
+              ),
+            );
+        controller.pcEndpoint = ResolvedEndpoint(
+          transport: EndpointTransport.lan,
+          baseUri: Uri.parse('https://127.0.0.1:${server.actualPort}'),
+          pinnedCertSha256: server.tlsFingerprintSha256,
+          latencyMs: 5,
+        );
+
+        // 1) Full original download with HMAC auth + decryption.
+        final plain = Uint8List.fromList(
+          utf8.encode('remote contract payload'),
+        );
+        final doc = await controller.repo.createDocument(
+          const DocumentDraft(title: 'On-demand договор'),
+        );
+        final added = await controller.repo.addAttachmentBytes(
+          doc.id,
+          plain,
+          filename: 'contract.txt',
+          mimeType: 'text/plain',
+        );
+        final att = added.attachment!;
+        final encrypted = controller.repo.blobs
+            .blobFile(att.blobUuid)
+            .readAsBytesSync();
+        controller.repo.blobs.blobFile(att.blobUuid).deleteSync();
+        await controller.repo.db.customStatement(
+          "UPDATE attachments SET is_cached_locally = 0, local_state = 'missing' WHERE id = ?",
+          [att.id],
+        );
+        serverRepo.blobs.blobsDir.createSync(recursive: true);
+        serverRepo.blobs.blobFile(att.blobUuid).writeAsBytesSync(encrypted);
+
+        final progress = <double>[];
+        final downloaded = await controller.blobCacheManager
+            .ensureOriginalAvailable(att.id, onProgress: progress.add);
+        expect(downloaded, plain);
+        expect(progress, isNotEmpty);
+        expect(progress.last, 1.0);
+        expect(
+          controller.repo.blobs.blobFile(att.blobUuid).existsSync(),
+          isTrue,
+        );
+        final attRow = await (controller.repo.db.select(
+          controller.repo.db.attachments,
+        )..where((a) => a.id.equals(att.id))).getSingle();
+        expect(attRow.isCachedLocally, 1);
+        expect(attRow.syncedToPrimary, 1);
+        // On desktop (Primary Vault) maintenance must never evict originals.
+        await controller.runArchiveCacheMaintenance();
+        expect(
+          controller.repo.blobs.blobFile(att.blobUuid).existsSync(),
+          isTrue,
+          reason: 'PC primary vault keeps 100% of originals',
+        );
+
+        // 2) Remote page preview (signed GET /page/0) for an image scan.
+        final raw = img.decodeJpg(_noiseJpeg(size: 140))!;
+        final png = Uint8List.fromList(img.encodePng(raw));
+        final serverDoc = await serverRepo.repo.createDocument(
+          const DocumentDraft(title: 'Scan'),
+        );
+        final serverAdded = await serverRepo.repo.addAttachmentBytes(
+          serverDoc.id,
+          png,
+          filename: 'scan.png',
+          mimeType: 'image/png',
+        );
+        final serverAtt = serverAdded.attachment!;
+        final clientDoc = await controller.repo.createDocument(
+          const DocumentDraft(title: 'Клиентский скан'),
+        );
+        final clientAdded = await controller.repo.addAttachmentBytes(
+          clientDoc.id,
+          png,
+          filename: 'scan.png',
+          mimeType: 'image/png',
+        );
+        final clientAtt = clientAdded.attachment!;
+        await controller.repo.db.customStatement(
+          'UPDATE attachments SET blob_uuid = ?, sha256_hash = ? WHERE id = ?',
+          [serverAtt.blobUuid, serverAtt.sha256Hash, clientAtt.id],
+        );
+        final preview = await controller.blobCacheManager
+            .fetchRemotePagePreview(clientAtt.id, 0, dpi: 120);
+        expect(ThumbnailGenerator.isWebP(preview), isTrue);
+        expect(preview.length, lessThan(250 * 1024));
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
   });
 
   // Keep dart:math imported for deterministic noise generator parity.

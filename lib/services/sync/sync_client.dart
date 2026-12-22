@@ -635,6 +635,11 @@ class SyncClient {
           throw SyncClientException(_errorText(resp));
         }
         await _markBlobTask(uuid, 'upload', deviceId, 'done', null);
+        // Primary acknowledged the uploaded blob: safe for LRU/offload.
+        await repo.db.customStatement(
+          'UPDATE attachments SET synced_to_primary = 1 WHERE blob_uuid = ?',
+          [uuid],
+        );
         uploaded++;
       } catch (e) {
         await _markBlobTask(uuid, 'upload', deviceId, 'failed', e is SyncClientException ? e.message : e.runtimeType.toString(), bumpRetry: true);
@@ -770,7 +775,7 @@ class SyncClient {
 
   Future<void> _markAttachmentAvailable(String blobUuid) async {
     await repo.db.customStatement(
-      "UPDATE attachments SET local_state = 'available' WHERE blob_uuid = ? AND local_state = 'missing'",
+      "UPDATE attachments SET local_state = 'available', is_cached_locally = 1, synced_to_primary = 1 WHERE blob_uuid = ? AND local_state = 'missing'",
       [blobUuid],
     );
   }

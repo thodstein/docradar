@@ -9,10 +9,10 @@ import '../../../core/database/app_database.dart';
 import '../../../core/utils/dr_date.dart';
 import '../../../data/models.dart';
 import '../../../ui/widgets/common.dart';
+import '../../../ui/widgets/new_document_dialog.dart';
 import 'dry_run_sort_dialog.dart';
 import 'archive_shell_screen.dart' show SnippetHighlight;
 import 'on_demand_pdf_viewer.dart';
-import 'widgets/bundle_tray_bar.dart';
 import 'widgets/folder_tree_widget.dart';
 import 'widgets/pc_connection_badge.dart';
 
@@ -36,6 +36,7 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
   final _searchCtrl = TextEditingController();
   Timer? _debounce;
   String? _folderId;
+  String? _workspaceId;
   Map<String, FtsSnippetHit> _snippets = const {};
   int _generation = 0;
   bool _onlyWithoutPaper = false;
@@ -101,14 +102,17 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
         .where((t) => t.isNotEmpty)
         .toList();
     final folderSet = _descendants(controller, _folderId);
+    final effectiveWorkspace =
+        _workspaceId ?? controller.workspaces.firstOrNull?.id;
     final out = <DocumentView>[];
     for (final v in controller.visibleViews) {
       if (v.doc.isDeleted != 0) continue;
+      if (effectiveWorkspace != null &&
+          v.doc.workspaceId != effectiveWorkspace) {
+        continue;
+      }
       if (_folderId != null && !folderSet.contains(v.doc.folderId)) continue;
-      if (_onlyWithoutPaper &&
-          (v.doc.physicalStatus == 'on_hand' ||
-              v.doc.physicalStatus == 'handed_over' ||
-              (v.doc.physicalLocation ?? '').trim().isNotEmpty)) {
+      if (_onlyWithoutPaper && v.doc.physicalStatus != 'digital_only') {
         continue;
       }
       if (_onlyRetentionDue && !v.isRetentionDue) continue;
@@ -149,10 +153,14 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
     final controller = AppScope.of(context);
     final theme = Theme.of(context);
     final docs = _docs(controller);
+    final effectiveWorkspace =
+        _workspaceId ?? controller.workspaces.firstOrNull?.id;
     final childFolders = controller.archiveFolders
         .where(
           (f) =>
               f.isDeleted == 0 &&
+              (effectiveWorkspace == null ||
+                  f.workspaceId == effectiveWorkspace) &&
               (_folderId == null
                   ? f.parentId == null
                   : f.parentId == _folderId),
@@ -185,6 +193,23 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
                     icon: const Icon(Icons.rule_rounded, size: 20),
                   ),
                   IconButton(
+                    tooltip: 'Новый документ в Архив',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () async {
+                      final controller = AppScope.read(context);
+                      final view = await showNewDocumentDialog(
+                        context,
+                        initialFolderId: _folderId,
+                        initialArchived: true,
+                        initialWorkspaceId: effectiveWorkspace,
+                      );
+                      if (view != null) {
+                        await controller.refresh();
+                      }
+                    },
+                    icon: const Icon(Icons.note_add_outlined, size: 20),
+                  ),
+                  IconButton(
                     tooltip: 'Автосортировка (Dry Run)',
                     visualDensity: VisualDensity.compact,
                     onPressed: () => showDryRunSortDialog(context),
@@ -192,6 +217,25 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
                   ),
                 ],
               ),
+              if (controller.workspaces.length > 1) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final w in controller.workspaces)
+                      ChoiceChip(
+                        label: Text(w.name),
+                        selected: effectiveWorkspace == w.id,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => setState(() {
+                          _workspaceId = w.id;
+                          _folderId = null;
+                        }),
+                      ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 8),
               TextField(
                 key: const Key('archive-mobile-search'),
@@ -317,7 +361,6 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
             ],
           ),
         ),
-        const BundleTrayBar(),
       ],
     );
   }
@@ -396,7 +439,7 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
                           if (picked != null) {
                             await controller.moveDocumentToFolder(
                               view.id,
-                              picked,
+                              picked == '__root__' ? null : picked,
                             );
                           }
                       }

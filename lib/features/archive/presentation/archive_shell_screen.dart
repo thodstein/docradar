@@ -7,17 +7,18 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/app_controller.dart';
 import '../../../app/scope.dart';
+import '../../../core/archive/on_demand/page_preview_service.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/utils/dr_date.dart';
 import '../../../data/models.dart';
 import '../../../ui/widgets/common.dart';
+import '../../../ui/widgets/new_document_dialog.dart';
 import '../domain/smart_folder_query.dart';
 import 'archive_mobile_screen.dart';
 import 'dry_run_sort_dialog.dart';
 import 'on_demand_pdf_viewer.dart';
 import 'routing_rules_screen.dart' show showImportPresetsDialog;
 import 'widgets/bulk_import_dialog.dart';
-import 'widgets/bundle_tray_bar.dart';
 import 'widgets/folder_tree_widget.dart';
 import 'widgets/pc_connection_badge.dart';
 
@@ -42,6 +43,7 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
   String _mode = 'table'; // table | grid | timeline
   String? _selectedFolderId;
   String? _selectedDocId;
+  String? _workspaceId;
   SmartFolderQuery? _smartFilter;
   String? _smartName;
   Map<String, FtsSnippetHit> _snippets = const {};
@@ -183,46 +185,13 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
       final folder = await controller.archiveRepo.createFolder(
         name: name,
         parentId: _selectedFolderId,
-        workspaceId: await controller.archiveRepo.defaultWorkspaceId(),
+        workspaceId:
+            _workspaceId ??
+            controller.workspaces.firstOrNull?.id ??
+            await controller.archiveRepo.defaultWorkspaceId(),
       );
       await controller.refresh();
       if (mounted) setState(() => _selectedFolderId = folder.id);
-    } catch (e) {
-      if (mounted) showSnack(context, '$e', error: true);
-    }
-  }
-
-  Future<void> _renameFolder(AppController controller, String id) async {
-    final folder = await controller.archiveRepo.folderById(id);
-    if (folder == null) return;
-    final nameCtrl = TextEditingController(text: folder.name);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Переименовать папку'),
-        content: TextField(
-          controller: nameCtrl,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Название'),
-          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, nameCtrl.text.trim()),
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
-    );
-    nameCtrl.dispose();
-    if (name == null || name.isEmpty) return;
-    try {
-      await controller.archiveRepo.updateFolder(id, name: name);
-      await controller.refresh();
     } catch (e) {
       if (mounted) showSnack(context, '$e', error: true);
     }
@@ -258,52 +227,6 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
     }
   }
 
-  Future<void> _saveSmartFolder(AppController controller) async {
-    final nameCtrl = TextEditingController(
-      text: _searchCtrl.text.trim().isEmpty
-          ? 'Моя умная папка'
-          : _searchCtrl.text.trim(),
-    );
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Сохранить как умную папку'),
-        content: TextField(
-          controller: nameCtrl,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Название умной папки'),
-          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, nameCtrl.text.trim()),
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
-    );
-    nameCtrl.dispose();
-    if (name == null || name.isEmpty) return;
-    try {
-      await controller.archiveRepo.saveSmartFolder(
-        name: name,
-        query: SmartFolderQuery(
-          text: _searchCtrl.text.trim(),
-          archivedOnly: _scope == 'archive',
-          folderId: _scope == 'folder' ? _selectedFolderId : null,
-        ),
-        workspaceId: await controller.archiveRepo.defaultWorkspaceId(),
-      );
-      await controller.refresh();
-    } catch (e) {
-      if (mounted) showSnack(context, '$e', error: true);
-    }
-  }
-
   Future<void> _moveDoc(
     AppController controller,
     String docId,
@@ -319,6 +242,94 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
               : 'Документ перемещён: ${controller.archiveFolderPath(folderId) ?? ''}',
         );
       }
+    } catch (e) {
+      if (mounted) showSnack(context, '$e', error: true);
+    }
+  }
+
+  Future<void> _toggleFolderPin(AppController controller, String id) async {
+    final folder = await controller.archiveRepo.folderById(id);
+    if (folder == null) return;
+    final next = folder.isPinnedOffline != 1;
+    try {
+      await controller.setFolderPinnedOffline(id, next);
+      if (mounted) {
+        showSnack(
+          context,
+          next
+              ? 'Папка закреплена офлайн: оригиналы документов будут храниться на устройстве.'
+              : 'Закрепление папки офлайн снято.',
+        );
+      }
+    } catch (e) {
+      if (mounted) showSnack(context, '$e', error: true);
+    }
+  }
+
+  Future<void> _editFolderProperties(
+    AppController controller,
+    String id,
+  ) async {
+    final folder = await controller.archiveRepo.folderById(id);
+    if (folder == null) return;
+    final result =
+        await showDialog<
+          ({String name, String description, String icon, String colorHex})
+        >(
+          context: context,
+          builder: (_) => _FolderPropertiesDialog(folder: folder),
+        );
+    if (result == null) return;
+    try {
+      await controller.archiveRepo.updateFolder(
+        id,
+        name: result.name,
+        description: result.description,
+        icon: result.icon,
+        colorHex: result.colorHex,
+      );
+      await controller.refresh();
+    } catch (e) {
+      if (mounted) showSnack(context, '$e', error: true);
+    }
+  }
+
+  Future<void> _createArchiveDocument(AppController controller) async {
+    final view = await showNewDocumentDialog(
+      context,
+      initialFolderId: _selectedFolderId,
+      initialArchived: true,
+      initialWorkspaceId: _workspaceId ?? controller.workspaces.firstOrNull?.id,
+    );
+    if (view != null && mounted) {
+      await controller.refresh();
+      if (mounted) context.go('/doc/${view.id}');
+    }
+  }
+
+  Future<void> _buildSmartFolder(AppController controller) async {
+    final result = await showDialog<({String name, SmartFolderQuery query})>(
+      context: context,
+      builder: (_) => _SmartFolderBuilderDialog(
+        initialName: _searchCtrl.text.trim(),
+        initialQuery: SmartFolderQuery(
+          text: _searchCtrl.text.trim(),
+          archivedOnly: _scope == 'archive',
+          folderId: _scope == 'folder' ? _selectedFolderId : null,
+        ),
+      ),
+    );
+    if (result == null) return;
+    try {
+      await controller.archiveRepo.saveSmartFolder(
+        name: result.name,
+        query: result.query,
+        workspaceId:
+            _workspaceId ??
+            controller.workspaces.firstOrNull?.id ??
+            await controller.archiveRepo.defaultWorkspaceId(),
+      );
+      await controller.refresh();
     } catch (e) {
       if (mounted) showSnack(context, '$e', error: true);
     }
@@ -357,14 +368,16 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
       final fid = v.doc.folderId;
       if (fid != null) counts[fid] = (counts[fid] ?? 0) + 1;
     }
-    final folderTree = controller.archiveFolders
+    final effectiveWorkspaceId =
+        _workspaceId ?? controller.workspaces.firstOrNull?.id;
+    final folders = controller.archiveFolders
         .where(
           (f) =>
-              f.workspaceId == controller.workspaces.firstOrNull?.id ||
-              controller.workspaces.isEmpty,
+              f.isDeleted == 0 &&
+              (effectiveWorkspaceId == null ||
+                  f.workspaceId == effectiveWorkspaceId),
         )
         .toList();
-    final folders = folderTree.isEmpty ? controller.archiveFolders : folderTree;
 
     return Column(
       children: [
@@ -377,12 +390,24 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                 PageHeader(
                   title: 'Архив документов',
                   subtitle: 'Иерархия папок, умные подборки, полнотекстовый поиск по OCR и автосортировка',
-                  actions: [
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
                     const PcConnectionBadge(),
+                    FilledButton.icon(
+                      onPressed: () => _createArchiveDocument(controller),
+                      icon: const Icon(Icons.add_rounded, size: 17),
+                      label: const Text('Документ в архив'),
+                    ),
                     OutlinedButton.icon(
                       onPressed: () => showBulkImportDialog(
                         context,
                         rootFolderId: _selectedFolderId,
+                        workspaceId: effectiveWorkspaceId,
                       ),
                       icon: const Icon(
                         Icons.drive_folder_upload_outlined,
@@ -405,6 +430,23 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                       icon: const Icon(Icons.category_outlined, size: 17),
                       label: const Text('Пресеты'),
                     ),
+                    OutlinedButton.icon(
+                      onPressed: controller.lastRoutingBatchId == null
+                          ? null
+                          : () async {
+                              await controller.undoRoutingBatch(
+                                controller.lastRoutingBatchId!,
+                              );
+                              if (context.mounted) {
+                                showSnack(
+                                  context,
+                                  'Последняя сортировка отменена.',
+                                );
+                              }
+                            },
+                      icon: const Icon(Icons.undo_rounded, size: 17),
+                      label: const Text('Отменить'),
+                    ),
                     IconButton(
                       tooltip: 'Поиск дубликатов и пустых карточек',
                       onPressed: () => context.go('/duplicates'),
@@ -412,7 +454,7 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 Expanded(
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -422,6 +464,50 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            if (controller.workspaces.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.workspaces_outline,
+                                      size: 16,
+                                      color: theme.colorScheme.primary,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: DropdownButtonHideUnderline(
+                                        child: DropdownButton<String>(
+                                          key: const Key(
+                                            'archive-workspace-selector',
+                                          ),
+                                          isExpanded: true,
+                                          isDense: true,
+                                          value: effectiveWorkspaceId,
+                                          items: [
+                                            for (final w
+                                                in controller.workspaces)
+                                              DropdownMenuItem(
+                                                value: w.id,
+                                                child: Text(
+                                                  w.name,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                          ],
+                                          onChanged: (v) => setState(() {
+                                            _workspaceId = v;
+                                            _selectedFolderId = null;
+                                            _smartFilter = null;
+                                            _smartName = null;
+                                          }),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             Row(
                               children: [
                                 Expanded(
@@ -442,16 +528,41 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                                   ),
                                 ),
                                 IconButton(
-                                  tooltip: 'Переименовать выбранную папку',
+                                  tooltip: 'Свойства папки (имя, иконка, цвет)',
                                   visualDensity: VisualDensity.compact,
                                   onPressed: _selectedFolderId == null
                                       ? null
-                                      : () => _renameFolder(
+                                      : () => _editFolderProperties(
                                           controller,
                                           _selectedFolderId!,
                                         ),
                                   icon: const Icon(
-                                    Icons.drive_file_rename_outline,
+                                    Icons.edit_outlined,
+                                    size: 18,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Закрепить папку офлайн',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: _selectedFolderId == null
+                                      ? null
+                                      : () => _toggleFolderPin(
+                                          controller,
+                                          _selectedFolderId!,
+                                        ),
+                                  icon: Icon(
+                                    (controller.archiveFolders
+                                                    .where(
+                                                      (f) =>
+                                                          f.id ==
+                                                          _selectedFolderId,
+                                                    )
+                                                    .firstOrNull
+                                                    ?.isPinnedOffline ??
+                                                0) ==
+                                            1
+                                        ? Icons.push_pin_rounded
+                                        : Icons.push_pin_outlined,
                                     size: 18,
                                   ),
                                 ),
@@ -480,8 +591,7 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                                     selectedId: _smartFilter == null
                                         ? _selectedFolderId
                                         : null,
-                                    workspaceId:
-                                        controller.workspaces.firstOrNull?.id,
+                                    workspaceId: effectiveWorkspaceId,
                                     counts: counts,
                                     onSelected: (id) => setState(() {
                                       _selectedFolderId = id;
@@ -497,6 +607,7 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                                                 .updateFolder(
                                                   folderId,
                                                   parentId: parentId,
+                                                  clearParent: parentId == null,
                                                 );
                                             await controller.refresh();
                                           } catch (e) {
@@ -525,9 +636,10 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                                   ),
                                 ),
                                 IconButton(
-                                  tooltip: 'Сохранить текущий фильтр как умную папку',
+                                  tooltip: 'Конструктор умной папки',
                                   visualDensity: VisualDensity.compact,
-                                  onPressed: () => _saveSmartFolder(controller),
+                                  onPressed: () =>
+                                      _buildSmartFolder(controller),
                                   icon: const Icon(
                                     Icons.bookmark_add_outlined,
                                     size: 18,
@@ -563,7 +675,18 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                                     retentionDueOnly: true,
                                   ),
                                 ),
-                                for (final sf in controller.smartFolders)
+                                _smartChip(
+                                  'Все чеки за год',
+                                  const SmartFolderQuery(
+                                    text: 'чек',
+                                    createdWithinDays: 365,
+                                  ),
+                                ),
+                                for (final sf in controller.smartFolders.where(
+                                  (sf) =>
+                                      effectiveWorkspaceId == null ||
+                                      sf.workspaceId == effectiveWorkspaceId,
+                                ))
                                   InputChip(
                                     label: Text(
                                       sf.name,
@@ -781,7 +904,6 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
             ),
           ),
         ),
-        const BundleTrayBar(),
       ],
     );
   }
@@ -1350,7 +1472,10 @@ class _PreviewPane extends StatelessWidget {
                     Text('Нет вложений', style: theme.textTheme.labelSmall),
                   ],
                 )
-              : _ThumbView(controller: controller, attachment: primary),
+              : _DocumentPagePreview(
+                  controller: controller,
+                  attachment: primary,
+                ),
         ),
         const SizedBox(height: 10),
         Text(
@@ -1450,7 +1575,10 @@ class _PreviewPane extends StatelessWidget {
                   title: 'Переместить документ',
                 );
                 if (folderId == null) return;
-                await controller.moveDocumentToFolder(view.id, folderId);
+                await controller.moveDocumentToFolder(
+                  view.id,
+                  folderId == '__root__' ? null : folderId,
+                );
               },
               icon: const Icon(Icons.drive_file_move_outlined, size: 16),
               label: const Text('Переместить'),
@@ -1500,5 +1628,550 @@ Map<String, dynamic> decodeArchiveJson(String? raw) {
     return v is Map ? v.cast<String, dynamic>() : const {};
   } catch (_) {
     return const {};
+  }
+}
+
+class _FolderPropertiesDialog extends StatefulWidget {
+  const _FolderPropertiesDialog({required this.folder});
+  final ArchiveFolder folder;
+
+  @override
+  State<_FolderPropertiesDialog> createState() =>
+      _FolderPropertiesDialogState();
+}
+
+class _FolderPropertiesDialogState extends State<_FolderPropertiesDialog> {
+  late final TextEditingController _name;
+  late final TextEditingController _description;
+  late String _icon;
+  late String _color;
+  String? _error;
+
+  static const _icons = <String, String>{
+    'inventory_2': 'Папка',
+    'local_fire_department': 'Пожарная безопасность',
+    'sensors': 'Датчики / АПС',
+    'school': 'Обучение',
+    'description': 'Документы',
+    'build': 'Испытания / сервис',
+    'security': 'Безопасность',
+    'gavel': 'Проверки / предписания',
+    'verified_user': 'Аттестация',
+    'scanner': 'Оборудование',
+    'mail': 'Переписка',
+    'groups': 'Формирования',
+    'health_and_safety': 'ГО и ЧС',
+    'crisis_alert': 'Комиссии / учения',
+    'handshake': 'Договоры',
+    'directions_car': 'Авто',
+    'home_work': 'Недвижимость',
+    'medical_services': 'Медицина',
+  };
+
+  static const _colors = <String>[
+    '#175CD3',
+    '#0E9384',
+    '#B42318',
+    '#B54708',
+    '#5925DC',
+    '#3538CD',
+    '#6D28D9',
+    '#475467',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _name = TextEditingController(text: widget.folder.name);
+    _description = TextEditingController(text: widget.folder.description ?? '');
+    _icon = _icons.containsKey(widget.folder.icon)
+        ? widget.folder.icon!
+        : 'inventory_2';
+    final rawColor = (widget.folder.colorHex ?? '').toUpperCase();
+    _color = _colors.contains(rawColor) ? rawColor : _colors.first;
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _description.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: const Text('Свойства папки'),
+      content: SizedBox(
+        width: 480,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _name,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Название *'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _description,
+                maxLines: 2,
+                decoration: const InputDecoration(labelText: 'Описание'),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _icon,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Иконка',
+                  prefixIcon: Icon(Icons.category_outlined, size: 18),
+                ),
+                items: [
+                  for (final e in _icons.entries)
+                    DropdownMenuItem(
+                      value: e.key,
+                      child: Row(
+                        children: [
+                          Icon(archiveIconFor(e.key), size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              e.value,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _icon = v ?? 'inventory_2'),
+              ),
+              const SizedBox(height: 12),
+              Text('Цвет папки', style: theme.textTheme.labelMedium),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final hex in _colors)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => setState(() => _color = hex),
+                      child: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: archiveColorFromHex(hex),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: _color == hex
+                                ? theme.colorScheme.onSurface
+                                : theme.colorScheme.outlineVariant,
+                            width: _color == hex ? 3 : 1,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final name = _name.text.trim();
+            if (name.isEmpty) {
+              setState(() => _error = 'Укажите название папки.');
+              return;
+            }
+            Navigator.pop(context, (
+              name: name,
+              description: _description.text.trim(),
+              icon: _icon,
+              colorHex: _color,
+            ));
+          },
+          child: const Text('Сохранить'),
+        ),
+      ],
+    );
+  }
+}
+
+class _SmartFolderBuilderDialog extends StatefulWidget {
+  const _SmartFolderBuilderDialog({
+    required this.initialName,
+    required this.initialQuery,
+  });
+  final String initialName;
+  final SmartFolderQuery initialQuery;
+
+  @override
+  State<_SmartFolderBuilderDialog> createState() =>
+      _SmartFolderBuilderDialogState();
+}
+
+class _SmartFolderBuilderDialogState extends State<_SmartFolderBuilderDialog> {
+  late final TextEditingController _name;
+  late final TextEditingController _text;
+  late final TextEditingController _tags;
+  String? _docType;
+  String? _physicalStatus;
+  bool _withoutPaper = false;
+  bool _pinned = false;
+  bool _unconfirmed = false;
+  bool _retentionDue = false;
+  bool _legalHold = false;
+  bool _archivedOnly = false;
+  bool _includeArchived = true;
+  int? _createdWithinDays;
+  String? _folderId;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final q = widget.initialQuery;
+    _name = TextEditingController(
+      text: widget.initialName.trim().isEmpty
+          ? 'Умная папка'
+          : widget.initialName.trim(),
+    );
+    _text = TextEditingController(text: q.text);
+    _tags = TextEditingController(text: q.tags.join(', '));
+    _docType = q.docType;
+    _physicalStatus = q.physicalStatus;
+    _withoutPaper = q.onlyWithoutPaper;
+    _pinned = q.pinnedOfflineOnly;
+    _unconfirmed = q.routingUnconfirmed;
+    _retentionDue = q.retentionDueOnly;
+    _legalHold = q.legalHoldOnly;
+    _archivedOnly = q.archivedOnly;
+    _includeArchived = q.includeArchived;
+    _createdWithinDays = q.createdWithinDays;
+    _folderId = q.folderId;
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _text.dispose();
+    _tags.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: const Text('Конструктор умной папки'),
+      content: SizedBox(
+        width: 560,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _name,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Название умной папки *',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _text,
+                decoration: const InputDecoration(
+                  labelText: 'Поиск по названию/реквизитам/месту',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _tags,
+                decoration: const InputDecoration(
+                  labelText: 'Теги (через запятую)',
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String?>(
+                      initialValue: _docType,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Тип документа',
+                      ),
+                      items: const [
+                        DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('Любой'),
+                        ),
+                        DropdownMenuItem<String?>(
+                          value: 'standard',
+                          child: Text('Стандартный'),
+                        ),
+                        DropdownMenuItem<String?>(
+                          value: 'prescription',
+                          child: Text('Предписание'),
+                        ),
+                        DropdownMenuItem<String?>(
+                          value: 'correspondence',
+                          child: Text('Переписка'),
+                        ),
+                        DropdownMenuItem<String?>(
+                          value: 'recurring',
+                          child: Text('Периодический'),
+                        ),
+                      ],
+                      onChanged: (v) => setState(() => _docType = v),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: DropdownButtonFormField<String?>(
+                      initialValue: _physicalStatus,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Бумажный оригинал',
+                      ),
+                      items: const [
+                        DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('Любой'),
+                        ),
+                        DropdownMenuItem<String?>(
+                          value: 'on_hand',
+                          child: Text('Есть на руках'),
+                        ),
+                        DropdownMenuItem<String?>(
+                          value: 'handed_over',
+                          child: Text('Передан'),
+                        ),
+                        DropdownMenuItem<String?>(
+                          value: 'digital_only',
+                          child: Text('Только электронный'),
+                        ),
+                        DropdownMenuItem<String?>(
+                          value: 'lost',
+                          child: Text('Утерян'),
+                        ),
+                      ],
+                      onChanged: (v) => setState(() => _physicalStatus = v),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  FilterChip(
+                    label: const Text('Без бумаги'),
+                    selected: _withoutPaper,
+                    onSelected: (v) => setState(() => _withoutPaper = v),
+                  ),
+                  FilterChip(
+                    label: const Text('Закреплён офлайн'),
+                    selected: _pinned,
+                    onSelected: (v) => setState(() => _pinned = v),
+                  ),
+                  FilterChip(
+                    label: const Text('Неподтверждённый авто­перенос'),
+                    selected: _unconfirmed,
+                    onSelected: (v) => setState(() => _unconfirmed = v),
+                  ),
+                  FilterChip(
+                    label: const Text('К утилизации'),
+                    selected: _retentionDue,
+                    onSelected: (v) => setState(() => _retentionDue = v),
+                  ),
+                  FilterChip(
+                    label: const Text('Legal Hold'),
+                    selected: _legalHold,
+                    onSelected: (v) => setState(() => _legalHold = v),
+                  ),
+                ],
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text('Только из Архива'),
+                value: _archivedOnly,
+                onChanged: (v) => setState(() => _archivedOnly = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text('Включать архивные документы'),
+                value: _includeArchived,
+                onChanged: (v) => setState(() => _includeArchived = v),
+              ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('Создано:', style: theme.textTheme.labelMedium),
+                  ChoiceChip(
+                    label: const Text('Любое время'),
+                    selected: _createdWithinDays == null,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) =>
+                        setState(() => _createdWithinDays = null),
+                  ),
+                  ChoiceChip(
+                    label: const Text('За год'),
+                    selected: _createdWithinDays == 365,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() => _createdWithinDays = 365),
+                  ),
+                  ChoiceChip(
+                    label: const Text('За 30 дней'),
+                    selected: _createdWithinDays == 30,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() => _createdWithinDays = 30),
+                  ),
+                ],
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final name = _name.text.trim();
+            if (name.isEmpty) {
+              setState(() => _error = 'Укажите название умной папки.');
+              return;
+            }
+            final tags = _tags.text
+                .split(RegExp(r'[,\n]'))
+                .map((e) => e.trim().replaceAll('#', ''))
+                .where((e) => e.isNotEmpty)
+                .toList();
+            Navigator.pop(context, (
+              name: name,
+              query: SmartFolderQuery(
+                text: _text.text.trim(),
+                tags: tags,
+                docType: _docType,
+                folderId: _folderId,
+                archivedOnly: _archivedOnly,
+                includeArchived: _includeArchived,
+                physicalStatus: _physicalStatus,
+                onlyWithoutPaper: _withoutPaper,
+                routingUnconfirmed: _unconfirmed,
+                pinnedOfflineOnly: _pinned,
+                retentionDueOnly: _retentionDue,
+                createdWithinDays: _createdWithinDays,
+                legalHoldOnly: _legalHold,
+              ),
+            ));
+          },
+          child: const Text('Сохранить'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DocumentPagePreview extends StatefulWidget {
+  const _DocumentPagePreview({
+    required this.controller,
+    required this.attachment,
+  });
+  final AppController controller;
+  final Attachment attachment;
+
+  @override
+  State<_DocumentPagePreview> createState() => _DocumentPagePreviewState();
+}
+
+class _DocumentPagePreviewState extends State<_DocumentPagePreview> {
+  Future<Uint8List?>? _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _render();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DocumentPagePreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.attachment.id != widget.attachment.id ||
+        oldWidget.attachment.blobUuid != widget.attachment.blobUuid ||
+        oldWidget.attachment.thumbBlobUuid != widget.attachment.thumbBlobUuid) {
+      _future = _render();
+    }
+  }
+
+  Future<Uint8List?> _render() async {
+    final repo = widget.controller.repo;
+    if (!repo.blobs.exists(widget.attachment.blobUuid)) return null;
+    try {
+      return await PagePreviewService.renderBlobPage(
+        blobs: repo.blobs,
+        dek: repo.dek,
+        blobUuid: widget.attachment.blobUuid,
+        filename: widget.attachment.originalFilename,
+        mimeType: widget.attachment.mimeType,
+        pageIndex: 0,
+        dpi: 110,
+        format: 'webp',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Uint8List?>(
+      future: _future,
+      builder: (context, snap) {
+        final bytes = snap.data;
+        if (bytes == null || bytes.isEmpty) {
+          return _ThumbView(
+            controller: widget.controller,
+            attachment: widget.attachment,
+          );
+        }
+        return Image.memory(
+          bytes,
+          fit: BoxFit.contain,
+          gaplessPlayback: true,
+          errorBuilder: (_, _, _) => _ThumbView(
+            controller: widget.controller,
+            attachment: widget.attachment,
+          ),
+        );
+      },
+    );
   }
 }

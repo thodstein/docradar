@@ -61,6 +61,10 @@ class AppSettings {
     this.scanAutoStraighten = true,
     this.archiveAutoRouteEnabled = true,
     this.autoArchiveAfterDays = 0,
+    this.routingHighThreshold = 0.80,
+    this.routingMediumThreshold = 0.50,
+    this.archiveCacheLimitMb = 500,
+    this.archiveOffloadAfterDays = 7,
   }) : registryColumns = registryColumns ?? const [];
 
   String themeMode; // system | light | dark
@@ -163,6 +167,14 @@ class AppSettings {
   bool archiveAutoRouteEnabled;
   int autoArchiveAfterDays;
 
+  /// AutoRouter confidence thresholds (high = auto move, medium = suggestion).
+  double routingHighThreshold;
+  double routingMediumThreshold;
+
+  /// Android on-demand blob cache budget (MB) and Auto-Offload retention days.
+  int archiveCacheLimitMb;
+  int archiveOffloadAfterDays;
+
   OcrOptions get ocrOptions => OcrOptions(
     languages: ocrLanguage,
     psm: ocrPsm,
@@ -234,6 +246,10 @@ class AppSettings {
     'scan_auto_straighten': scanAutoStraighten,
     'archive_auto_route_enabled': archiveAutoRouteEnabled,
     'auto_archive_after_days': autoArchiveAfterDays,
+    'routing_high_threshold': routingHighThreshold,
+    'routing_medium_threshold': routingMediumThreshold,
+    'archive_cache_limit_mb': archiveCacheLimitMb,
+    'archive_offload_after_days': archiveOffloadAfterDays,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -310,6 +326,24 @@ class AppSettings {
           ((json['auto_archive_after_days'] as num?)?.toInt() ?? 0).clamp(
             0,
             3650,
+          ),
+      routingHighThreshold:
+          ((json['routing_high_threshold'] as num?)?.toDouble() ?? 0.80).clamp(
+            0.50,
+            0.99,
+          ),
+      routingMediumThreshold:
+          ((json['routing_medium_threshold'] as num?)?.toDouble() ?? 0.50)
+              .clamp(0.20, 0.79),
+      archiveCacheLimitMb:
+          ((json['archive_cache_limit_mb'] as num?)?.toInt() ?? 500).clamp(
+            100,
+            10240,
+          ),
+      archiveOffloadAfterDays:
+          ((json['archive_offload_after_days'] as num?)?.toInt() ?? 7).clamp(
+            0,
+            365,
           ),
     );
   }

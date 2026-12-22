@@ -193,25 +193,38 @@ class BlobCacheManager {
       db.archiveFolders,
     )..where((t) => t.id.equals(folderId))).getSingleOrNull();
     if (folder == null) return 0;
-    await (db.update(
-      db.archiveFolders,
-    )..where((t) => t.id.equals(folderId))).write(
-      ArchiveFoldersCompanion(
-        isPinnedOffline: d.Value(pinned ? 1 : 0),
-        hlcUpdatedAt: d.Value(repo.clock.tick()),
-        originDeviceId: d.Value(repo.deviceId),
-      ),
-    );
-    await repo.logSyncChange(
-      'archive_folder',
-      folderId,
-      table: 'archive_folders',
-      pk: ['id'],
-      pkValues: [folderId],
-    );
+    // Include nested subfolders: "Забрать папку в офлайн" must cover the
+    // whole subtree, not only direct children.
+    final allFolders = await (db.select(db.archiveFolders).get());
+    final ids = <String>{folderId};
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (final f in allFolders) {
+        if (f.parentId != null && ids.contains(f.parentId) && ids.add(f.id)) {
+          changed = true;
+        }
+      }
+    }
+    for (final id in ids) {
+      await (db.update(db.archiveFolders)..where((t) => t.id.equals(id))).write(
+        ArchiveFoldersCompanion(
+          isPinnedOffline: d.Value(pinned ? 1 : 0),
+          hlcUpdatedAt: d.Value(repo.clock.tick()),
+          originDeviceId: d.Value(repo.deviceId),
+        ),
+      );
+      await repo.logSyncChange(
+        'archive_folder',
+        id,
+        table: 'archive_folders',
+        pk: ['id'],
+        pkValues: [id],
+      );
+    }
     final docs = await (db.select(
       db.documents,
-    )..where((t) => t.folderId.equals(folderId) & t.isDeleted.equals(0))).get();
+    )..where((t) => t.folderId.isIn(ids) & t.isDeleted.equals(0))).get();
     var count = 0;
     for (final doc in docs) {
       await repo.patchDocument(

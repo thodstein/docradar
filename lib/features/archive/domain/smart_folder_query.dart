@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show gzip;
 
 import '../../../core/database/app_database.dart';
 import '../../../data/models.dart';
@@ -207,6 +208,15 @@ class SmartFolderQuery {
     }
     if (text.trim().isNotEmpty) {
       final q = text.trim().toLowerCase();
+      final ocrParts = <String>[];
+      for (final att in v.attachments) {
+        if (att.isDeleted != 0) continue;
+        final gz = att.ocrTextGz;
+        if (gz == null || gz.isEmpty) continue;
+        try {
+          ocrParts.add(utf8.decode(gzip.decode(gz), allowMalformed: true));
+        } catch (_) {}
+      }
       final hay = [
         doc.title,
         doc.docNumber ?? '',
@@ -217,6 +227,7 @@ class SmartFolderQuery {
         doc.inventoryCode ?? '',
         doc.notes ?? '',
         v.tags.map((t) => t.name).join(' '),
+        ocrParts.join(' '),
       ].join(' ').toLowerCase();
       if (!hay.contains(q)) return false;
     }

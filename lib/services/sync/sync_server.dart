@@ -554,7 +554,7 @@ class SyncServer {
       result.bytes,
       headers: {
         'content-type': result.mimeType,
-        'content-length': '',
+        'content-length': '${result.bytes.length}',
         'cache-control': 'private, max-age=300',
       },
     );
@@ -607,11 +607,16 @@ class SyncServer {
     ).get();
     if (pending.isNotEmpty) {
       await repo.db.customStatement(
-        'UPDATE attachments SET local_state = ? WHERE blob_uuid = ? AND local_state = ? AND is_deleted = 0',
-        ['available', uuid, 'missing'],
+        "UPDATE attachments SET local_state = 'available', is_cached_locally = 1 WHERE blob_uuid = ? AND local_state = ? AND is_deleted = 0",
+        [uuid, 'missing'],
       );
       repo.notifyExternalChange();
     }
+    // Primary now stores the uploaded blob: allow mobile LRU/offload.
+    await repo.db.customStatement(
+      'UPDATE attachments SET synced_to_primary = 1, is_cached_locally = 1 WHERE blob_uuid = ?',
+      [uuid],
+    );
     // Attach metadata for `received_bytes`.
     SafeLog.info('Blob uploaded ($size bytes)', name: 'sync');
   }

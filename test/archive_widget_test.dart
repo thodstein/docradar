@@ -15,6 +15,7 @@ import 'package:docradar/features/archive/presentation/routing_rules_screen.dart
 import 'package:docradar/features/archive/presentation/widgets/physical_location_card.dart';
 import 'package:docradar/features/archive/presentation/widgets/pc_connection_badge.dart';
 import 'package:docradar/ui/screens/dashboard_screen.dart';
+import 'package:docradar/ui/widgets/new_document_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -300,6 +301,64 @@ void main() {
         () => controller.viewById(doc.id)?.doc.inventoryCode == 'DOC-0042',
       );
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'new document dialog creates directly in selected archive folder',
+    (tester) async {
+      final controller = await _unlocked(tester, root);
+      addTearDown(controller.dispose);
+      late ArchiveFolder folder;
+      await tester.runAsync(() async {
+        final arch = ArchiveRepository(repo: controller.repo);
+        folder = await arch.createFolder(name: 'Архив приказов');
+        await controller.refresh();
+      });
+      await tester.binding.setSurfaceSize(const Size(900, 820));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        AppScope(
+          controller: controller,
+          child: MaterialApp(
+            theme: DocRadarTheme.light(),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => Center(
+                  child: FilledButton(
+                    onPressed: () => showNewDocumentDialog(
+                      context,
+                      initialFolderId: folder.id,
+                      initialArchived: true,
+                      initialWorkspaceId: folder.workspaceId,
+                    ),
+                    child: const Text('OPEN_NEW_DOC'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('OPEN_NEW_DOC'));
+      await tester.pump();
+      expect(find.text('Создать'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Название *'),
+        'Приказ о хранении',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Создать'));
+      await _waitFor(
+        tester,
+        () =>
+            controller.archivedViews.any((v) => v.title == 'Приказ о хранении'),
+      );
+      final created = controller.archivedViews.firstWhere(
+        (v) => v.title == 'Приказ о хранении',
+      );
+      expect(created.doc.folderId, folder.id);
+      expect(created.doc.isArchived, 1);
+      expect(controller.activeViews.any((v) => v.id == created.id), isFalse);
     },
   );
 

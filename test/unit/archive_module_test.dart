@@ -552,6 +552,9 @@ void main() {
           preview.folders,
           containsAll(['Contracts', 'Contracts/2026', 'Invoices']),
         );
+        final asyncPreview = await service.scanDirectoryAsync(src);
+        expect(asyncPreview.fileCount, 50);
+        expect(asyncPreview.folders, preview.folders);
 
         final importedIds = <String>[];
         var progressCalls = 0;
@@ -1003,6 +1006,17 @@ void main() {
         final custom = jsonDecode(medView.doc.customFieldsJson) as Map;
         expect(custom['routing_suggestion_path'], contains('Договоры'));
         expect(custom['routing_suggestion_folder_id'], medFolder.id);
+        await engine.recordUserFeedback(
+          documentId: medDoc.id,
+          chosenFolderId: medFolder.id,
+        );
+        final accepted = await t.repo.loadView(medDoc.id);
+        expect(accepted!.doc.folderId, medFolder.id);
+        expect(accepted.doc.routingConfirmed, 1);
+        expect(
+          jsonDecode(accepted.doc.customFieldsJson) as Map,
+          isNot(contains('routing_suggestion_path')),
+        );
       },
     );
 

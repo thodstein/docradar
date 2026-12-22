@@ -7,6 +7,7 @@ import '../../../app/scope.dart';
 import '../../../ui/widgets/common.dart';
 import '../domain/routing_decision.dart';
 import 'dry_run_sort_dialog.dart';
+import 'widgets/folder_tree_widget.dart';
 
 Future<void> showImportPresetsDialog(BuildContext context) async {
   final controller = AppScope.read(context);
@@ -140,6 +141,20 @@ class RoutingRulesScreen extends StatelessWidget {
               icon: const Icon(Icons.add_rounded, size: 18),
               label: const Text('Новое правило'),
             ),
+            OutlinedButton.icon(
+              onPressed: controller.lastRoutingBatchId == null
+                  ? null
+                  : () async {
+                      await controller.undoRoutingBatch(
+                        controller.lastRoutingBatchId!,
+                      );
+                      if (context.mounted) {
+                        showSnack(context, 'Последняя сортировка отменена.');
+                      }
+                    },
+              icon: const Icon(Icons.undo_rounded, size: 17),
+              label: const Text('Отменить последнюю'),
+            ),
           ],
         ),
         const SizedBox(height: 12),
@@ -252,7 +267,7 @@ class RoutingRulesScreen extends StatelessWidget {
             ),
         const SizedBox(height: 10),
         Text(
-          'Пороги: ≥ 80% — автоперенос в папку (с меткой «Авто» и возможностью отката пачки); 50–79% — предложение принять в один клик; < 50% — документ остаётся в Inbox.',
+          'Пороги: ≥ ${(controller.settings.routingHighThreshold * 100).round()}% — автоперенос в папку (с меткой «Авто» и возможностью отката пачки); ${(controller.settings.routingMediumThreshold * 100).round()}%–${(controller.settings.routingHighThreshold * 100).round() - 1}% — предложение принять в один клик; ниже — документ остаётся в Inbox.',
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),
@@ -310,11 +325,14 @@ class RoutingRulesScreen extends StatelessWidget {
     try {
       await controller.routingRepo.saveRule(
         id: existing?.id,
+        workspaceId: existing?.workspaceId,
         name: result.name,
         priority: result.priority,
         conditions: result.conditions,
+        targetFolderId: result.targetFolderId,
         targetPathTemplate: result.targetPathTemplate,
         actions: result.actions,
+        minConfidence: result.minConfidence,
         isEnabled: existing?.isEnabled ?? true,
       );
       await controller.refresh();
@@ -331,15 +349,58 @@ class _RuleFormResult {
     required this.name,
     required this.priority,
     required this.conditions,
+    required this.targetFolderId,
     required this.targetPathTemplate,
     required this.actions,
+    required this.minConfidence,
   });
   final String name;
   final int priority;
   final Map<String, dynamic> conditions;
+  final String? targetFolderId;
   final String targetPathTemplate;
   final Map<String, dynamic> actions;
+  final double minConfidence;
 }
+
+class _ConditionRow {
+  _ConditionRow({
+    String field = 'issuer',
+    String operator = 'contains',
+    String value = '',
+  }) : field = field,
+       operator = operator,
+       value = TextEditingController(text: value);
+
+  String field;
+  String operator;
+  final TextEditingController value;
+
+  void dispose() => value.dispose();
+}
+
+const _ruleFields = {
+  'issuer': 'Отправитель / ведомство',
+  'ocr_text': 'OCR-текст',
+  'title': 'Название',
+  'doc_number': 'Номер документа',
+  'original_filename': 'Имя файла',
+  'tags': 'Теги',
+  'doc_type': 'Тип документа',
+  'physical_location': 'Место хранения',
+  'inventory_code': 'Инвентарный код',
+};
+
+const _ruleOperators = {
+  'contains': 'содержит',
+  'equals': 'равно',
+  'regex': 'regex',
+  'not_contains': 'не содержит',
+  'starts_with': 'начинается с',
+  'ends_with': 'заканчивается на',
+  'not_empty': 'заполнено',
+  'empty': 'пусто',
+};
 
 class _RuleDialog extends StatefulWidget {
   const _RuleDialog({required this.controller, this.existing});
@@ -353,13 +414,15 @@ class _RuleDialog extends StatefulWidget {
 class _RuleDialogState extends State<_RuleDialog> {
   late final TextEditingController _name;
   late final TextEditingController _priority;
-  late final TextEditingController _value;
   late final TextEditingController _template;
   late final TextEditingController _tags;
   late final TextEditingController _buffer;
   late final TextEditingController _retention;
-  String _field = 'issuer';
-  String _operator = 'contains';
+  late final TextEditingController _minConfidence;
+  bool _isArchived = false;
+  late String _logic;
+  late List<_ConditionRow> _conditions;
+  String? _targetFolderId;
   String _docType = '';
   String? _error;
 
@@ -370,12 +433,34 @@ class _RuleDialogState extends State<_RuleDialog> {
     _name = TextEditingController(text: r?.name ?? '');
     _priority = TextEditingController(text: '${r?.priority ?? 100}');
     _template = TextEditingController(text: r?.targetPathTemplate ?? '');
-    final firstRule = _firstCondition(r?.conditions);
-    _field = (firstRule?['field'] ?? 'issuer').toString();
-    _operator = (firstRule?['operator'] ?? 'contains').toString();
-    _value = TextEditingController(
-      text: (firstRule?['value'] ?? '').toString(),
-    );
+    _targetFolderId = r?.targetFolderId;
+    final conditions = r?.conditions ?? const <String, dynamic>{};
+    _logic = (conditions['op'] ?? 'OR').toString().toUpperCase() == 'AND'
+        ? 'AND'
+        : 'OR';
+    _conditions = [];
+    final rawRules = conditions['rules'];
+    if (rawRules is List && rawRules.isNotEmpty) {
+      for (final raw in rawRules) {
+        if (raw is! Map) continue;
+        _conditions.add(
+          _ConditionRow(
+            field: (raw['field'] ?? 'issuer').toString(),
+            operator: (raw['operator'] ?? 'contains').toString(),
+            value: (raw['value'] ?? '').toString(),
+          ),
+        );
+      }
+    } else if (conditions['field'] != null) {
+      _conditions.add(
+        _ConditionRow(
+          field: (conditions['field'] ?? 'issuer').toString(),
+          operator: (conditions['operator'] ?? 'contains').toString(),
+          value: (conditions['value'] ?? '').toString(),
+        ),
+      );
+    }
+    if (_conditions.isEmpty) _conditions.add(_ConditionRow());
     final actions = r?.actions ?? const <String, dynamic>{};
     _docType = (actions['doc_type'] ?? '').toString();
     final tags = actions['tags'];
@@ -387,40 +472,57 @@ class _RuleDialogState extends State<_RuleDialog> {
     _retention = TextEditingController(
       text: actions['retention_years']?.toString() ?? '',
     );
-  }
-
-  static Map<String, dynamic>? _firstCondition(Map<String, dynamic>? cond) {
-    final rules = cond?['rules'];
-    if (rules is List && rules.isNotEmpty && rules.first is Map) {
-      return (rules.first as Map).cast<String, dynamic>();
-    }
-    return null;
+    _minConfidence = TextEditingController(
+      text: (r?.minConfidence ?? 0.80).toString(),
+    );
+    _isArchived = actions['is_archived'] == true;
   }
 
   @override
   void dispose() {
-    _name.dispose();
-    _priority.dispose();
-    _value.dispose();
-    _template.dispose();
-    _tags.dispose();
-    _buffer.dispose();
-    _retention.dispose();
+    for (final c in [
+      _name,
+      _priority,
+      _template,
+      _tags,
+      _buffer,
+      _retention,
+      _minConfidence,
+    ]) {
+      c.dispose();
+    }
+    for (final c in _conditions) {
+      c.dispose();
+    }
     super.dispose();
+  }
+
+  Future<void> _pickTargetFolder() async {
+    final picked = await showArchiveFolderPicker(
+      context,
+      widget.controller.archiveFolders,
+      selectedId: _targetFolderId,
+      title: 'Целевая папка правила',
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _targetFolderId = picked == '__root__' ? null : picked);
   }
 
   void _save() {
     final name = _name.text.trim();
-    final value = _value.text.trim();
     if (name.isEmpty) {
       setState(() => _error = 'Укажите название правила.');
       return;
     }
-    if (value.isEmpty) {
-      setState(
-        () => _error =
-            'Укажите значение условия (например, МЧС или Ространснадзор).',
-      );
+    final rules = <Map<String, String>>[];
+    for (final row in _conditions) {
+      final value = row.value.text.trim();
+      final noValue = const {'not_empty', 'empty'}.contains(row.operator);
+      if (value.isEmpty && !noValue) continue;
+      rules.add({'field': row.field, 'operator': row.operator, 'value': value});
+    }
+    if (rules.isEmpty) {
+      setState(() => _error = 'Добавьте хотя бы одно условие со значением.');
       return;
     }
     final priority = int.tryParse(_priority.text.trim()) ?? 100;
@@ -440,33 +542,38 @@ class _RuleDialogState extends State<_RuleDialog> {
         .toList();
     if (buffer.isNotEmpty) actions['buffer_days'] = buffer;
     final retention = int.tryParse(_retention.text.trim());
-    if (retention != null && retention > 0)
+    if (retention != null && retention > 0) {
       actions['retention_years'] = retention;
+    }
+    if (_isArchived) actions['is_archived'] = true;
+    final minConf =
+        (double.tryParse(_minConfidence.text.trim().replaceAll(',', '.')) ??
+                0.8)
+            .clamp(0.0, 1.0);
     Navigator.pop(
       context,
       _RuleFormResult(
         name: name,
         priority: priority,
-        conditions: {
-          'op': 'OR',
-          'rules': [
-            {'field': _field, 'operator': _operator, 'value': value},
-          ],
-        },
+        conditions: {'op': _logic, 'rules': rules},
+        targetFolderId: _targetFolderId,
         targetPathTemplate: _template.text.trim(),
         actions: actions,
+        minConfidence: minConf,
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final folderPath = widget.controller.archiveFolderPath(_targetFolderId);
     return AlertDialog(
       title: Text(
         widget.existing == null ? 'Новое правило' : 'Правило автосортировки',
       ),
       content: SizedBox(
-        width: 540,
+        width: 640,
         child: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -482,84 +589,81 @@ class _RuleDialogState extends State<_RuleDialog> {
               Row(
                 children: [
                   Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _field,
-                      decoration: const InputDecoration(labelText: 'Поле'),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'issuer',
-                          child: Text('Отправитель / ведомство'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'ocr_text',
-                          child: Text('OCR-текст'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'title',
-                          child: Text('Название'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'doc_number',
-                          child: Text('Номер документа'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'original_filename',
-                          child: Text('Имя файла'),
-                        ),
-                        DropdownMenuItem(value: 'tags', child: Text('Теги')),
-                        DropdownMenuItem(
-                          value: 'doc_type',
-                          child: Text('Тип документа'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'physical_location',
-                          child: Text('Место хранения'),
-                        ),
-                      ],
-                      onChanged: (v) => setState(() => _field = v ?? 'issuer'),
+                    child: Text(
+                      'Условия срабатывания',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 150,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _operator,
-                      decoration: const InputDecoration(labelText: 'Оператор'),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'contains',
-                          child: Text('contains'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'equals',
-                          child: Text('equals'),
-                        ),
-                        DropdownMenuItem(value: 'regex', child: Text('regex')),
-                      ],
-                      onChanged: (v) =>
-                          setState(() => _operator = v ?? 'contains'),
-                    ),
+                  ChoiceChip(
+                    label: const Text('И (AND)'),
+                    selected: _logic == 'AND',
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() => _logic = 'AND'),
+                  ),
+                  const SizedBox(width: 6),
+                  ChoiceChip(
+                    label: const Text('ИЛИ (OR)'),
+                    selected: _logic == 'OR',
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() => _logic = 'OR'),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _value,
-                decoration: const InputDecoration(
-                  labelText: 'Значение условия *',
-                  hintText: 'МЧС, Ространснадзор, 16-ФЗ…',
+              const SizedBox(height: 4),
+              for (var i = 0; i < _conditions.length; i++)
+                _conditionRow(theme, i),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () =>
+                      setState(() => _conditions.add(_ConditionRow())),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('Добавить условие'),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _targetFolderId == null
+                          ? 'Целевая папка не выбрана'
+                          : 'Целевая папка: ${folderPath ?? ''}',
+                      style: theme.textTheme.labelMedium,
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _pickTargetFolder,
+                    icon: const Icon(Icons.folder_outlined, size: 17),
+                    label: const Text('Выбрать папку'),
+                  ),
+                  if (_targetFolderId != null)
+                    IconButton(
+                      tooltip: 'Сбросить папку',
+                      onPressed: () => setState(() => _targetFolderId = null),
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
               TextField(
                 controller: _template,
                 decoration: const InputDecoration(
                   labelText: 'Шаблон пути (динамические папки)',
                   hintText: 'Пожарная безопасность / Предписания МЧС / {year}',
-                  helperText: 'Переменные: {year}, {month}, {issuer}, {owner}',
+                  helperText: 'Переменные: {year}, {month}, {issuer}, {owner}. Папка создаётся автоматически.',
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
+              Text(
+                'Автодействия',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
               Row(
                 children: [
                   SizedBox(
@@ -571,9 +675,24 @@ class _RuleDialogState extends State<_RuleDialog> {
                     ),
                   ),
                   const SizedBox(width: 8),
+                  SizedBox(
+                    width: 120,
+                    child: TextField(
+                      controller: _minConfidence,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Мин. уверенность',
+                        hintText: '0.80',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: DropdownButtonFormField<String>(
                       initialValue: _docType,
+                      isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Назначить тип',
                       ),
@@ -634,12 +753,20 @@ class _RuleDialogState extends State<_RuleDialog> {
                   ),
                 ],
               ),
+              const SizedBox(height: 4),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                value: _isArchived,
+                onChanged: (v) => setState(() => _isArchived = v),
+                title: const Text('Сразу переносить в Архив'),
+                subtitle: const Text(
+                  'Иначе документ остаётся на Радаре (при наличии срока)',
+                ),
+              ),
               if (_error != null) ...[
                 const SizedBox(height: 8),
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
+                Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
               ],
             ],
           ),
@@ -652,6 +779,107 @@ class _RuleDialogState extends State<_RuleDialog> {
         ),
         FilledButton(onPressed: _save, child: const Text('Сохранить')),
       ],
+    );
+  }
+
+  Widget _conditionRow(ThemeData theme, int index) {
+    final row = _conditions[index];
+    final field = _ruleFields.containsKey(row.field) ? row.field : 'issuer';
+    final operator = _ruleOperators.containsKey(row.operator)
+        ? row.operator
+        : 'contains';
+    final noValue = const {'not_empty', 'empty'}.contains(operator);
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final narrow = constraints.maxWidth < 520;
+          final fieldBox = DropdownButtonFormField<String>(
+            initialValue: field,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Поле', isDense: true),
+            items: [
+              for (final e in _ruleFields.entries)
+                DropdownMenuItem(
+                  value: e.key,
+                  child: Text(e.value, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (v) => setState(() => row.field = v ?? 'issuer'),
+          );
+          final opBox = DropdownButtonFormField<String>(
+            initialValue: operator,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Оператор',
+              isDense: true,
+            ),
+            items: [
+              for (final e in _ruleOperators.entries)
+                DropdownMenuItem(
+                  value: e.key,
+                  child: Text(e.value, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (v) => setState(() => row.operator = v ?? 'contains'),
+          );
+          final valueBox = TextField(
+            controller: row.value,
+            enabled: !noValue,
+            decoration: const InputDecoration(
+              labelText: 'Значение',
+              hintText: 'МЧС, Ространснадзор, 16-ФЗ…',
+              isDense: true,
+            ),
+          );
+          final deleteBtn = IconButton(
+            tooltip: 'Удалить условие',
+            onPressed: _conditions.length <= 1
+                ? null
+                : () => setState(() {
+                    final removed = _conditions.removeAt(index);
+                    removed.dispose();
+                  }),
+            icon: const Icon(Icons.delete_outline_rounded, size: 19),
+          );
+          if (narrow) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                fieldBox,
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(child: opBox),
+                    deleteBtn,
+                  ],
+                ),
+                const SizedBox(height: 6),
+                valueBox,
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 3, child: fieldBox),
+              const SizedBox(width: 8),
+              Expanded(flex: 2, child: opBox),
+              const SizedBox(width: 8),
+              Expanded(flex: 4, child: valueBox),
+              deleteBtn,
+            ],
+          );
+        },
+      ),
     );
   }
 }

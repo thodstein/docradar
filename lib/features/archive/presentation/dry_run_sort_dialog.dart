@@ -114,7 +114,7 @@ class _DryRunSortDialogState extends State<DryRunSortDialog> {
       selectedId: row.decision.targetFolderId,
       title: 'Папка для «${row.title}»',
     );
-    if (picked == null) return;
+    if (picked == null || picked == '__root__') return;
     final path =
         controller.archiveFolderPath(picked) ?? row.decision.resolvedPath;
     setState(() {

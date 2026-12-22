@@ -93,7 +93,7 @@ class _BulkImportDialogState extends State<BulkImportDialog> {
         archive: controller.archiveRepo,
       );
       await Future<void>.delayed(Duration.zero);
-      final preview = service.scanDirectory(Directory(path));
+      final preview = await service.scanDirectoryAsync(Directory(path));
       if (mounted) setState(() => _preview = preview);
     } catch (e) {
       if (mounted) {

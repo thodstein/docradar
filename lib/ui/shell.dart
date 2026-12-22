@@ -9,6 +9,7 @@ import 'package:pasteboard/pasteboard.dart';
 import 'package:path/path.dart' as p;
 
 import '../app/scope.dart';
+import '../features/archive/presentation/widgets/bundle_tray_bar.dart';
 import 'widgets/command_palette.dart';
 import 'widgets/common.dart';
 import 'widgets/new_document_dialog.dart';
@@ -279,6 +280,7 @@ class AppShell extends StatelessWidget {
                   children: [
                     busy,
                     Expanded(child: child),
+                    const BundleTrayBar(),
                   ],
                 ),
               ),
@@ -454,6 +456,7 @@ class AppShell extends StatelessWidget {
           children: [
             busy,
             Expanded(child: child),
+            const BundleTrayBar(),
           ],
         ),
         bottomNavigationBar: NavigationBar(

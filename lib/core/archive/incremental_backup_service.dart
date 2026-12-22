@@ -65,6 +65,54 @@ class IncrementalBackupService {
 
   static String _sha(Uint8List bytes) => sha256.convert(bytes).toString();
 
+  /// Reads the newest `.drbak` manifest in [outputDir] to continue an
+  /// incremental chain (known blob inventory + previous backup id).
+  Future<({String? backupId, Set<String> knownBlobs})> latestState(
+    Directory outputDir,
+  ) async {
+    try {
+      if (!outputDir.existsSync()) {
+        return (backupId: null, knownBlobs: <String>{});
+      }
+      final files =
+          outputDir
+              .listSync()
+              .whereType<File>()
+              .where((f) => f.path.toLowerCase().endsWith('.drbak'))
+              .toList()
+            ..sort(
+              (a, b) => b.lastModifiedSync().millisecondsSinceEpoch.compareTo(
+                a.lastModifiedSync().millisecondsSinceEpoch,
+              ),
+            );
+      for (final file in files) {
+        try {
+          final archive = ZipDecoder().decodeBytes(await file.readAsBytes());
+          final entry = archive.files
+              .where((e) => e.isFile && e.name == 'manifest.json')
+              .firstOrNull;
+          if (entry == null) continue;
+          final manifest = (jsonDecode(
+            utf8.decode(entry.content as List<int>),
+          ) as Map).cast<String, dynamic>();
+          if (manifest['format'] != 2 || manifest['kind'] != 'drbak') {
+            continue;
+          }
+          final known = (manifest['known_blobs'] as List? ?? const [])
+              .map((e) => e.toString())
+              .toSet();
+          return (
+            backupId: manifest['backup_id']?.toString(),
+            knownBlobs: known,
+          );
+        } catch (_) {
+          continue;
+        }
+      }
+    } catch (_) {}
+    return (backupId: null, knownBlobs: <String>{});
+  }
+
   Future<IncrementalBackupResult> createIncrementalBackup({
     required Directory vaultDir,
     required String vaultId,

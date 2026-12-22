@@ -54,7 +54,7 @@ class FolderTreeWidget extends StatefulWidget {
   final ValueChanged<String?> onSelected;
   final String? workspaceId;
   final Map<String, int> counts;
-  final void Function(String documentId, String folderId)? onDocumentDropped;
+  final void Function(String documentId, String? folderId)? onDocumentDropped;
   final void Function(String folderId, String? newParentId)? onFolderDropped;
   final bool showRoot;
   final bool dense;
@@ -262,11 +262,15 @@ class _FolderTreeWidgetState extends State<FolderTreeWidget> {
         if (widget.showRoot)
           DragTarget<Object>(
             onWillAcceptWithDetails: (d) =>
-                widget.onDocumentDropped != null && d.data is DocumentViewLike,
+                (d.data is DocumentViewLike &&
+                    widget.onDocumentDropped != null) ||
+                (d.data is ArchiveFolder && widget.onFolderDropped != null),
             onAcceptWithDetails: (d) {
               final data = d.data;
               if (data is DocumentViewLike) {
-                widget.onSelected(null);
+                widget.onDocumentDropped?.call(data.documentId, null);
+              } else if (data is ArchiveFolder) {
+                widget.onFolderDropped?.call(data.id, null);
               }
             },
             builder: (context, candidates, rejected) => ListTile(
@@ -382,5 +386,5 @@ Future<String?> showArchiveFolderPicker(
           ),
       ],
     ),
-  ).then((v) => v == '__root__' ? null : v);
+  ).then((v) => v);
 }

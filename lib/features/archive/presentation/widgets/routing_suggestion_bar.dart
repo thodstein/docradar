@@ -32,6 +32,9 @@ class RoutingSuggestionBar extends StatelessWidget {
     String path = (custom['routing_suggestion_path'] ?? '').toString().trim();
     String? suggestionFolderId = custom['routing_suggestion_folder_id']
         ?.toString();
+    if (view.doc.routingConfirmed == 1 && path.isNotEmpty) {
+      return const SizedBox.shrink();
+    }
     var auto = false;
     if (path.isEmpty &&
         view.doc.routingConfirmed == 0 &&
@@ -65,7 +68,7 @@ class RoutingSuggestionBar extends StatelessWidget {
         workspaceId: view.doc.workspaceId,
         title: 'Исправить папку документа',
       );
-      if (picked == null) return;
+      if (picked == null || picked == '__root__') return;
       await controller.acceptRoutingSuggestion(view.id, picked);
     }
 

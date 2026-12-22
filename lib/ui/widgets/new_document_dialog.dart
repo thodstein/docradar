@@ -44,6 +44,9 @@ Future<DocumentView?> showNewDocumentDialog(
   BuildContext context, {
   String? initialOwner,
   String? initialDocType,
+  String? initialFolderId,
+  bool initialArchived = false,
+  String? initialWorkspaceId,
 }) {
   return showDialog<DocumentView>(
     context: context,
@@ -54,6 +57,9 @@ Future<DocumentView?> showNewDocumentDialog(
         child: _NewDocumentForm(
           initialOwner: initialOwner,
           initialDocType: initialDocType,
+          initialFolderId: initialFolderId,
+          initialArchived: initialArchived,
+          initialWorkspaceId: initialWorkspaceId,
         ),
       ),
     ),
@@ -61,10 +67,19 @@ Future<DocumentView?> showNewDocumentDialog(
 }
 
 class _NewDocumentForm extends StatefulWidget {
-  const _NewDocumentForm({this.initialOwner, this.initialDocType});
+  const _NewDocumentForm({
+    this.initialOwner,
+    this.initialDocType,
+    this.initialFolderId,
+    this.initialArchived = false,
+    this.initialWorkspaceId,
+  });
 
   final String? initialOwner;
   final String? initialDocType;
+  final String? initialFolderId;
+  final bool initialArchived;
+  final String? initialWorkspaceId;
 
   @override
   State<_NewDocumentForm> createState() => _NewDocumentFormState();
@@ -82,6 +97,9 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
   String _docType = 'standard';
   String? _templateId;
   String? _recurrenceRule;
+  String? _folderId;
+  String? _workspaceId;
+  late bool _isArchived;
   DateTime? _issueDate;
   DateTime? _dueDate;
   String? _error;
@@ -94,6 +112,9 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
     if (owner.isNotEmpty) _owner.text = owner;
     final type = widget.initialDocType?.trim() ?? '';
     if (type.isNotEmpty) _docType = type;
+    _folderId = widget.initialFolderId;
+    _workspaceId = widget.initialWorkspaceId;
+    _isArchived = widget.initialArchived || widget.initialFolderId != null;
   }
 
   @override
@@ -141,10 +162,17 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
       _error = null;
     });
     try {
+      final workspaceId =
+          _workspaceId ??
+          (controller.workspaces.isEmpty
+              ? null
+              : controller.workspaces.first.id);
       final draft = DocumentDraft(
-        workspaceId: controller.workspaces.isEmpty
-            ? null
-            : controller.workspaces.first.id,
+        workspaceId: workspaceId,
+        folderId: _folderId,
+        isArchived: _isArchived,
+        archivedAt: _isArchived ? DateTime.now() : null,
+        statusOverride: _isArchived ? 'archived' : null,
         docType: _docType,
         title: _title.text.trim(),
         docNumber: _number.text.trim(),
@@ -268,6 +296,70 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
                     prefixIcon: Icon(Icons.payments_outlined, size: 18),
                   ),
                 );
+                final activeWorkspaceId =
+                    _workspaceId ?? controller.workspaces.firstOrNull?.id;
+                final workspaceFolders = controller.archiveFolders
+                    .where(
+                      (f) =>
+                          f.isDeleted == 0 &&
+                          (activeWorkspaceId == null ||
+                              f.workspaceId == activeWorkspaceId),
+                    )
+                    .toList();
+                final folderField = DropdownButtonFormField<String?>(
+                  initialValue:
+                      _folderId != null &&
+                          workspaceFolders.any((f) => f.id == _folderId)
+                      ? _folderId
+                      : null,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Папка архива',
+                    prefixIcon: Icon(Icons.folder_outlined, size: 18),
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Без папки / на Радар'),
+                    ),
+                    for (final f in workspaceFolders)
+                      DropdownMenuItem<String?>(
+                        value: f.id,
+                        child: Text(
+                          controller.archiveFolderPath(f.id) ?? f.name,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() {
+                    _folderId = v;
+                    if (v != null) _isArchived = true;
+                  }),
+                );
+                final workspaceField = controller.workspaces.length > 1
+                    ? DropdownButtonFormField<String>(
+                        initialValue: activeWorkspaceId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Пространство',
+                          prefixIcon: Icon(Icons.workspaces_outline, size: 18),
+                        ),
+                        items: [
+                          for (final w in controller.workspaces)
+                            DropdownMenuItem(
+                              value: w.id,
+                              child: Text(
+                                w.name,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (v) => setState(() {
+                          _workspaceId = v;
+                          _folderId = null;
+                        }),
+                      )
+                    : null;
                 Widget pair(Widget a, Widget b) {
                   if (narrow) {
                     return Column(
@@ -329,8 +421,31 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    pair(docTypeField, categoryField),
+                    if (workspaceField != null) ...[
+                      workspaceField,
+                      const SizedBox(height: 12),
+                    ],
+                    pair(folderField, docTypeField),
                     const SizedBox(height: 12),
+                    categoryField,
+                    const SizedBox(height: 12),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: _isArchived,
+                      onChanged: (v) => setState(() {
+                        _isArchived = v ?? false;
+                        if (_isArchived && _folderId == null) {
+                          _dueDate = null;
+                        }
+                      }),
+                      title: const Text('Сразу в Архив (скрыть с Радара)'),
+                      subtitle: const Text(
+                        'Для бессрочных документов и хранения вне контроля сроков',
+                      ),
+                      controlAffinity: ListTileControlAffinity.leading,
+                    ),
+                    const SizedBox(height: 4),
                     pair(numberField, ownerField),
                     const SizedBox(height: 12),
                     pair(issuerField, locationField),

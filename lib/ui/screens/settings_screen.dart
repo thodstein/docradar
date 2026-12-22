@@ -670,6 +670,57 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await controller.panicLock();
   }
 
+  Future<void> _createIncrementalBackup() async {
+    final controller = AppScope.read(context);
+    await _guard(() async {
+      final result = await controller.createIncrementalBackupV2();
+      if (result == null) {
+        _say(
+          controller.errorMessage ??
+              'Не удалось создать инкрементальную копию.',
+          error: true,
+        );
+      } else {
+        _say(
+          'Создана инкрементальная копия ${p.basename(result.file.path)}: новых блобов ${result.newBlobUuids.length} (всего в цепочке ${result.knownBlobUuids.length}).',
+        );
+      }
+    });
+  }
+
+  Future<void> _pickAndRestoreIncremental() async {
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['drbak'],
+      dialogTitle: 'Выберите файлы цепочки .drbak (старые и новые)',
+    );
+    final files = <File>[
+      for (final f in picked)
+        if ((f.path ?? '').isNotEmpty && File(f.path!).existsSync())
+          File(f.path!),
+    ];
+    if (files.isEmpty || !mounted) return;
+    final password = await showDialog<String>(
+      context: context,
+      builder: (_) => _BackupPasswordDialog(
+        fileName: 'цепочка .drbak (${files.length} файл.)',
+      ),
+    );
+    if (password == null || !mounted) return;
+    final controller = AppScope.read(context);
+    await _guard(() async {
+      final err = await controller.restoreIncrementalBackupChain(
+        files,
+        password,
+      );
+      if (err == null) {
+        _say('Хранилище восстановлено из цепочки .drbak.');
+      } else {
+        _say(err, error: true);
+      }
+    });
+  }
+
   Future<void> _createBackup({bool upload = false}) async {
     final controller = AppScope.read(context);
     await _guard(() async {
@@ -2057,6 +2108,137 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   : 'Выключено',
                             ),
                           ),
+                          if (s.autoArchiveAfterDays > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final d in const [7, 14, 30, 60])
+                                    ChoiceChip(
+                                      key: ValueKey('auto-archive-days-$d'),
+                                      label: Text('$d дн.'),
+                                      selected: s.autoArchiveAfterDays == d,
+                                      onSelected: (_) =>
+                                          controller.updateSettings(
+                                            (x) => x.autoArchiveAfterDays = d,
+                                          ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Порог автопереноса (без подтверждения)',
+                            style: theme.textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final v in const [
+                                0.70,
+                                0.75,
+                                0.80,
+                                0.85,
+                                0.90,
+                              ])
+                                ChoiceChip(
+                                  key: ValueKey('routing-high-$v'),
+                                  label: Text('${(v * 100).round()}%'),
+                                  selected:
+                                      (s.routingHighThreshold - v).abs() <
+                                      0.001,
+                                  onSelected: (_) => controller.updateSettings((
+                                    x,
+                                  ) {
+                                    x.routingHighThreshold = v;
+                                    if (x.routingMediumThreshold > v - 0.05) {
+                                      x.routingMediumThreshold = (v - 0.05)
+                                          .clamp(0.20, 0.79);
+                                    }
+                                  }),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Порог предложения в один клик',
+                            style: theme.textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final v in const [0.40, 0.50, 0.60, 0.70])
+                                ChoiceChip(
+                                  key: ValueKey('routing-medium-$v'),
+                                  label: Text('${(v * 100).round()}%'),
+                                  selected:
+                                      (s.routingMediumThreshold - v).abs() <
+                                      0.001,
+                                  onSelected: v < s.routingHighThreshold
+                                      ? (_) => controller.updateSettings(
+                                          (x) => x.routingMediumThreshold = v,
+                                        )
+                                      : null,
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Лимит кэша оригиналов на Android (On-Demand)',
+                            style: theme.textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final mb in const [
+                                100,
+                                500,
+                                1024,
+                                5120,
+                                10240,
+                              ])
+                                ChoiceChip(
+                                  key: ValueKey('archive-cache-$mb'),
+                                  label: Text(
+                                    mb >= 1024 ? '${mb ~/ 1024} ГБ' : '$mb МБ',
+                                  ),
+                                  selected: s.archiveCacheLimitMb == mb,
+                                  onSelected: (_) => controller.updateSettings(
+                                    (x) => x.archiveCacheLimitMb = mb,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Автовыгрузка сканов с телефона после ack ПК',
+                            style: theme.textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final d in const [0, 3, 7, 14, 30])
+                                ChoiceChip(
+                                  key: ValueKey('archive-offload-$d'),
+                                  label: Text(d == 0 ? 'Выкл' : '$d дн.'),
+                                  selected: s.archiveOffloadAfterDays == d,
+                                  onSelected: (_) => controller.updateSettings(
+                                    (x) => x.archiveOffloadAfterDays = d,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
                           SwitchListTile(
                             key: const ValueKey('ocr-auto-import'),
                             contentPadding: EdgeInsets.zero,
@@ -2688,6 +2870,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   size: 17,
                                 ),
                                 label: const Text('Проверить копии (SHA-256)'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _working || controller.busy
+                                    ? null
+                                    : _createIncrementalBackup,
+                                icon: const Icon(Icons.save_outlined, size: 17),
+                                label: const Text('Инкрементальная .drbak'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _working || controller.busy
+                                    ? null
+                                    : _pickAndRestoreIncremental,
+                                icon: const Icon(
+                                  Icons.restore_page_outlined,
+                                  size: 17,
+                                ),
+                                label: const Text(
+                                  'Восстановить цепочку .drbak…',
+                                ),
                               ),
                             ],
                           ),

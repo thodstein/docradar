@@ -801,6 +801,8 @@ class AppController extends ChangeNotifier {
     _autoRouterEngine = AutoRouterEngine(
       archive: archiveRepo,
       routing: routingRepo,
+      highThreshold: settings.routingHighThreshold,
+      mediumThreshold: settings.routingMediumThreshold,
     );
     _blobCacheManager = BlobCacheManager(
       repo: repository,
@@ -849,6 +851,8 @@ class AppController extends ChangeNotifier {
     _armAutoUpdate();
     // Scheduled local backup (if auto-backup is on and the interval elapsed).
     unawaited(runScheduledBackupIfDue());
+    // Android on-demand cache: enforce LRU budget and Auto-Offload synced scans.
+    unawaited(runArchiveCacheMaintenance());
     // Import files shared into the app while it was locked.
     if (_pendingSharedPaths.isNotEmpty) {
       unawaited(_importSharedPending());
@@ -1681,6 +1685,14 @@ class AppController extends ChangeNotifier {
     unawaited(applyDesktopSettings());
     if (isUnlocked) {
       _armWatchFolder();
+      _autoRouterEngine?.configureThresholds(
+        high: settings.routingHighThreshold,
+        medium: settings.routingMediumThreshold,
+      );
+      if (settings.autoArchiveAfterDays > 0) {
+        unawaited(autoArchiveClosedDocuments());
+      }
+      unawaited(runArchiveCacheMaintenance());
       if (settings.autoUpdateEnabled != autoUpdateWas ||
           settings.autoUpdateFolder != autoUpdateFolderWas ||
           settings.autoUpdateAutoInstall != autoInstallWas) {
@@ -2997,6 +3009,37 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Updates on-demand networking/Role settings for a paired PC:
+  /// `device_role` (`primary_vault` | `on_demand_client`), personal VPN
+  /// endpoint (`vpn_host`/`vpn_port`) and fallback mirror permission.
+  Future<void> updatePairedDeviceNetworking(
+    PairedDevice device, {
+    required String deviceRole,
+    String? vpnHost,
+    int? vpnPort,
+    required bool fallbackMirrorEnabled,
+  }) async {
+    final role =
+        const {'primary_vault', 'on_demand_client'}.contains(deviceRole)
+        ? deviceRole
+        : 'primary_vault';
+    final vpn = (vpnHost ?? '').trim();
+    final port = (vpnPort ?? 47821).clamp(1, 65535);
+    await (repo.db.update(
+      repo.db.pairedDevices,
+    )..where((t) => t.deviceId.equals(device.deviceId))).write(
+      PairedDevicesCompanion(
+        deviceRole: d.Value(role),
+        vpnHost: d.Value(vpn.isEmpty ? null : vpn),
+        vpnPort: d.Value(port),
+        fallbackMirrorEnabled: d.Value(fallbackMirrorEnabled ? 1 : 0),
+      ),
+    );
+    // Endpoint cache must be re-probed after editing addresses/VPN/mirror.
+    pcEndpoint = const ResolvedEndpoint(transport: EndpointTransport.offline);
+    notifyListeners();
+  }
+
   SyncClient _syncClient() => SyncClient(
     repo: repo,
     syncKey: vault.syncKey,
@@ -3135,9 +3178,20 @@ class AppController extends ChangeNotifier {
   Future<bool> ensureAttachmentAvailable(Attachment att) async {
     if (repo.blobs.exists(att.blobUuid)) return true;
     if (!isUnlocked) return false;
+    // Priority on-demand transport: LAN 800 ms -> VPN -> mirror with HMAC
+    // signing and Range resume (pauses nothing in the local search UI).
+    try {
+      final bytes = await _downloadEncryptedBlob(att.blobUuid, priority: 0);
+      if (bytes != null && await _installBlobBytes(att, bytes)) return true;
+    } catch (_) {}
     final devices = await pairedDevices();
     final candidates = devices
-        .where((d) => d.isRevoked == 0 && (d.lastKnownIp ?? '').isNotEmpty)
+        .where(
+          (d) =>
+              d.isRevoked == 0 &&
+              d.deviceRole != 'on_demand_client' &&
+              (d.lastKnownIp ?? '').isNotEmpty,
+        )
         .toList();
     for (final device in candidates) {
       try {
@@ -3196,9 +3250,16 @@ class AppController extends ChangeNotifier {
       repo.dek,
       expectedSha256: att.sha256Hash,
     );
-    await (repo.db.update(repo.db.attachments)
-          ..where((t) => t.id.equals(att.id)))
-        .write(const AttachmentsCompanion(localState: d.Value('available')));
+    await (repo.db.update(
+      repo.db.attachments,
+    )..where((t) => t.id.equals(att.id))).write(
+      AttachmentsCompanion(
+        localState: const d.Value('available'),
+        isCachedLocally: const d.Value(1),
+        syncedToPrimary: const d.Value(1),
+        lastAccessedAt: d.Value(DateTime.now().millisecondsSinceEpoch),
+      ),
+    );
     await refresh();
     return true;
   }
@@ -3913,6 +3974,92 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Creates an incremental `.drbak` v2 backup (DB snapshot + only new blobs)
+  /// in `<vault>/backups`, continuing the previous chain automatically.
+  Future<IncrementalBackupResult?> createIncrementalBackupV2() async {
+    if (!isUnlocked || busy) return null;
+    try {
+      // Flush WAL before copying the encrypted DB snapshot so the container is
+      // self-consistent even if a background writer was active.
+      try {
+        await repo.db.customStatement('PRAGMA wal_checkpoint(FULL)');
+      } catch (_) {}
+      final outputDir = Directory(p.join(vaultDir.path, 'backups'))
+        ..createSync(recursive: true);
+      final state = await incrementalBackup.latestState(outputDir);
+      final result = await incrementalBackup.createIncrementalBackup(
+        vaultDir: vaultDir,
+        vaultId: vault.vaultId,
+        dbFileName: p.basename(vault.dbFile.path),
+        outputDir: outputDir,
+        previouslyBackedUpBlobs: state.knownBlobs,
+        previousBackupId: state.backupId,
+      );
+      errorMessage = null;
+      notifyListeners();
+      return result;
+    } catch (e) {
+      errorMessage = _friendlyError(e);
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Restores a verified chain of `.drbak` v2 files into the vault (locks and
+  /// re-opens it with [password]). The previous vault is kept beside as
+  /// `vault.pre-restore-*` and restored back on failure.
+  Future<String?> restoreIncrementalBackupChain(
+    List<File> chain,
+    String password,
+  ) async {
+    if (busy) return 'Дождитесь завершения текущей операции.';
+    if (chain.isEmpty) return 'Выберите файлы цепочки .drbak.';
+    errorMessage = null;
+    _setBusy(true, 'Восстановление цепочки .drbak');
+    Directory? previous;
+    try {
+      if (isUnlocked) {
+        await _closeVault();
+        vault.lock();
+        stage = VaultStage.locked;
+      }
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      if (vaultDir.existsSync()) {
+        previous = Directory('${vaultDir.path}.pre-restore-$stamp');
+        vaultDir.renameSync(previous.path);
+      }
+      try {
+        await incrementalBackup.restoreChain(
+          chain: chain,
+          targetVaultDir: vaultDir,
+        );
+        vault = VaultManager(
+          crypto: cryptoService,
+          vaultDir: vaultDir,
+          secureStore: secureStore,
+          kdfParams: kdfParams,
+        );
+        device = _loadOrCreateDevice();
+        await vault.unlockWithPassword(password);
+        await _openVault();
+        return null;
+      } catch (e) {
+        try {
+          if (vaultDir.existsSync()) vaultDir.deleteSync(recursive: true);
+          if (previous != null && previous.existsSync()) {
+            previous.renameSync(vaultDir.path);
+          }
+        } catch (_) {}
+        rethrow;
+      }
+    } catch (e) {
+      errorMessage = _friendlyError(e);
+      return errorMessage;
+    } finally {
+      _setBusy(false);
+    }
+  }
+
   Future<void> deleteLocalBackup(String name) async {
     await backupService.deleteLocalBackup(vaultDir, name);
     notifyListeners();
@@ -4154,6 +4301,23 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Map<String, String> _onDemandSignedHeaders(Uri uri) {
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final sig = SyncAuth.sign(
+      syncKey: vault.syncKey,
+      deviceId: repo.deviceId,
+      tsMs: ts,
+      method: 'GET',
+      path: uri.path,
+      body: const [],
+    );
+    return {
+      'x-docradar-device': repo.deviceId,
+      'x-docradar-ts': '$ts',
+      'x-docradar-sig': sig,
+    };
+  }
+
   Future<Uint8List?> _downloadPagePreview(
     String blobUuid,
     int pageIndex,
@@ -4172,10 +4336,11 @@ class AppController extends ChangeNotifier {
         connectTimeout: const Duration(seconds: 3),
       );
       try {
-        final uri = base.resolve(
-          '/api/v1/blobs/$blobUuid/page/$pageIndex?dpi=$dpi&format=webp',
-        );
+        final uri = base
+            .resolve('/api/v1/blobs/$blobUuid/page/$pageIndex')
+            .replace(queryParameters: {'dpi': '$dpi', 'format': 'webp'});
         final req = await client.getUrl(uri);
+        _onDemandSignedHeaders(uri).forEach(req.headers.set);
         final resp = await req.close();
         if (resp.statusCode != 200) {
           await resp.drain<void>();
@@ -4185,7 +4350,8 @@ class AppController extends ChangeNotifier {
         await for (final chunk in resp) {
           builder.add(chunk);
         }
-        return builder.takeBytes();
+        final bytes = builder.takeBytes();
+        return bytes.isEmpty ? null : bytes;
       } catch (_) {
         return null;
       } finally {
@@ -4223,37 +4389,102 @@ class AppController extends ChangeNotifier {
       allowUnpinned: (endpoint.pinnedCertSha256 ?? '').isEmpty,
       connectTimeout: const Duration(seconds: 5),
     );
+    final builder = BytesBuilder(copy: false);
+    int? total;
+    var attempts = 0;
     try {
-      final uri = base.resolve('/api/v1/blobs/$blobUuid');
-      final req = await client.getUrl(uri);
-      final resp = await req.close();
-      if (resp.statusCode != 200) {
-        await resp.drain<void>();
-        return null;
-      }
-      final total = resp.contentLength > 0 ? resp.contentLength : 0;
-      final builder = BytesBuilder(copy: false);
-      var received = 0;
-      await for (final chunk in resp) {
-        builder.add(chunk);
-        received += chunk.length;
-        if (total > 0) {
-          onProgress?.call((received / total).clamp(0.0, 1.0));
+      // Resumable Range download with a fresh HMAC signature per attempt.
+      while (attempts < 5) {
+        attempts++;
+        final receivedBefore = builder.length;
+        final uri = base.resolve('/api/v1/blobs/$blobUuid');
+        try {
+          final req = await client.getUrl(uri);
+          _onDemandSignedHeaders(uri).forEach(req.headers.set);
+          if (receivedBefore > 0) {
+            req.headers.set('range', 'bytes=$receivedBefore-');
+          }
+          final resp = await req.close();
+          final status = resp.statusCode;
+          if (status == 404) {
+            await resp.drain<void>();
+            return null;
+          }
+          if (status == 401 || status == 403) {
+            await resp.drain<void>();
+            return null;
+          }
+          if (status == 416) {
+            await resp.drain<void>();
+            if (receivedBefore > 0 && attempts <= 2) {
+              builder.clear();
+              total = null;
+              continue;
+            }
+            return null;
+          }
+          if (status != 200 && status != 206) {
+            await resp.drain<void>();
+            if (attempts < 5) {
+              await Future<void>.delayed(
+                Duration(milliseconds: 120 * attempts),
+              );
+              continue;
+            }
+            return null;
+          }
+          if (status == 200) {
+            builder.clear();
+            total = resp.contentLength > 0 ? resp.contentLength : null;
+          } else {
+            final cr = resp.headers.value('content-range') ?? '';
+            final slash = cr.lastIndexOf('/');
+            final parsed = slash >= 0
+                ? int.tryParse(cr.substring(slash + 1).trim())
+                : null;
+            if (parsed != null && parsed > 0) total = parsed;
+            if (total == null && resp.contentLength > 0) {
+              total = receivedBefore + resp.contentLength;
+            }
+          }
+          var received = builder.length;
+          await for (final chunk in resp) {
+            builder.add(chunk);
+            received += chunk.length;
+            if (total != null && total > 0) {
+              onProgress?.call((received / total).clamp(0.0, 1.0));
+            }
+          }
+          if (total == null || builder.length >= total) {
+            onProgress?.call(1);
+            return builder.takeBytes();
+          }
+          // Incomplete response: next iteration requests Range from received.
+        } catch (_) {
+          if (attempts >= 5) return null;
+          await Future<void>.delayed(Duration(milliseconds: 120 * attempts));
         }
       }
-      onProgress?.call(1);
-      return builder.takeBytes();
-    } catch (_) {
       return null;
     } finally {
       client.close(force: true);
     }
   }
 
-  Future<void> _autoRouteIfEnabled(String documentId) async {
-    if (!isUnlocked || !settings.archiveAutoRouteEnabled) return;
+  Future<void> _autoRouteIfEnabled(String documentId) =>
+      _autoRouteDocument(documentId);
+
+  Future<void> _autoRouteDocument(
+    String documentId, {
+    bool force = false,
+  }) async {
+    if (!isUnlocked || (!force && !settings.archiveAutoRouteEnabled)) return;
     try {
+      autoRouter.lastAutoBatchId = null;
       final decision = await autoRouter.autoRouteDocument(documentId);
+      if (autoRouter.lastAutoBatchId != null) {
+        lastRoutingBatchId = autoRouter.lastAutoBatchId;
+      }
       if (decision != null) {
         SafeLog.info(
           'AutoRouter: ${decision.source} ${(decision.confidence * 100).round()}%',
@@ -4416,19 +4647,51 @@ class AppController extends ChangeNotifier {
       control: control,
       onProgress: onProgress,
       onFileImported: (documentId, attachmentId) async {
-        if (settings.ocrAutoOnImport) {
+        var hasText = false;
+        if (options.queueOcr) {
           cancelRequested = false;
           final job = await runOcrForAttachment(attachmentId);
-          if (job != null &&
+          hasText =
+              job != null &&
               job.outcome.text.trim().isNotEmpty &&
-              !job.outcome.preservedExistingText) {
-            await _autoRouteIfEnabled(documentId);
-          }
+              !job.outcome.preservedExistingText;
+        }
+        if (options.autoSort) {
+          await _autoRouteDocument(documentId, force: true);
+        } else if (hasText) {
+          await _autoRouteIfEnabled(documentId);
         }
       },
     );
     await refresh();
     return state;
+  }
+
+  /// Android on-demand cache maintenance: LRU eviction by the configured
+  /// budget plus safe Auto-Offload of already-synced local scans.
+  Future<void> runArchiveCacheMaintenance() async {
+    if (!isUnlocked) return;
+    // TZ: originals live permanently on Windows primary vault; only the
+    // Android on-demand client evicts/offloads cached originals.
+    if (kIsWeb || !Platform.isAndroid) return;
+    final manager = _blobCacheManager;
+    if (manager == null) return;
+    try {
+      final budgetBytes =
+          settings.archiveCacheLimitMb.clamp(100, 10240) * 1024 * 1024;
+      await manager.evictColdCache(maxCacheBytes: budgetBytes);
+      final days = settings.archiveOffloadAfterDays;
+      if (days > 0) {
+        await manager.offloadSyncedScans(
+          keepLocalDuration: Duration(days: days),
+        );
+      }
+    } catch (e) {
+      SafeLog.warn(
+        'Archive cache maintenance failed: ${e.runtimeType}',
+        name: 'archive',
+      );
+    }
   }
 
   Future<List<FtsSnippetHit>> searchSnippets(String query) async {
@@ -4470,7 +4733,9 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     try {
       final devices = await repo.db.select(repo.db.pairedDevices).get();
-      final active = devices.where((d) => d.isRevoked == 0).toList();
+      final active = devices
+          .where((d) => d.isRevoked == 0 && d.deviceRole != 'on_demand_client')
+          .toList();
       final lan = <EndpointCandidate>[];
       final vpn = <EndpointCandidate>[];
       for (final d in active) {
@@ -4500,7 +4765,9 @@ class AppController extends ChangeNotifier {
       }
       final mirror = <EndpointCandidate>[];
       final mirrorPath = settings.syncFolderPath.trim();
-      if (mirrorPath.isNotEmpty) {
+      final mirrorAllowed =
+          active.isEmpty || active.any((d) => d.fallbackMirrorEnabled == 1);
+      if (mirrorAllowed && mirrorPath.isNotEmpty) {
         mirror.add(
           EndpointCandidate(
             uri: Uri.file(mirrorPath),

@@ -519,6 +519,24 @@ class _SyncScreenState extends State<SyncScreen> {
     _say('Адрес устройства сохранён.');
   }
 
+  Future<void> _editNetwork(PairedDevice device) async {
+    final controller = AppScope.read(context);
+    final result = await showDialog<_NetworkConfig>(
+      context: context,
+      builder: (_) => _NetworkDialog(device: device),
+    );
+    if (result == null || !mounted) return;
+    await controller.updatePairedDeviceNetworking(
+      device,
+      deviceRole: result.role,
+      vpnHost: result.vpnHost,
+      vpnPort: result.vpnPort,
+      fallbackMirrorEnabled: result.fallbackMirror,
+    );
+    await _reload();
+    _say('Роль, VPN и зеркало устройства сохранены.');
+  }
+
   Future<void> _resolve(
     SyncConflictRow conflict, {
     required bool useRemote,
@@ -1269,6 +1287,8 @@ class _SyncScreenState extends State<SyncScreen> {
                                               _removeDevice(_devices[i]),
                                           onEditAddress: () =>
                                               _editAddress(_devices[i]),
+                                          onEditNetwork: () =>
+                                              _editNetwork(_devices[i]),
                                         ),
                                         if (i < _devices.length - 1)
                                           const Divider(height: 1),
@@ -1616,6 +1636,7 @@ class _DeviceTile extends StatelessWidget {
     required this.onRevoke,
     required this.onRemove,
     required this.onEditAddress,
+    required this.onEditNetwork,
   });
 
   final PairedDevice device;
@@ -1624,6 +1645,7 @@ class _DeviceTile extends StatelessWidget {
   final VoidCallback onRevoke;
   final VoidCallback onRemove;
   final VoidCallback onEditAddress;
+  final VoidCallback onEditNetwork;
 
   @override
   Widget build(BuildContext context) {
@@ -1705,6 +1727,14 @@ class _DeviceTile extends StatelessWidget {
                       ),
                     ),
                     Text(
+                      '${device.deviceRole == 'on_demand_client' ? 'Клиент по требованию' : 'ПК — главное хранилище'}'
+                      '${(device.vpnHost ?? '').trim().isNotEmpty ? ' · VPN ${device.vpnHost}:${device.vpnPort}' : ''}'
+                      '${device.fallbackMirrorEnabled == 1 ? ' · зеркало' : ''}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                    Text(
                       lastSync == null
                           ? 'Ещё не синхронизировалось'
                           : 'Последняя синхронизация: ${formatDate(lastSync)} ${twoDigits(lastSync.hour)}:${twoDigits(lastSync.minute)}',
@@ -1732,6 +1762,8 @@ class _DeviceTile extends StatelessWidget {
                       onSync();
                     case 'address':
                       onEditAddress();
+                    case 'network':
+                      onEditNetwork();
                     case 'revoke':
                       onRevoke();
                     case 'remove':
@@ -1756,6 +1788,15 @@ class _DeviceTile extends StatelessWidget {
                       contentPadding: EdgeInsets.zero,
                       leading: Icon(Icons.edit_location_alt_outlined, size: 18),
                       title: Text('Указать адрес вручную'),
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'network',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.vpn_lock_rounded, size: 18),
+                      title: Text('Роль, VPN и зеркало'),
                     ),
                   ),
                   PopupMenuItem(
@@ -2065,6 +2106,164 @@ class _SyncLogTile extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _NetworkConfig {
+  const _NetworkConfig({
+    required this.role,
+    required this.vpnHost,
+    required this.vpnPort,
+    required this.fallbackMirror,
+  });
+  final String role;
+  final String vpnHost;
+  final int vpnPort;
+  final bool fallbackMirror;
+}
+
+class _NetworkDialog extends StatefulWidget {
+  const _NetworkDialog({required this.device});
+  final PairedDevice device;
+
+  @override
+  State<_NetworkDialog> createState() => _NetworkDialogState();
+}
+
+class _NetworkDialogState extends State<_NetworkDialog> {
+  late final TextEditingController _vpnHost;
+  late final TextEditingController _vpnPort;
+  late String _role;
+  late bool _mirror;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _role = widget.device.deviceRole == 'on_demand_client'
+        ? 'on_demand_client'
+        : 'primary_vault';
+    _vpnHost = TextEditingController(text: widget.device.vpnHost ?? '');
+    _vpnPort = TextEditingController(text: '${widget.device.vpnPort}');
+    _mirror = widget.device.fallbackMirrorEnabled == 1;
+  }
+
+  @override
+  void dispose() {
+    _vpnHost.dispose();
+    _vpnPort.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final controller = AppScope.of(context);
+    final mirrorFolder = controller.settings.syncFolderPath.trim();
+    return AlertDialog(
+      title: Text('Сеть и роль «${widget.device.deviceName}»'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: _role,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Роль устройства',
+                  prefixIcon: Icon(Icons.devices_rounded, size: 18),
+                ),
+                items: const [
+                  DropdownMenuItem(
+                    value: 'primary_vault',
+                    child: Text('ПК — главное хранилище (Primary Vault)'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'on_demand_client',
+                    child: Text('Android — клиент по требованию (On-Demand)'),
+                  ),
+                ],
+                onChanged: (v) => setState(() => _role = v ?? 'primary_vault'),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Каскад подключения: LAN 800 мс → личный VPN → зеркало → офлайн',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _vpnHost,
+                decoration: const InputDecoration(
+                  labelText: 'VPN-адрес ПК (Tailscale/WireGuard)',
+                  hintText: '100.64.0.15',
+                  prefixIcon: Icon(Icons.vpn_lock_outlined, size: 18),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _vpnPort,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'VPN-порт',
+                  prefixIcon: Icon(Icons.numbers_rounded, size: 18),
+                ),
+              ),
+              const SizedBox(height: 6),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _mirror,
+                onChanged: (v) => setState(() => _mirror = v),
+                title: const Text('Разрешить fallback-зеркало'),
+                subtitle: Text(
+                  mirrorFolder.isEmpty
+                      ? 'Папка синхронизации/зеркала в настройках пока не задана'
+                      : 'Зеркало: $mirrorFolder',
+                ),
+              ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Отмена'),
+        ),
+        FilledButton.icon(
+          onPressed: () {
+            final port = int.tryParse(_vpnPort.text.trim());
+            if (port == null || port < 1 || port > 65535) {
+              setState(() => _error = 'VPN-порт должен быть от 1 до 65535.');
+              return;
+            }
+            Navigator.pop(
+              context,
+              _NetworkConfig(
+                role: _role,
+                vpnHost: _vpnHost.text.trim(),
+                vpnPort: port,
+                fallbackMirror: _mirror,
+              ),
+            );
+          },
+          icon: const Icon(Icons.check_rounded, size: 18),
+          label: const Text('Сохранить'),
+        ),
+      ],
     );
   }
 }
