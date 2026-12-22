@@ -46,11 +46,15 @@ subprojects {
     }
     plugins.withId("com.android.library") {
         forceCompileSdk37()
-        afterEvaluate { forceCompileSdk37() }
+        if (!project.state.executed) {
+            project.afterEvaluate { forceCompileSdk37() }
+        }
     }
     plugins.withId("com.android.application") {
         forceCompileSdk37()
-        afterEvaluate { forceCompileSdk37() }
+        if (!project.state.executed) {
+            project.afterEvaluate { forceCompileSdk37() }
+        }
     }
 }
 
