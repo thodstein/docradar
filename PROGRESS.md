@@ -152,6 +152,19 @@ the app.
   [`auto-latest`](https://github.com/thodstein/docradar/releases/tag/auto-latest)
   containing all 8 assets (Windows zip, Android debug/universal/split APKs,
   `.aab` and `docradar_update.json`).
+- **Manual workflow dispatch release verified**: `build-all.yml` publish step
+  previously required `github.event_name == 'push'`, so **Run workflow** on
+  `main` finished green without updating the release. Fixed in `0d3db64` to
+  `if: github.ref == 'refs/heads/main'`; manual run
+  [50975570495](https://github.com/thodstein/docradar/actions/runs/50975570495)
+  (commit `0d3db64`) passed and updated `auto-latest`:
+  body/notes commit `0d3db64`, manifest `released_at 2026-12-22T05:05:52Z`
+  (version `1.2.0`, build `3`, Windows zip 27,386,048 bytes SHA-256
+  `df707f617484f45613d16de43d9db2ff4e929ac00ad6d8a017e35bff28c4d2d9`,
+  universal APK 159,480,990 bytes SHA-256
+  `4f8c4f222e2b5ecf8f79e6d90971af0560d95929929d1a54f6eae23fc73e1123`);
+  all 8 assets show `updatedAt 2026-12-22T05:06Z` (GitHub keeps the release's
+  original `publishedAt` when assets are replaced).
 - **Offline auto-update**: the app never checks the network. `UpdateService`
   reads `docradar_update.json` + package from a local folder (default
   `<appDir>/updates`, configurable in Settings → Автообновление, e.g. a
