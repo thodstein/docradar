@@ -37,6 +37,18 @@ class DocumentDraft {
     this.notes = '',
     this.isInbox = false,
     this.tags = const [],
+    this.folderId,
+    this.isArchived,
+    this.archivedAt,
+    this.physicalStatus,
+    this.inventoryCode,
+    this.retentionUntil,
+    this.clearRetention = false,
+    this.isLocked,
+    this.isPinnedOffline,
+    this.autoRoutedRuleId,
+    this.routingConfidence,
+    this.routingConfirmed,
   });
 
   final String? workspaceId;
@@ -68,6 +80,21 @@ class DocumentDraft {
   final bool isInbox;
   final List<String> tags;
 
+  // Archive module fields. Null on updates / legacy forms means "preserve
+  // existing DB value" so older card editors cannot clobber archive state.
+  final String? folderId;
+  final bool? isArchived;
+  final DateTime? archivedAt;
+  final String? physicalStatus;
+  final String? inventoryCode;
+  final DateTime? retentionUntil;
+  final bool clearRetention;
+  final bool? isLocked;
+  final bool? isPinnedOffline;
+  final String? autoRoutedRuleId;
+  final double? routingConfidence;
+  final bool? routingConfirmed;
+
   /// Suggests a due date from issue date and a calendar/workdays window.
   DateTime? computeDueDate({required int calendar, required int workdays}) {
     if (issueDate == null) return null;
@@ -89,37 +116,69 @@ class DocumentDraft {
     DateTime? custodyGivenAt,
     DateTime? custodyReturnDue,
     bool clearCustody = false,
-  }) =>
-      DocumentDraft(
-        workspaceId: workspaceId ?? this.workspaceId,
-        docType: docType,
-        title: title,
-        docNumber: docNumber,
-        externalNumber: externalNumber,
-        issuer: issuer,
-        ownerName: ownerName ?? this.ownerName,
-        category: category ?? this.category,
-        issueDate: issueDate,
-        dueDate: dueDate,
-        leadTimeDays: leadTimeDays,
-        isPerpetual: isPerpetual,
-        deadlineMode: deadlineMode,
-        workdaysCount: workdaysCount,
-        bufferDays: bufferDays ?? this.bufferDays,
-        statusOverride: statusOverride ?? this.statusOverride,
-        recurrenceRule: recurrenceRule,
-        estimatedCost: estimatedCost,
-        currency: currency,
-        physicalLocation: physicalLocation,
-        custodyStatus: clearCustody ? 'in_storage' : (custodyStatus ?? this.custodyStatus),
-        custodyHolder: clearCustody ? '' : (custodyHolder ?? this.custodyHolder),
-        custodyGivenAt: clearCustody ? null : (custodyGivenAt ?? this.custodyGivenAt),
-        custodyReturnDue: clearCustody ? null : (custodyReturnDue ?? this.custodyReturnDue),
-        customFields: customFields,
-        notes: notes,
-        isInbox: isInbox,
-        tags: tags,
-      );
+    String? folderId,
+    bool clearFolder = false,
+    bool? isArchived,
+    DateTime? archivedAt,
+    String? physicalStatus,
+    String? inventoryCode,
+    DateTime? retentionUntil,
+    bool clearRetention = false,
+    bool? isLocked,
+    bool? isPinnedOffline,
+    String? autoRoutedRuleId,
+    double? routingConfidence,
+    bool? routingConfirmed,
+  }) => DocumentDraft(
+    workspaceId: workspaceId ?? this.workspaceId,
+    docType: docType,
+    title: title,
+    docNumber: docNumber,
+    externalNumber: externalNumber,
+    issuer: issuer,
+    ownerName: ownerName ?? this.ownerName,
+    category: category ?? this.category,
+    issueDate: issueDate,
+    dueDate: dueDate,
+    leadTimeDays: leadTimeDays,
+    isPerpetual: isPerpetual,
+    deadlineMode: deadlineMode,
+    workdaysCount: workdaysCount,
+    bufferDays: bufferDays ?? this.bufferDays,
+    statusOverride: statusOverride ?? this.statusOverride,
+    recurrenceRule: recurrenceRule,
+    estimatedCost: estimatedCost,
+    currency: currency,
+    physicalLocation: physicalLocation,
+    custodyStatus: clearCustody
+        ? 'in_storage'
+        : (custodyStatus ?? this.custodyStatus),
+    custodyHolder: clearCustody ? '' : (custodyHolder ?? this.custodyHolder),
+    custodyGivenAt: clearCustody
+        ? null
+        : (custodyGivenAt ?? this.custodyGivenAt),
+    custodyReturnDue: clearCustody
+        ? null
+        : (custodyReturnDue ?? this.custodyReturnDue),
+    customFields: customFields,
+    notes: notes,
+    isInbox: isInbox,
+    tags: tags,
+    folderId: clearFolder ? null : (folderId ?? this.folderId),
+    isArchived: isArchived ?? this.isArchived,
+    archivedAt: archivedAt ?? this.archivedAt,
+    physicalStatus: physicalStatus ?? this.physicalStatus,
+    inventoryCode: inventoryCode ?? this.inventoryCode,
+    retentionUntil: clearRetention
+        ? null
+        : (retentionUntil ?? this.retentionUntil),
+    clearRetention: clearRetention || this.clearRetention,
+    isLocked: isLocked ?? this.isLocked,
+    isPinnedOffline: isPinnedOffline ?? this.isPinnedOffline,
+    autoRoutedRuleId: autoRoutedRuleId ?? this.autoRoutedRuleId,
+    routingConfidence: routingConfidence ?? this.routingConfidence,
+    routingConfirmed: routingConfirmed ?? this.routingConfirmed,
+  );
 }
 
 /// A document enriched with its traffic-light result, attachments, tags, etc.
@@ -155,37 +214,69 @@ class DocumentView {
   DateTime? get effectiveDueDate {
     final own = msToDate(doc.dueDate);
     if (own != null || doc.docType != 'prescription') return own;
-    final open = actionItems.where((a) => a.isDeleted == 0 && a.status != 'done').toList()
-      ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
+    final open =
+        actionItems
+            .where((a) => a.isDeleted == 0 && a.status != 'done')
+            .toList()
+          ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
     return open.isEmpty ? null : msToDate(open.first.dueDate);
   }
 
   String get docTypeRu => docTypeTitle(doc.docType);
-  String get categoryLabel => (doc.category ?? '').trim().isEmpty ? 'Без категории' : doc.category!.trim();
-  String get ownerLabel => (doc.ownerName ?? '').trim().isEmpty ? '—' : doc.ownerName!.trim();
-  String get locationLabel => (doc.physicalLocation ?? '').trim().isEmpty ? '—' : doc.physicalLocation!.trim();
+  String get categoryLabel => (doc.category ?? '').trim().isEmpty
+      ? 'Без категории'
+      : doc.category!.trim();
+  String get ownerLabel =>
+      (doc.ownerName ?? '').trim().isEmpty ? '—' : doc.ownerName!.trim();
+  String get locationLabel => (doc.physicalLocation ?? '').trim().isEmpty
+      ? '—'
+      : doc.physicalLocation!.trim();
   String get tagsLine => tags.map((t) => t.name).join(', ');
 
   List<int> get bufferDays => decodeBufferDays(doc.bufferDaysJson);
 
   int get attachmentsCount => attachments.length;
   int get totalPages => attachments.fold<int>(0, (s, a) => s + a.pageCount);
-  int get totalAttachmentBytes => attachments.fold<int>(0, (s, a) => s + a.sizeBytes);
+  int get totalAttachmentBytes =>
+      attachments.fold<int>(0, (s, a) => s + a.sizeBytes);
 
   bool get allActionItemsDone =>
       doc.docType == 'prescription' &&
       actionItems.isNotEmpty &&
       actionItems.every((a) => a.status == 'done');
 
-  int get openActionItems => actionItems.where((a) => a.status != 'done').length;
-  int get doneActionItems => actionItems.where((a) => a.status == 'done').length;
+  // Archive module projections (kept as getters to avoid breaking existing
+  // DocumentView construction in tests and callers).
+  String? get folderId => doc.folderId;
+  bool get isArchived =>
+      doc.isArchived == 1 || traffic.status == TrafficStatus.archived;
+  bool get isLocked => doc.isLocked == 1;
+  bool get isPinnedOffline => doc.isPinnedOffline == 1;
+  String get physicalStatus => doc.physicalStatus;
+  String get inventoryCode => doc.inventoryCode ?? '';
+  DateTime? get retentionUntil => msToDate(doc.retentionUntil);
+  String? get autoRoutedRuleId => doc.autoRoutedRuleId;
+  double? get routingConfidence => doc.routingConfidence;
+  bool get routingConfirmed => doc.routingConfirmed == 1;
+
+  bool get isRetentionDue {
+    final until = retentionUntil;
+    if (until == null) return false;
+    return !until.isAfter(DateTime.now());
+  }
+
+  int get openActionItems =>
+      actionItems.where((a) => a.status != 'done').length;
+  int get doneActionItems =>
+      actionItems.where((a) => a.status == 'done').length;
 
   /// Attachments with the `proof` role (acts, letters, photo reports).
   List<Attachment> get proofAttachments =>
       attachments.where((a) => a.role == 'proof' && a.isDeleted == 0).toList();
 
-  List<Attachment> attachmentsForItem(String itemId) =>
-      attachments.where((a) => a.actionItemId == itemId && a.isDeleted == 0).toList();
+  List<Attachment> attachmentsForItem(String itemId) => attachments
+      .where((a) => a.actionItemId == itemId && a.isDeleted == 0)
+      .toList();
 
   bool get isHandedOut => doc.custodyStatus == 'handed_out';
   DateTime? get custodyReturnDate => msToDate(doc.custodyReturnDue);
@@ -209,25 +300,24 @@ class DocumentView {
     List<Tag>? tags,
     List<ActionItem>? actionItems,
     List<DocumentLink>? links,
-  }) =>
-      DocumentView(
-        doc: doc ?? this.doc,
-        workspace: workspace ?? this.workspace,
-        traffic: traffic ?? this.traffic,
-        attachments: attachments ?? this.attachments,
-        tags: tags ?? this.tags,
-        actionItems: actionItems ?? this.actionItems,
-        links: links ?? this.links,
-      );
+  }) => DocumentView(
+    doc: doc ?? this.doc,
+    workspace: workspace ?? this.workspace,
+    traffic: traffic ?? this.traffic,
+    attachments: attachments ?? this.attachments,
+    tags: tags ?? this.tags,
+    actionItems: actionItems ?? this.actionItems,
+    links: links ?? this.links,
+  );
 }
 
 String docTypeTitle(String type) => switch (type) {
-      'standard' => 'Документ со сроком',
-      'correspondence' => 'Входящее письмо / запрос',
-      'prescription' => 'Предписание',
-      'recurring' => 'Периодический регламент',
-      _ => 'Документ',
-    };
+  'standard' => 'Документ со сроком',
+  'correspondence' => 'Входящее письмо / запрос',
+  'prescription' => 'Предписание',
+  'recurring' => 'Периодический регламент',
+  _ => 'Документ',
+};
 
 /// Retention policy for soft-deleted documents (tombstones + orphan blobs)
 /// in the Trash, per section 9.3 of the specification.
@@ -237,21 +327,22 @@ class TrashPolicy {
 }
 
 String custodyStatusTitle(String status) => switch (status) {
-      'in_storage' => 'На месте (в архиве)',
-      'handed_out' => 'Выдан',
-      'on_hand' => 'На руках',
-      'submitted' => 'Передан в орган',
-      'returned' => 'Возвращён',
-      _ => 'На хранении',
-    };
+  'in_storage' => 'На месте (в архиве)',
+  'handed_out' => 'Выдан',
+  'on_hand' => 'На руках',
+  'submitted' => 'Передан в орган',
+  'returned' => 'Возвращён',
+  _ => 'На хранении',
+};
 
 List<int> decodeBufferDays(String? raw) {
   if (raw == null || raw.trim().isEmpty) return const [60, 30, 7, 1];
   try {
     final decoded = jsonDecode(raw);
     if (decoded is List) {
-      final days = decoded.map((e) => (e as num).toInt()).where((e) => e > 0).toList()
-        ..sort((a, b) => b.compareTo(a));
+      final days =
+          decoded.map((e) => (e as num).toInt()).where((e) => e > 0).toList()
+            ..sort((a, b) => b.compareTo(a));
       if (days.isNotEmpty) return days;
     }
   } catch (_) {}
@@ -316,21 +407,22 @@ class DocumentFilter {
     bool? onlyInbox,
     bool? onlyWithDeadline,
     String? sort,
-  }) =>
-      DocumentFilter(
-        query: query ?? this.query,
-        statuses: statuses ?? this.statuses,
-        category: identical(category, _unset) ? this.category : category as String?,
-        docType: identical(docType, _unset) ? this.docType : docType as String?,
-        workspaceId: identical(workspaceId, _unset) ? this.workspaceId : workspaceId as String?,
-        tagId: identical(tagId, _unset) ? this.tagId : tagId as String?,
-        owner: identical(owner, _unset) ? this.owner : owner as String?,
-        includeDone: includeDone ?? this.includeDone,
-        includeArchived: includeArchived ?? this.includeArchived,
-        onlyInbox: onlyInbox ?? this.onlyInbox,
-        onlyWithDeadline: onlyWithDeadline ?? this.onlyWithDeadline,
-        sort: sort ?? this.sort,
-      );
+  }) => DocumentFilter(
+    query: query ?? this.query,
+    statuses: statuses ?? this.statuses,
+    category: identical(category, _unset) ? this.category : category as String?,
+    docType: identical(docType, _unset) ? this.docType : docType as String?,
+    workspaceId: identical(workspaceId, _unset)
+        ? this.workspaceId
+        : workspaceId as String?,
+    tagId: identical(tagId, _unset) ? this.tagId : tagId as String?,
+    owner: identical(owner, _unset) ? this.owner : owner as String?,
+    includeDone: includeDone ?? this.includeDone,
+    includeArchived: includeArchived ?? this.includeArchived,
+    onlyInbox: onlyInbox ?? this.onlyInbox,
+    onlyWithDeadline: onlyWithDeadline ?? this.onlyWithDeadline,
+    sort: sort ?? this.sort,
+  );
 
   static const _unset = Object();
 }
@@ -352,16 +444,23 @@ class DossierRequirementStatus {
 }
 
 class DossierMatrix {
-  const DossierMatrix({required this.dossier, required this.rows, required this.candidateDocuments});
+  const DossierMatrix({
+    required this.dossier,
+    required this.rows,
+    required this.candidateDocuments,
+  });
   final Dossier dossier;
   final List<DossierRequirementStatus> rows;
   final List<DocumentView> candidateDocuments;
 
-  int get requiredTotal => rows.where((r) => r.requirement.isMandatory == 1).length;
-  int get requiredPresent => rows.where((r) => r.requirement.isMandatory == 1 && r.isPresent).length;
+  int get requiredTotal =>
+      rows.where((r) => r.requirement.isMandatory == 1).length;
+  int get requiredPresent =>
+      rows.where((r) => r.requirement.isMandatory == 1 && r.isPresent).length;
   int get total => rows.length;
   int get present => rows.where((r) => r.isPresent).length;
-  double get completeness => requiredTotal == 0 ? 0 : requiredPresent / requiredTotal;
+  double get completeness =>
+      requiredTotal == 0 ? 0 : requiredPresent / requiredTotal;
   bool get isComplete => requiredTotal > 0 && requiredPresent == requiredTotal;
 }
 
@@ -377,15 +476,27 @@ class ParsedActionItem {
 /// as separate items (empty lines are ignored).
 List<ParsedActionItem> parseBulkActionItems(String raw) {
   final out = <ParsedActionItem>[];
-  final numberPattern = RegExp(r'^\s*(?:п\.?\s*|пункт\s*|№\s*)?(\d+(?:\.\d+)*)[.)]?\s+(.+)$', caseSensitive: false);
+  final numberPattern = RegExp(
+    r'^\s*(?:п\.?\s*|пункт\s*|№\s*)?(\d+(?:\.\d+)*)[.)]?\s+(.+)$',
+    caseSensitive: false,
+  );
   for (final line in raw.split(RegExp(r'\r?\n'))) {
     final text = line.trim();
     if (text.isEmpty) continue;
     final m = numberPattern.firstMatch(text);
     if (m != null) {
-      out.add(ParsedActionItem(itemNumber: m.group(1), description: m.group(2)!.trim()));
+      out.add(
+        ParsedActionItem(
+          itemNumber: m.group(1),
+          description: m.group(2)!.trim(),
+        ),
+      );
     } else {
-      out.add(ParsedActionItem(description: text.replaceFirst(RegExp(r'^[-–—•*]\s*'), '').trim()));
+      out.add(
+        ParsedActionItem(
+          description: text.replaceFirst(RegExp(r'^[-–—•*]\s*'), '').trim(),
+        ),
+      );
     }
   }
   return out.where((e) => e.description.isNotEmpty).toList();
@@ -393,7 +504,13 @@ List<ParsedActionItem> parseBulkActionItems(String raw) {
 
 /// A parsed auto-match rule for dossier requirements.
 class AutoMatchRule {
-  const AutoMatchRule({this.category, this.docType, this.tag, this.titleContains, this.keyword});
+  const AutoMatchRule({
+    this.category,
+    this.docType,
+    this.tag,
+    this.titleContains,
+    this.keyword,
+  });
   final String? category;
   final String? docType;
   final String? tag;
@@ -425,18 +542,18 @@ class AutoMatchRule {
       (keyword ?? '').isEmpty;
 
   String toJson() => jsonEncode({
-        if ((category ?? '').isNotEmpty) 'category': category,
-        if ((docType ?? '').isNotEmpty) 'doc_type': docType,
-        if ((tag ?? '').isNotEmpty) 'tag': tag,
-        if ((titleContains ?? '').isNotEmpty) 'title_contains': titleContains,
-        if ((keyword ?? '').isNotEmpty) 'keyword': keyword,
-      });
+    if ((category ?? '').isNotEmpty) 'category': category,
+    if ((docType ?? '').isNotEmpty) 'doc_type': docType,
+    if ((tag ?? '').isNotEmpty) 'tag': tag,
+    if ((titleContains ?? '').isNotEmpty) 'title_contains': titleContains,
+    if ((keyword ?? '').isNotEmpty) 'keyword': keyword,
+  });
 
   String get labelRu => [
-        if ((category ?? '').isNotEmpty) 'категория «$category»',
-        if ((docType ?? '').isNotEmpty) 'тип «${docTypeTitle(docType!)}»',
-        if ((tag ?? '').isNotEmpty) 'тег «$tag»',
-        if ((titleContains ?? '').isNotEmpty) 'название содержит «$titleContains»',
-        if ((keyword ?? '').isNotEmpty) 'ключевое слово «$keyword»',
-      ].join(', ');
+    if ((category ?? '').isNotEmpty) 'категория «$category»',
+    if ((docType ?? '').isNotEmpty) 'тип «${docTypeTitle(docType!)}»',
+    if ((tag ?? '').isNotEmpty) 'тег «$tag»',
+    if ((titleContains ?? '').isNotEmpty) 'название содержит «$titleContains»',
+    if ((keyword ?? '').isNotEmpty) 'ключевое слово «$keyword»',
+  ].join(', ');
 }

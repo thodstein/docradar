@@ -18,6 +18,8 @@ import '../ui/screens/tags_screen.dart';
 import '../ui/screens/templates_screen.dart';
 import '../ui/screens/trash_screen.dart';
 import '../ui/shell.dart';
+import '../features/archive/presentation/archive_shell_screen.dart';
+import '../features/archive/presentation/routing_rules_screen.dart';
 import 'app_controller.dart';
 
 GoRouter createAppRouter(
@@ -41,6 +43,17 @@ GoRouter createAppRouter(
               initialQuery: state.uri.queryParameters['q'],
               initialFilter: state.uri.queryParameters['filter'],
               initialDocType: state.uri.queryParameters['type'],
+            ),
+          ),
+          GoRoute(
+            path: '/archive/routing',
+            builder: (context, state) => const RoutingRulesScreen(),
+          ),
+          GoRoute(
+            path: '/archive',
+            builder: (context, state) => ArchiveShellScreen(
+              initialFolderId: state.uri.queryParameters['folder'],
+              initialQuery: state.uri.queryParameters['q'],
             ),
           ),
           GoRoute(

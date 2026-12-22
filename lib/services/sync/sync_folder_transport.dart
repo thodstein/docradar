@@ -78,7 +78,7 @@ class SyncFolderTransport {
   final String vaultKcv;
   final String deviceName;
 
-  static const int schemaVersion = 2;
+  static const int schemaVersion = 3;
   static const int batchSize = 200;
   static const int _appliedCap = 600;
 

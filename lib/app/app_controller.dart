@@ -14,6 +14,13 @@ import 'package:path_provider/path_provider.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/archive/auto_router/auto_router_engine.dart';
+import '../core/archive/bulk_import_service.dart';
+import '../core/archive/incremental_backup_service.dart';
+import '../core/archive/thumbnail_generator.dart';
+import '../core/archive/on_demand/blob_cache_manager.dart';
+import '../core/archive/on_demand/endpoint_resolver.dart';
+import '../core/calendar/traffic_light_evaluator.dart';
 import '../core/calendar/workday_calculator.dart';
 import '../core/crypto/blob_store.dart';
 import '../core/crypto/crypto_service.dart';
@@ -26,6 +33,7 @@ import '../core/pdf/qr_label_builder.dart';
 import '../core/sync/hlc_clock.dart';
 import '../core/sync/sync_auth.dart';
 import '../core/sync/sync_merge_engine.dart';
+import '../core/sync/sync_tls.dart';
 import '../core/templates/template_defaults.dart';
 import '../core/utils/clipboard_guard.dart';
 import '../core/utils/dr_date.dart';
@@ -34,6 +42,10 @@ import '../core/utils/safe_log.dart';
 import '../core/utils/secure_screen.dart';
 import '../data/document_repository.dart';
 import '../data/models.dart';
+import '../features/archive/data/archive_repository.dart';
+import '../features/archive/data/routing_repository.dart';
+import '../features/archive/domain/bulk_import_state.dart';
+import '../features/archive/domain/routing_decision.dart';
 import '../features/registry/import_wizard.dart';
 import '../services/backup_service.dart';
 import '../services/desktop_service.dart';
@@ -203,6 +215,45 @@ class AppController extends ChangeNotifier {
   List<Attachment> _allAttachments = const [];
   List<Tag> _allTags = const [];
   List<Tag> tags = const [];
+  List<ArchiveFolder> archiveFolders = const [];
+  List<SmartFolder> smartFolders = const [];
+  List<RoutingRuleSpec> routingRules = const [];
+  ResolvedEndpoint pcEndpoint = const ResolvedEndpoint(
+    transport: EndpointTransport.offline,
+  );
+  bool pcChecking = false;
+  final Set<String> bundleTrayIds = {};
+  String? lastRoutingBatchId;
+  ArchiveRepository? _archiveRepo;
+  RoutingRepository? _routingRepo;
+  AutoRouterEngine? _autoRouterEngine;
+  BlobCacheManager? _blobCacheManager;
+  IncrementalBackupService incrementalBackup = IncrementalBackupService();
+
+  ArchiveRepository get archiveRepo {
+    final r = _archiveRepo;
+    if (r == null) throw StateError('Хранилище заблокировано.');
+    return r;
+  }
+
+  RoutingRepository get routingRepo {
+    final r = _routingRepo;
+    if (r == null) throw StateError('Хранилище заблокировано.');
+    return r;
+  }
+
+  AutoRouterEngine get autoRouter {
+    final r = _autoRouterEngine;
+    if (r == null) throw StateError('Хранилище заблокировано.');
+    return r;
+  }
+
+  BlobCacheManager get blobCacheManager {
+    final r = _blobCacheManager;
+    if (r == null) throw StateError('Хранилище заблокировано.');
+    return r;
+  }
+
   NotificationPlan? notificationPlan;
   int notificationsScheduled = 0;
   DateTime? lastRefreshAt;
@@ -740,6 +791,28 @@ class AppController extends ChangeNotifier {
     blobs = blobStore;
     _clock = clock;
     _repo = repository;
+    final archiveRepo = ArchiveRepository(repo: repository);
+    final routingRepo = RoutingRepository(
+      repo: repository,
+      archive: archiveRepo,
+    );
+    _archiveRepo = archiveRepo;
+    _routingRepo = routingRepo;
+    _autoRouterEngine = AutoRouterEngine(
+      archive: archiveRepo,
+      routing: routingRepo,
+    );
+    _blobCacheManager = BlobCacheManager(
+      repo: repository,
+      pageDownloader: (blobUuid, pageIndex, dpi) =>
+          _downloadPagePreview(blobUuid, pageIndex, dpi),
+      encryptedDownloader: (blobUuid, {priority = 1, onProgress}) =>
+          _downloadEncryptedBlob(
+            blobUuid,
+            priority: priority,
+            onProgress: onProgress,
+          ),
+    );
     repository.addListener(_onRepoChanged);
     _workspacePins = _loadWorkspacePins();
     _unlockedPrivateWorkspaces.clear();
@@ -996,6 +1069,15 @@ class AppController extends ChangeNotifier {
     tags = const [];
     _allAttachments = const [];
     _allTags = const [];
+    archiveFolders = const [];
+    smartFolders = const [];
+    routingRules = const [];
+    _archiveRepo = null;
+    _routingRepo = null;
+    _autoRouterEngine = null;
+    _blobCacheManager = null;
+    bundleTrayIds.clear();
+    pcEndpoint = const ResolvedEndpoint(transport: EndpointTransport.offline);
     notificationPlan = null;
     ocrRunningIds.clear();
     ocrProgressByAttachment.clear();
@@ -1108,6 +1190,14 @@ class AppController extends ChangeNotifier {
     final repository = _repo;
     if (repository == null) return;
     try {
+      final autoArchive = _archiveRepo;
+      if (autoArchive != null && settings.autoArchiveAfterDays > 0) {
+        try {
+          await autoArchive.autoArchiveClosedDocuments(
+            afterDays: settings.autoArchiveAfterDays,
+          );
+        } catch (_) {}
+      }
       final results = await Future.wait([
         repository.loadAllViews(includeDeleted: true),
         repository.workspaces(),
@@ -1116,6 +1206,9 @@ class AppController extends ChangeNotifier {
         repository.db.select(repository.db.attachments).get(),
         repository.pinnedDocumentIds(),
         repository.reminderSnoozes(),
+        _archiveRepo?.allFolders() ?? Future.value(const <ArchiveFolder>[]),
+        _archiveRepo?.smartFolders() ?? Future.value(const <SmartFolder>[]),
+        _routingRepo?.rules() ?? Future.value(const <RoutingRuleSpec>[]),
       ]);
       views = results[0] as List<DocumentView>;
       workspaces = (results[1] as List<Workspace>)
@@ -1134,6 +1227,9 @@ class AppController extends ChangeNotifier {
       unawaited(_cleanupDeletedAttachmentBlobs(results[4] as List<Attachment>));
       pinnedDocIds = results[5] as Set<String>;
       reminderSnoozes = results[6] as Map<String, int>;
+      archiveFolders = results[7] as List<ArchiveFolder>;
+      smartFolders = results[8] as List<SmartFolder>;
+      routingRules = results[9] as List<RoutingRuleSpec>;
       lastRefreshAt = DateTime.now();
       _armSnoozeTimer();
       _scheduleNotificationsRefresh();
@@ -1285,10 +1381,46 @@ class AppController extends ChangeNotifier {
     });
   }
 
-  /// All non-deleted, non-inbox documents in visible (unlocked) workspaces.
+  /// Active Radar documents: non-deleted, non-inbox, non-archived in visible
+  /// (unlocked) workspaces. Archived documents stay searchable in Archive.
   List<DocumentView> get activeViews => views
-      .where((v) => v.doc.isDeleted == 0 && !v.isInbox && _viewVisible(v))
+      .where(
+        (v) =>
+            v.doc.isDeleted == 0 &&
+            !v.isInbox &&
+            v.doc.isArchived == 0 &&
+            v.traffic.status != TrafficStatus.archived &&
+            _viewVisible(v),
+      )
       .toList();
+
+  /// All visible archive documents (archived flag or statusOverride).
+  List<DocumentView> get archivedViews =>
+      visibleViews.where((v) => v.isArchived).toList();
+
+  /// Full path of an archive folder (`A / B / C`), cycle-safe.
+  String? archiveFolderPath(String? folderId) {
+    if (folderId == null) return null;
+    final byId = {for (final f in archiveFolders) f.id: f};
+    final names = <String>[];
+    final visited = <String>{};
+    var current = byId[folderId];
+    while (current != null) {
+      if (!visited.add(current.id)) return null;
+      names.insert(0, current.name);
+      final parent = current.parentId;
+      current = parent == null ? null : byId[parent];
+    }
+    return names.isEmpty ? null : names.join(' / ');
+  }
+
+  Future<Attachment?> attachmentById(String id) async {
+    final repository = _repo;
+    if (repository == null) return null;
+    return (repository.db.select(
+      repository.db.attachments,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+  }
 
   List<DocumentView> get inboxViews => views
       .where((v) => v.isInbox && v.doc.isDeleted == 0 && _viewVisible(v))
@@ -2075,18 +2207,21 @@ class AppController extends ChangeNotifier {
       final pageCount = outcome.pageCount > 0
           ? outcome.pageCount
           : target.pageCount;
-      await repository.updateAttachmentOcr(
-        target.id,
-        ocrText: outcome.text,
-        qualityScore: outcome.qualityScore,
-        status: outcome.dbStatus,
-        pageCount: pageCount,
-      );
+      if (outcome.text.trim().isNotEmpty) {
+        await repository.updateAttachmentOcr(
+          target.id,
+          ocrText: outcome.text,
+          qualityScore: outcome.qualityScore,
+          status: outcome.dbStatus,
+          pageCount: pageCount,
+        );
+      }
       OcrSuggestions? suggestions;
       if (outcome.text.trim().isNotEmpty) {
         suggestions = OcrFieldParser(calendar: calendar)
             .parse(outcome.text, today: repository.today);
       }
+      await _autoRouteIfEnabled(target.documentId);
       return OcrJobOutcome(outcome: outcome, suggestions: suggestions);
     } catch (e) {
       SafeLog.warn('OCR rerun failed: ${e.runtimeType}', name: 'ocr');
@@ -2745,7 +2880,7 @@ class AppController extends ChangeNotifier {
         vaultId: vault.vaultId,
         vaultKcv: vault.kcv,
         syncKey: vault.syncKey,
-        schemaVersion: 2,
+        schemaVersion: 3,
         port: settings.syncPort,
         onChanged: () => _onRepoChanged(),
         onPairingCompleted: (_) {
@@ -3917,7 +4052,511 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  @override
+  // ---------------------------------------------------------------------------
+  // Archive & AutoRouter integration
+  // ---------------------------------------------------------------------------
+
+  /// Batch preview for manual "Автосортировать" (Dry Run table).
+  Future<List<RoutingDecision>> previewBatchSort({
+    List<String>? documentIds,
+    bool onlyInbox = false,
+  }) async {
+    if (!isUnlocked) return const [];
+    final ids =
+        documentIds ??
+        visibleViews
+            .where((v) => v.doc.isDeleted == 0 && !v.isArchived)
+            .where((v) => !onlyInbox || v.isInbox)
+            .map((v) => v.id)
+            .toList();
+    return autoRouter.previewBatchSort(ids, onlyInbox: onlyInbox);
+  }
+
+  /// Applies approved Dry Run decisions and remembers the batch for Undo.
+  Future<String?> applyRoutingBatch(List<RoutingDecision> approved) async {
+    if (!isUnlocked || approved.isEmpty) return null;
+    final batchId = await autoRouter.applyBatchSort(approved);
+    lastRoutingBatchId = batchId;
+    await refresh();
+    return batchId;
+  }
+
+  Future<void> undoRoutingBatch(String batchId) async {
+    if (!isUnlocked) return;
+    await autoRouter.undoBatchSort(batchId);
+    if (lastRoutingBatchId == batchId) lastRoutingBatchId = null;
+    await refresh();
+  }
+
+  /// Accepts a medium-confidence suggestion stored in custom fields.
+  Future<void> acceptRoutingSuggestion(
+    String documentId,
+    String folderId,
+  ) async {
+    if (!isUnlocked) return;
+    await autoRouter.recordUserFeedback(
+      documentId: documentId,
+      chosenFolderId: folderId,
+    );
+    await refresh();
+  }
+
+  /// Generates and stores an encrypted WebP thumbnail (<= 30 KB) for an
+  /// attachment if it does not have one yet. Safe to call in background.
+  Future<void> ensureAttachmentThumbnail(String attachmentId) async {
+    if (!isUnlocked) return;
+    final repository = _repo;
+    if (repository == null) return;
+    final rows = await (repository.db.select(
+      repository.db.attachments,
+    )..where((t) => t.id.equals(attachmentId))).getSingleOrNull();
+    if (rows == null ||
+        rows.isDeleted != 0 ||
+        (rows.thumbBlobUuid ?? '').isNotEmpty ||
+        !repository.blobs.exists(rows.blobUuid)) {
+      return;
+    }
+    try {
+      final plain = await repository.blobs.decryptBytes(
+        rows.blobUuid,
+        repository.dek,
+        expectedSha256: rows.sha256Hash,
+      );
+      final webp = await ThumbnailGenerator.generateWebP(
+        plain,
+        mimeType: rows.mimeType,
+        filename: rows.originalFilename,
+      );
+      if (webp == null || webp.isEmpty) return;
+      final stored = await repository.blobs.encryptBytes(webp, repository.dek);
+      await (repository.db.update(
+        repository.db.attachments,
+      )..where((t) => t.id.equals(attachmentId))).write(
+        AttachmentsCompanion(
+          thumbBlobUuid: d.Value(stored.blobUuid),
+          thumbNonceB64: d.Value(stored.nonceB64),
+          hlcUpdatedAt: d.Value(repository.clock.tick()),
+          originDeviceId: d.Value(repository.deviceId),
+        ),
+      );
+      await repository.logSyncChange(
+        'attachment',
+        attachmentId,
+        table: 'attachments',
+        pk: ['id'],
+        pkValues: [attachmentId],
+      );
+    } catch (e) {
+      SafeLog.warn(
+        'Thumbnail generation failed: ${e.runtimeType}',
+        name: 'archive',
+      );
+    }
+  }
+
+  Future<Uint8List?> _downloadPagePreview(
+    String blobUuid,
+    int pageIndex,
+    int dpi,
+  ) async {
+    var endpoint = pcEndpoint;
+    if (endpoint.baseUri == null) {
+      endpoint = await refreshPcConnection();
+    }
+    final base = endpoint.baseUri;
+    if (base == null) return null;
+    if (base.scheme == 'http' || base.scheme == 'https') {
+      final client = createPinnedHttpClient(
+        pinnedSha256Hex: endpoint.pinnedCertSha256 ?? '',
+        allowUnpinned: (endpoint.pinnedCertSha256 ?? '').isEmpty,
+        connectTimeout: const Duration(seconds: 3),
+      );
+      try {
+        final uri = base.resolve(
+          '/api/v1/blobs/$blobUuid/page/$pageIndex?dpi=$dpi&format=webp',
+        );
+        final req = await client.getUrl(uri);
+        final resp = await req.close();
+        if (resp.statusCode != 200) {
+          await resp.drain<void>();
+          return null;
+        }
+        final builder = BytesBuilder(copy: false);
+        await for (final chunk in resp) {
+          builder.add(chunk);
+        }
+        return builder.takeBytes();
+      } catch (_) {
+        return null;
+      } finally {
+        client.close(force: true);
+      }
+    }
+    return null;
+  }
+
+  Future<Uint8List?> _downloadEncryptedBlob(
+    String blobUuid, {
+    int priority = 1,
+    void Function(double)? onProgress,
+  }) async {
+    var endpoint = pcEndpoint;
+    if (endpoint.baseUri == null) {
+      endpoint = await refreshPcConnection();
+    }
+    final base = endpoint.baseUri;
+    if (base == null) return null;
+    if (base.scheme == 'file') {
+      try {
+        final file = File(p.join(base.toFilePath(), 'blobs', '$blobUuid.enc'));
+        if (!file.existsSync()) return null;
+        final bytes = await file.readAsBytes();
+        onProgress?.call(1);
+        return bytes;
+      } catch (_) {
+        return null;
+      }
+    }
+    if (base.scheme != 'http' && base.scheme != 'https') return null;
+    final client = createPinnedHttpClient(
+      pinnedSha256Hex: endpoint.pinnedCertSha256 ?? '',
+      allowUnpinned: (endpoint.pinnedCertSha256 ?? '').isEmpty,
+      connectTimeout: const Duration(seconds: 5),
+    );
+    try {
+      final uri = base.resolve('/api/v1/blobs/$blobUuid');
+      final req = await client.getUrl(uri);
+      final resp = await req.close();
+      if (resp.statusCode != 200) {
+        await resp.drain<void>();
+        return null;
+      }
+      final total = resp.contentLength > 0 ? resp.contentLength : 0;
+      final builder = BytesBuilder(copy: false);
+      var received = 0;
+      await for (final chunk in resp) {
+        builder.add(chunk);
+        received += chunk.length;
+        if (total > 0) {
+          onProgress?.call((received / total).clamp(0.0, 1.0));
+        }
+      }
+      onProgress?.call(1);
+      return builder.takeBytes();
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> _autoRouteIfEnabled(String documentId) async {
+    if (!isUnlocked || !settings.archiveAutoRouteEnabled) return;
+    try {
+      final decision = await autoRouter.autoRouteDocument(documentId);
+      if (decision != null) {
+        SafeLog.info(
+          'AutoRouter: ${decision.source} ${(decision.confidence * 100).round()}%',
+          name: 'archive',
+        );
+      }
+    } catch (e) {
+      SafeLog.warn('AutoRouter failed: ${e.runtimeType}', name: 'archive');
+    }
+  }
+
+  Future<int> autoArchiveClosedDocuments() async {
+    if (!isUnlocked) return 0;
+    final days = settings.autoArchiveAfterDays;
+    if (days <= 0) return 0;
+    final count = await archiveRepo.autoArchiveClosedDocuments(afterDays: days);
+    if (count > 0) await refresh();
+    return count;
+  }
+
+  Future<void> archiveDocumentToFolder(
+    String documentId, {
+    String? folderId,
+  }) async {
+    if (!isUnlocked) return;
+    await archiveRepo.moveDocumentToFolder(
+      documentId,
+      folderId ?? (await repo.loadView(documentId))?.doc.folderId,
+      archived: true,
+      auditEvent: 'archived',
+    );
+    await refresh();
+  }
+
+  Future<void> unarchiveDocument(String documentId) async {
+    if (!isUnlocked) return;
+    await archiveRepo.moveDocumentToFolder(
+      documentId,
+      (await repo.loadView(documentId))?.doc.folderId,
+      archived: false,
+      auditEvent: 'unarchived',
+    );
+    await refresh();
+  }
+
+  Future<void> moveDocumentToFolder(
+    String documentId,
+    String? folderId, {
+    bool? archived,
+  }) async {
+    if (!isUnlocked) return;
+    final view = await repo.loadView(documentId);
+    final oldFolder = view?.doc.folderId;
+    if (folderId != null && folderId != oldFolder && view != null) {
+      await autoRouter.recordUserFeedback(
+        documentId: documentId,
+        chosenFolderId: folderId,
+        rejectedFolderId: oldFolder,
+      );
+      if (archived != null) {
+        await archiveRepo.moveDocumentToFolder(
+          documentId,
+          folderId,
+          archived: archived,
+        );
+      }
+    } else {
+      await archiveRepo.moveDocumentToFolder(
+        documentId,
+        folderId,
+        archived: archived,
+      );
+    }
+    await refresh();
+  }
+
+  Future<void> setDocumentPinnedOffline(String documentId, bool pinned) async {
+    if (!isUnlocked) return;
+    await repo.patchDocument(
+      documentId,
+      DocumentsCompanion(isPinnedOffline: d.Value(pinned ? 1 : 0)),
+      auditEvent: 'offline_pin_changed',
+      auditPayload: {'is_pinned_offline': pinned},
+    );
+    await refresh();
+  }
+
+  Future<void> setFolderPinnedOffline(String folderId, bool pinned) async {
+    if (!isUnlocked) return;
+    await blobCacheManager.markFolderPinnedOffline(folderId, pinned);
+    await refresh();
+  }
+
+  /// Re-derives the KEK from [password] and checks the vault KCV without
+  /// mutating vault state; used for Legal Hold unlock confirmation.
+  Future<bool> verifyMasterPassword(String password) async {
+    final meta = vault.meta;
+    if (meta == null) return false;
+    Uint8List? kek;
+    Uint8List? dek;
+    try {
+      kek = await cryptoService.deriveKek(
+        password,
+        meta.salt,
+        params: meta.kdf,
+      );
+      dek = await cryptoService.unwrapKey(meta.wrappedDek, kek);
+      return cryptoService.computeKcv(dek) == meta.vaultKcv;
+    } catch (_) {
+      return false;
+    } finally {
+      kek?.fillRange(0, kek.length, 0);
+      dek?.fillRange(0, dek.length, 0);
+    }
+  }
+
+  Future<bool> setDocumentLegalHold(
+    String documentId,
+    bool locked, {
+    String? password,
+  }) async {
+    if (!isUnlocked) return false;
+    if (!locked) {
+      if (password == null ||
+          password.isEmpty ||
+          !await verifyMasterPassword(password)) {
+        errorMessage = 'Неверный мастер-пароль: снять Legal Hold нельзя.';
+        notifyListeners();
+        return false;
+      }
+    }
+    await repo.setDocumentLegalHold(documentId, locked);
+    await refresh();
+    return true;
+  }
+
+  Future<PresetImportResult?> importArchivePresets({
+    List<String>? presetIds,
+  }) async {
+    if (!isUnlocked) return null;
+    final result = await routingRepo.importPresets(
+      presetIds: presetIds,
+      workspaceId: await repo.defaultWorkspaceId(),
+    );
+    await refresh();
+    return result;
+  }
+
+  Future<BulkImportState?> importFolderToArchive(
+    Directory directory, {
+    BulkImportOptions options = const BulkImportOptions(),
+    BulkImportControl? control,
+    void Function(BulkImportState state)? onProgress,
+  }) async {
+    if (!isUnlocked || busy) return null;
+    final service = BulkImportService(repo: repo, archive: archiveRepo);
+    final state = await service.importDirectory(
+      directory,
+      options: options,
+      control: control,
+      onProgress: onProgress,
+      onFileImported: (documentId, attachmentId) async {
+        if (settings.ocrAutoOnImport) {
+          cancelRequested = false;
+          final job = await runOcrForAttachment(attachmentId);
+          if (job != null &&
+              job.outcome.text.trim().isNotEmpty &&
+              !job.outcome.preservedExistingText) {
+            await _autoRouteIfEnabled(documentId);
+          }
+        }
+      },
+    );
+    await refresh();
+    return state;
+  }
+
+  Future<List<FtsSnippetHit>> searchSnippets(String query) async {
+    if (!isUnlocked || query.trim().isEmpty) return const [];
+    final visibleIds = visibleViews.map((v) => v.id).toSet();
+    final hits = await repo.db.ftsSearchSnippets(query.trim());
+    return hits.where((h) => visibleIds.contains(h.documentId)).toList();
+  }
+
+  void toggleBundleTray(String documentId) {
+    if (bundleTrayIds.contains(documentId)) {
+      bundleTrayIds.remove(documentId);
+    } else if (viewById(documentId) != null) {
+      bundleTrayIds.add(documentId);
+    }
+    notifyListeners();
+  }
+
+  void clearBundleTray() {
+    if (bundleTrayIds.isEmpty) return;
+    bundleTrayIds.clear();
+    notifyListeners();
+  }
+
+  List<DocumentView> get bundleTrayViews {
+    final out = <DocumentView>[];
+    for (final id in bundleTrayIds) {
+      final v = viewById(id);
+      if (v != null) out.add(v);
+    }
+    return out;
+  }
+
+  /// Probes paired LAN/VPN endpoints (pinned TLS handshake endpoint) and the
+  /// optional encrypted mirror folder. Used by the Archive PC status badge.
+  Future<ResolvedEndpoint> refreshPcConnection() async {
+    if (!isUnlocked || pcChecking) return pcEndpoint;
+    pcChecking = true;
+    notifyListeners();
+    try {
+      final devices = await repo.db.select(repo.db.pairedDevices).get();
+      final active = devices.where((d) => d.isRevoked == 0).toList();
+      final lan = <EndpointCandidate>[];
+      final vpn = <EndpointCandidate>[];
+      for (final d in active) {
+        final fp = d.certFingerprintSha256;
+        final ip = (d.lastKnownIp ?? '').trim();
+        final port = d.lastKnownPort ?? settings.syncPort;
+        if (ip.isNotEmpty) {
+          final host = ip.contains(':') && !ip.startsWith('[') ? '[$ip]' : ip;
+          lan.add(
+            EndpointCandidate(
+              uri: Uri.parse('https://$host:$port'),
+              transport: EndpointTransport.lan,
+              pinnedCertSha256: fp,
+            ),
+          );
+        }
+        final vpnHost = (d.vpnHost ?? '').trim();
+        if (vpnHost.isNotEmpty) {
+          vpn.add(
+            EndpointCandidate(
+              uri: Uri.parse('https://$vpnHost:${d.vpnPort}'),
+              transport: EndpointTransport.vpn,
+              pinnedCertSha256: fp,
+            ),
+          );
+        }
+      }
+      final mirror = <EndpointCandidate>[];
+      final mirrorPath = settings.syncFolderPath.trim();
+      if (mirrorPath.isNotEmpty) {
+        mirror.add(
+          EndpointCandidate(
+            uri: Uri.file(mirrorPath),
+            transport: EndpointTransport.mirror,
+          ),
+        );
+      }
+      final resolver = EndpointResolver(
+        lanCandidates: lan,
+        vpnCandidates: vpn,
+        mirrorCandidates: mirror,
+        probe: _probeEndpoint,
+      );
+      final resolved = await resolver.resolvePrimaryVault();
+      pcEndpoint = resolved;
+      return resolved;
+    } catch (e) {
+      SafeLog.warn(
+        'PC endpoint probe failed: ${e.runtimeType}',
+        name: 'archive',
+      );
+      pcEndpoint = const ResolvedEndpoint(transport: EndpointTransport.offline);
+      return pcEndpoint;
+    } finally {
+      pcChecking = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> _probeEndpoint(Uri uri, String? pinnedSha256) async {
+    if (uri.scheme == 'file') {
+      try {
+        return Directory(uri.toFilePath()).existsSync();
+      } catch (_) {
+        return false;
+      }
+    }
+    final client = createPinnedHttpClient(
+      pinnedSha256Hex: pinnedSha256 ?? '',
+      allowUnpinned: (pinnedSha256 ?? '').isEmpty,
+      connectTimeout: const Duration(milliseconds: 700),
+    );
+    try {
+      final req = await client
+          .getUrl(uri.resolve('/api/v1/handshake'))
+          .timeout(const Duration(milliseconds: 700));
+      final resp = await req.close().timeout(const Duration(milliseconds: 800));
+      await resp.drain<void>();
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   void dispose() {
     _refreshDebounce?.cancel();
     _snoozeTimer?.cancel();

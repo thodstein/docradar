@@ -36,6 +36,12 @@ const _items = <_NavItem>[
     selectedIcon: Icons.inventory_2_rounded,
   ),
   _NavItem(
+    '/archive',
+    'Архив',
+    Icons.folder_special_outlined,
+    selectedIcon: Icons.folder_special_rounded,
+  ),
+  _NavItem(
     '/inbox',
     'Входящие',
     Icons.inbox_outlined,
@@ -69,6 +75,8 @@ const _items = <_NavItem>[
     selectedIcon: Icons.settings_rounded,
   ),
 ];
+
+const _inboxIndex = 3;
 
 int _selectedIndex(String location) {
   if (location == '/' || location.isEmpty) return 0;
@@ -191,7 +199,7 @@ class AppShell extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(vertical: 1),
                         icon: _badged(
                           _items[i].icon,
-                          badge: i == 2 && inboxCount > 0
+                          badge: i == _inboxIndex && inboxCount > 0
                               ? '$inboxCount'
                               : (i == 0 && urgent > 0 ? '$urgent' : null),
                           color: i == 0 && urgent > 0
@@ -200,7 +208,7 @@ class AppShell extends StatelessWidget {
                         ),
                         selectedIcon: _badged(
                           _items[i].selectedIcon ?? _items[i].icon,
-                          badge: i == 2 && inboxCount > 0
+                          badge: i == _inboxIndex && inboxCount > 0
                               ? '$inboxCount'
                               : (i == 0 && urgent > 0 ? '$urgent' : null),
                           color: i == 0 && urgent > 0
@@ -374,6 +382,24 @@ class AppShell extends StatelessWidget {
                   ),
                 ),
                 PopupMenuItem(
+                  value: '/archive',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.folder_special_outlined),
+                    title: Text('Архив документов'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: '/archive/routing',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.rule_folder_outlined),
+                    title: Text('Правила автосортировки'),
+                  ),
+                ),
+                PopupMenuItem(
                   value: '/audit',
                   child: ListTile(
                     dense: true,
@@ -440,7 +466,7 @@ class AppShell extends StatelessWidget {
               NavigationDestination(
                 icon: _badged(
                   _items[i].icon,
-                  badge: i == 2 && inboxCount > 0
+                  badge: i == _inboxIndex && inboxCount > 0
                       ? '$inboxCount'
                       : (i == 0 && urgent > 0 ? '$urgent' : null),
                   color: i == 0 && urgent > 0
@@ -449,7 +475,7 @@ class AppShell extends StatelessWidget {
                 ),
                 selectedIcon: _badged(
                   _items[i].selectedIcon ?? _items[i].icon,
-                  badge: i == 2 && inboxCount > 0
+                  badge: i == _inboxIndex && inboxCount > 0
                       ? '$inboxCount'
                       : (i == 0 && urgent > 0 ? '$urgent' : null),
                   color: i == 0 && urgent > 0

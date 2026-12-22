@@ -10,23 +10,45 @@ export 'tables.dart';
 
 part 'app_database.g.dart';
 
-@DriftDatabase(tables: [
-  Workspaces,
-  Documents,
-  ActionItems,
-  Attachments,
-  Tags,
-  DocumentTags,
-  DocumentLinks,
-  Dossiers,
-  DossierRequirements,
-  AuditEntries,
-  SavedPresets,
-  PairedDevices,
-  SyncChangelogs,
-  SyncBlobQueues,
-  SyncConflicts,
-])
+/// Result row for FTS5 snippet/highlight search.
+class FtsSnippetHit {
+  const FtsSnippetHit({
+    required this.documentId,
+    this.attachmentId,
+    required this.snippet,
+    required this.rank,
+  });
+
+  final String documentId;
+  final String? attachmentId;
+  final String snippet;
+  final double rank;
+}
+
+@DriftDatabase(
+  tables: [
+    Workspaces,
+    ArchiveFolders,
+    Documents,
+    ActionItems,
+    Attachments,
+    Tags,
+    DocumentTags,
+    DocumentLinks,
+    Dossiers,
+    DossierRequirements,
+    AuditEntries,
+    SavedPresets,
+    PairedDevices,
+    SyncChangelogs,
+    SyncBlobQueues,
+    SyncConflicts,
+    SmartFolders,
+    RoutingRules,
+    FolderClassifierTerms,
+    RoutingBatches,
+  ],
+)
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
@@ -53,32 +75,79 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-        onCreate: (m) async {
-          await m.createAll();
-          await _createFts();
-          await _createIndexes();
-        },
-        onUpgrade: (m, from, to) async {
-          // Versioned, data-preserving migrations. Never drop user tables.
-          if (from < 1) {
-            await m.createAll();
-            await _createFts();
-          }
-          if (from < 2) {
-            // v2: performance indexes from section 10 of the specification.
-            await _createIndexes();
-          }
-        },
-        beforeOpen: (details) async {
-          await customStatement('PRAGMA foreign_keys = ON');
-          await _createFts();
-          await _createIndexes();
-        },
-      );
+    onCreate: (m) async {
+      await m.createAll();
+      await _createFts();
+      await _createIndexes();
+    },
+    onUpgrade: (m, from, to) async {
+      // Versioned, data-preserving migrations. Never drop user tables.
+      if (from < 1) {
+        await m.createAll();
+        await _createFts();
+      }
+      if (from < 2) {
+        // v2: performance indexes from section 10 of the specification.
+        await _createIndexes();
+      }
+      if (from < 3) {
+        // v3: Archive module. Additive tables/columns only; FTS5 is a derived
+        // index so it is rebuilt to include inventory_code.
+        await m.createTable(archiveFolders);
+        await m.createTable(smartFolders);
+        await m.createTable(routingRules);
+        await m.createTable(folderClassifierTerms);
+        await m.createTable(routingBatches);
+        for (final column in [
+          documents.folderId,
+          documents.isArchived,
+          documents.archivedAt,
+          documents.physicalStatus,
+          documents.inventoryCode,
+          documents.retentionUntil,
+          documents.isLocked,
+          documents.isPinnedOffline,
+          documents.autoRoutedRuleId,
+          documents.routingConfidence,
+          documents.routingConfirmed,
+        ]) {
+          await m.addColumn(documents, column);
+        }
+        for (final column in [
+          attachments.thumbNonceB64,
+          attachments.isCachedLocally,
+          attachments.syncedToPrimary,
+          attachments.lastAccessedAt,
+        ]) {
+          await m.addColumn(attachments, column);
+        }
+        for (final column in [
+          pairedDevices.deviceRole,
+          pairedDevices.vpnHost,
+          pairedDevices.vpnPort,
+          pairedDevices.fallbackMirrorEnabled,
+        ]) {
+          await m.addColumn(pairedDevices, column);
+        }
+        await customStatement('DROP TABLE IF EXISTS search_fts');
+        await _createFts();
+        await customStatement(
+          "UPDATE documents SET is_archived = 1, archived_at = COALESCE(archived_at, updated_at) WHERE status_override = 'archived'",
+        );
+        await _createIndexes();
+        await rebuildFts();
+      }
+    },
+    beforeOpen: (details) async {
+      await customStatement('PRAGMA foreign_keys = ON');
+      await _createFts();
+      await _createIndexes();
+    },
+  );
 
   Future<void> _createIndexes() async {
     const statements = [
@@ -92,6 +161,12 @@ class AppDatabase extends _$AppDatabase {
       'CREATE INDEX IF NOT EXISTS idx_att_sha256 ON attachments(sha256_hash, is_deleted)',
       'CREATE INDEX IF NOT EXISTS idx_dossier_req ON dossier_requirements(dossier_id, is_deleted)',
       'CREATE INDEX IF NOT EXISTS idx_changelog_hlc ON sync_changelog(hlc_ts)',
+      'CREATE INDEX IF NOT EXISTS idx_archive_folders_parent ON archive_folders(parent_id, is_deleted)',
+      'CREATE INDEX IF NOT EXISTS idx_archive_folders_workspace ON archive_folders(workspace_id, is_deleted)',
+      'CREATE INDEX IF NOT EXISTS idx_smart_folders_workspace ON smart_folders(workspace_id, is_deleted)',
+      'CREATE INDEX IF NOT EXISTS idx_routing_rules_priority ON routing_rules(workspace_id, is_enabled, priority)',
+      'CREATE INDEX IF NOT EXISTS idx_classifier_term ON folder_classifier_terms(term)',
+      'CREATE INDEX IF NOT EXISTS idx_docs_folder ON documents(folder_id, is_archived, is_deleted)',
     ];
     for (final sql in statements) {
       await customStatement(sql);
@@ -107,6 +182,7 @@ class AppDatabase extends _$AppDatabase {
         doc_number,
         issuer,
         owner_name,
+        inventory_code,
         physical_location,
         tags_text,
         notes_text,
@@ -155,14 +231,53 @@ class AppDatabase extends _$AppDatabase {
     }
   }
 
+  /// Full-text search with FTS5 `snippet()` highlights (`[[...]]` markers).
+  Future<List<FtsSnippetHit>> ftsSearchSnippets(
+    String rawQuery, {
+    int limit = 100,
+  }) async {
+    final match = _ftsQuery(rawQuery);
+    if (match.isEmpty) return const [];
+    try {
+      final rows = await customSelect(
+        'SELECT document_id, attachment_id, '
+        "snippet(search_fts, -1, '[[', ']]', '…', 18) AS snip, rank "
+        'FROM search_fts WHERE search_fts MATCH ? '
+        'ORDER BY rank LIMIT ?',
+        variables: [Variable.withString(match), Variable.withInt(limit)],
+      ).get();
+      final seen = <String>{};
+      final out = <FtsSnippetHit>[];
+      for (final r in rows) {
+        final id = r.read<String>('document_id');
+        if (!seen.add(id)) continue;
+        out.add(
+          FtsSnippetHit(
+            documentId: id,
+            attachmentId: r.readNullable<String>('attachment_id'),
+            snippet: r.read<String>('snip'),
+            rank: r.read<double?>('rank') ?? 0,
+          ),
+        );
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<void> removeFromFts(String documentId) async {
-    await customStatement('DELETE FROM search_fts WHERE document_id = ?', [documentId]);
+    await customStatement('DELETE FROM search_fts WHERE document_id = ?', [
+      documentId,
+    ]);
   }
 
   /// Rebuilds all FTS rows for one document from current DB state.
   Future<void> reindexDocument(String documentId) async {
     await removeFromFts(documentId);
-    final doc = await (select(documents)..where((t) => t.id.equals(documentId))).getSingleOrNull();
+    final doc = await (select(
+      documents,
+    )..where((t) => t.id.equals(documentId))).getSingleOrNull();
     if (doc == null || doc.isDeleted == 1) return;
 
     final tagRows = await customSelect(
@@ -172,28 +287,32 @@ class AppDatabase extends _$AppDatabase {
     ).get();
     final tagsText = tagRows.map((r) => r.read<String>('name')).join(' ');
 
-    final atts = await (select(attachments)
-          ..where((t) => t.documentId.equals(documentId) & t.isDeleted.equals(0))
-          ..orderBy([(t) => OrderingTerm.asc(t.sortOrder)]))
-        .get();
+    final atts =
+        await (select(attachments)
+              ..where(
+                (t) => t.documentId.equals(documentId) & t.isDeleted.equals(0),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.sortOrder)]))
+            .get();
 
     Future<void> insertRow(String? attachmentId, String ocr) => customStatement(
-          'INSERT INTO search_fts(document_id, attachment_id, title, doc_number, issuer, '
-          'owner_name, physical_location, tags_text, notes_text, ocr_text) '
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [
-            doc.id,
-            attachmentId,
-            doc.title,
-            doc.docNumber ?? '',
-            doc.issuer ?? '',
-            doc.ownerName ?? '',
-            doc.physicalLocation ?? '',
-            tagsText,
-            doc.notes ?? '',
-            ocr,
-          ],
-        );
+      'INSERT INTO search_fts(document_id, attachment_id, title, doc_number, issuer, '
+      'owner_name, inventory_code, physical_location, tags_text, notes_text, ocr_text) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        doc.id,
+        attachmentId,
+        doc.title,
+        doc.docNumber ?? '',
+        doc.issuer ?? '',
+        doc.ownerName ?? '',
+        doc.inventoryCode ?? '',
+        doc.physicalLocation ?? '',
+        tagsText,
+        doc.notes ?? '',
+        ocr,
+      ],
+    );
 
     if (atts.isEmpty) {
       await insertRow(null, '');
@@ -215,7 +334,9 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> rebuildFts() async {
     await customStatement('DELETE FROM search_fts');
-    final docs = await (select(documents)..where((t) => t.isDeleted.equals(0))).get();
+    final docs = await (select(
+      documents,
+    )..where((t) => t.isDeleted.equals(0))).get();
     for (final doc in docs) {
       await reindexDocument(doc.id);
     }

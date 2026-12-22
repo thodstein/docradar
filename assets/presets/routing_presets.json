@@ -1,0 +1,524 @@
+{
+  "version": 1,
+  "description": "Bundled DocRadar Archive taxonomy presets (offline, pure Dart)",
+  "presets": [
+    {
+      "id": "fire_safety",
+      "name": "Пожарная безопасность (ПБ)",
+      "folders": [
+        {
+          "path": "Пожарная безопасность / Предписания и проверки МЧС / {year}",
+          "icon": "local_fire_department",
+          "color_hex": "#B42318",
+          "terms": {
+            "мчс": 6.0,
+            "гпн": 5.0,
+            "пожарный надзор": 5.0,
+            "пожарная безопасность": 2.5,
+            "акт проверки": 3.0,
+            "устранение нарушений": 3.0,
+            "предписание": 1.5
+          },
+          "actions": {
+            "doc_type": "prescription",
+            "buffer_days": [30, 14, 7, 2],
+            "tags": ["МЧС", "Проверка"],
+            "retention_years": 5
+          }
+        },
+        {
+          "path": "Пожарная безопасность / АПС и системы тушения",
+          "icon": "sensors",
+          "color_hex": "#B54708",
+          "terms": {
+            "апс": 5.0,
+            "соуэ": 5.0,
+            "аупт": 5.0,
+            "пожарная сигнализация": 5.0,
+            "регламент то": 3.0,
+            "акт обследования": 2.0
+          },
+          "actions": { "tags": ["АПС"], "retention_years": 5 }
+        },
+        {
+          "path": "Пожарная безопасность / Обучение и удостоверения ПБ",
+          "icon": "school",
+          "color_hex": "#175CD3",
+          "terms": {
+            "пожарно-технический минимум": 5.0,
+            "птм": 5.0,
+            "противопожарный инструктаж": 5.0,
+            "протокол проверки знаний": 4.0,
+            "удостоверение пб": 4.0
+          },
+          "actions": { "doc_type": "standard", "retention_years": 3 }
+        },
+        {
+          "path": "Пожарная безопасность / Приказы, инструкции, декларации",
+          "icon": "description",
+          "color_hex": "#5925DC",
+          "terms": {
+            "декларация пожарной безопасности": 5.0,
+            "приказ о назначении": 3.0,
+            "инструкция о мерах": 3.0,
+            "противопожарный режим": 4.0
+          },
+          "actions": { "retention_years": 5 }
+        },
+        {
+          "path": "Пожарная безопасность / Испытания и поверки",
+          "icon": "build",
+          "color_hex": "#0E9384",
+          "terms": {
+            "огнетушитель": 5.0,
+            "пожарный кран": 5.0,
+            "перекатка рукавов": 5.0,
+            "испытание лестниц": 5.0,
+            "водоотдача": 5.0
+          },
+          "actions": { "retention_years": 3 }
+        }
+      ],
+      "rules": [
+        {
+          "name": "ПБ: Предписания МЧС / ГПН",
+          "priority": 10,
+          "conditions": {
+            "op": "OR",
+            "rules": [
+              { "field": "issuer", "operator": "contains", "value": "МЧС" },
+              { "field": "issuer", "operator": "contains", "value": "ГПН" },
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "пожарный надзор"
+              },
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "государственный пожарный надзор"
+              }
+            ]
+          },
+          "target_path_template": "Пожарная безопасность / Предписания и проверки МЧС / {year}",
+          "actions": {
+            "doc_type": "prescription",
+            "tags": ["МЧС", "Проверка"],
+            "buffer_days": [30, 14, 7, 2],
+            "retention_years": 5
+          }
+        },
+        {
+          "name": "ПБ: АПС и системы тушения",
+          "priority": 20,
+          "conditions": {
+            "op": "OR",
+            "rules": [
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "пожарная сигнализация"
+              },
+              { "field": "ocr_text", "operator": "contains", "value": "АУПТ" },
+              { "field": "ocr_text", "operator": "contains", "value": "СОУЭ" }
+            ]
+          },
+          "target_path_template": "Пожарная безопасность / АПС и системы тушения",
+          "actions": { "tags": ["АПС"], "retention_years": 5 }
+        },
+        {
+          "name": "ПБ: Обучение ПТМ",
+          "priority": 25,
+          "conditions": {
+            "op": "OR",
+            "rules": [
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "пожарно-технический минимум"
+              },
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "протокол проверки знаний"
+              }
+            ]
+          },
+          "target_path_template": "Пожарная безопасность / Обучение и удостоверения ПБ",
+          "actions": { "doc_type": "standard", "retention_years": 3 }
+        }
+      ]
+    },
+    {
+      "id": "transport_security",
+      "name": "Транспортная безопасность (ТБ)",
+      "folders": [
+        {
+          "path": "Транспортная безопасность / ДОУ и ПОТБ / {owner}",
+          "icon": "security",
+          "color_hex": "#175CD3",
+          "terms": {
+            "оценка уязвимости": 6.0,
+            "план обеспечения транспортной безопасности": 6.0,
+            "потб": 5.0,
+            "паспорт отб": 5.0,
+            "росавтодор": 4.0,
+            "росжелдор": 4.0,
+            "росморречфлот": 4.0
+          },
+          "actions": { "tags": ["ТБ"], "retention_years": 5 }
+        },
+        {
+          "path": "Транспортная безопасность / Проверки и предписания / {year}",
+          "icon": "gavel",
+          "color_hex": "#B42318",
+          "terms": {
+            "ространснадзор": 6.0,
+            "уган": 5.0,
+            "фсб": 4.0,
+            "16-фз": 5.0,
+            "постановление 1640": 4.0,
+            "постановление 1641": 4.0,
+            "постановление 924": 4.0,
+            "предписание": 1.0
+          },
+          "actions": { "doc_type": "prescription", "retention_years": 5 }
+        },
+        {
+          "path": "Транспортная безопасность / Аттестация сил ОТБ",
+          "icon": "verified_user",
+          "color_hex": "#0E9384",
+          "terms": {
+            "свидетельство об аттестации": 5.0,
+            "силы отб": 5.0,
+            "аттестация работников": 4.0,
+            "птб": 3.0
+          },
+          "actions": { "doc_type": "standard", "retention_years": 5 }
+        },
+        {
+          "path": "Транспортная безопасность / Досмотровое оборудование и ИТСОТБ",
+          "icon": "scanner",
+          "color_hex": "#5925DC",
+          "terms": {
+            "итсотб": 6.0,
+            "интроскоп": 5.0,
+            "металлодетектор": 5.0,
+            "сертификат 969": 5.0,
+            "видеонаблюдение": 3.0,
+            "скуд": 4.0
+          },
+          "actions": { "retention_years": 5 }
+        },
+        {
+          "path": "Транспортная безопасность / Переписка с ведомствами / {year}",
+          "icon": "mail",
+          "color_hex": "#3538CD",
+          "terms": {
+            "запрос": 2.0,
+            "уведомление": 2.0,
+            "письмо": 2.0,
+            "ответ на обращение": 3.0
+          },
+          "actions": { "doc_type": "correspondence" }
+        }
+      ],
+      "rules": [
+        {
+          "name": "ТБ: Проверки Ространснадзора / УГАН / ФСБ",
+          "priority": 15,
+          "conditions": {
+            "op": "OR",
+            "rules": [
+              {
+                "field": "issuer",
+                "operator": "contains",
+                "value": "Ространснадзор"
+              },
+              { "field": "issuer", "operator": "contains", "value": "УГАН" },
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "Ространснадзор"
+              },
+              { "field": "ocr_text", "operator": "contains", "value": "16-ФЗ" }
+            ]
+          },
+          "target_path_template": "Транспортная безопасность / Проверки и предписания / {year}",
+          "actions": { "doc_type": "prescription", "retention_years": 5 }
+        },
+        {
+          "name": "ТБ: Оценка уязвимости и ПОТБ",
+          "priority": 18,
+          "conditions": {
+            "op": "OR",
+            "rules": [
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "оценка уязвимости"
+              },
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "план обеспечения транспортной безопасности"
+              },
+              { "field": "ocr_text", "operator": "contains", "value": "ПОТБ" }
+            ]
+          },
+          "target_path_template": "Транспортная безопасность / ДОУ и ПОТБ / {owner}",
+          "actions": { "tags": ["ТБ"], "retention_years": 5 }
+        },
+        {
+          "name": "ТБ: Аттестация сил ОТБ",
+          "priority": 22,
+          "conditions": {
+            "op": "OR",
+            "rules": [
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "свидетельство об аттестации"
+              },
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "силы ОТБ"
+              }
+            ]
+          },
+          "target_path_template": "Транспортная безопасность / Аттестация сил ОТБ",
+          "actions": { "doc_type": "standard", "retention_years": 5 }
+        }
+      ]
+    },
+    {
+      "id": "civil_defense",
+      "name": "ГО и ЧС",
+      "folders": [
+        {
+          "path": "ГО и ЧС / Формирования и аттестация",
+          "icon": "groups",
+          "color_hex": "#175CD3",
+          "terms": {
+            "формирование": 4.0,
+            "аттестация формирований": 5.0,
+            "нфго": 4.0,
+            "насф": 3.0
+          },
+          "actions": { "retention_years": 5 }
+        },
+        {
+          "path": "ГО и ЧС / ЗСГО и СИЗ",
+          "icon": "health_and_safety",
+          "color_hex": "#0E9384",
+          "terms": {
+            "зсго": 5.0,
+            "средства индивидуальной защиты": 4.0,
+            "сиз": 3.0,
+            "убежище": 4.0,
+            "противогаз": 4.0
+          },
+          "actions": { "retention_years": 5 }
+        },
+        {
+          "path": "ГО и ЧС / Планы, учения, протоколы КЧС",
+          "icon": "crisis_alert",
+          "color_hex": "#B54708",
+          "terms": {
+            "план действий": 4.0,
+            "учения": 4.0,
+            "тренировка": 3.0,
+            "протокол кчс": 5.0,
+            "комиссия по предупреждению": 4.0
+          },
+          "actions": { "retention_years": 5 }
+        }
+      ],
+      "rules": [
+        {
+          "name": "ГО и ЧС: КЧС и учения",
+          "priority": 30,
+          "conditions": {
+            "op": "OR",
+            "rules": [
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "протокол КЧС"
+              },
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "комиссия по предупреждению"
+              },
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "гражданской обороне"
+              }
+            ]
+          },
+          "target_path_template": "ГО и ЧС / Планы, учения, протоколы КЧС",
+          "actions": { "retention_years": 5 }
+        }
+      ]
+    },
+    {
+      "id": "contractors",
+      "name": "Договоры и контрагенты",
+      "folders": [
+        {
+          "path": "Договоры и контрагенты / {issuer}",
+          "icon": "handshake",
+          "color_hex": "#0E9384",
+          "terms": {
+            "договор": 5.0,
+            "дополнительное соглашение": 5.0,
+            "акт выполненных работ": 5.0,
+            "упд": 5.0,
+            "счет-фактура": 5.0,
+            "спецификация": 4.0,
+            "контрагент": 3.0
+          },
+          "actions": { "tags": ["Договор"], "retention_years": 5 }
+        }
+      ],
+      "rules": [
+        {
+          "name": "Договоры и контрагенты",
+          "priority": 70,
+          "conditions": {
+            "op": "OR",
+            "rules": [
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "договор"
+              },
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "акт выполненных работ"
+              },
+              { "field": "ocr_text", "operator": "contains", "value": "УПД" }
+            ]
+          },
+          "target_path_template": "Договоры и контрагенты / {issuer}",
+          "actions": { "tags": ["Договор"], "retention_years": 5 }
+        }
+      ]
+    },
+    {
+      "id": "personal",
+      "name": "Личное и бытовое",
+      "folders": [
+        {
+          "path": "Личное / Авто / {owner}",
+          "icon": "directions_car",
+          "color_hex": "#175CD3",
+          "terms": {
+            "осаго": 6.0,
+            "каско": 6.0,
+            "стс": 4.0,
+            "птс": 4.0,
+            "диагностическая карта": 5.0,
+            "заказ-наряд": 4.0
+          },
+          "actions": { "retention_years": 3 }
+        },
+        {
+          "path": "Личное / Недвижимость и ЖКХ",
+          "icon": "home_work",
+          "color_hex": "#0E9384",
+          "terms": {
+            "егрн": 5.0,
+            "выписка из егрн": 5.0,
+            "поверка счетчика": 5.0,
+            "квитанция": 4.0,
+            "жкх": 4.0
+          },
+          "actions": { "retention_years": 5 }
+        },
+        {
+          "path": "Личное / Медицина и гарантии",
+          "icon": "medical_services",
+          "color_hex": "#B42318",
+          "terms": {
+            "гарантийный талон": 5.0,
+            "чек": 3.0,
+            "справка": 2.0,
+            "полис омс": 5.0,
+            "дмс": 5.0,
+            "медицинская справка": 4.0
+          },
+          "actions": { "retention_years": 3 }
+        }
+      ],
+      "rules": [
+        {
+          "name": "Личное: ОСАГО / КАСКО / СТС",
+          "priority": 65,
+          "conditions": {
+            "op": "OR",
+            "rules": [
+              { "field": "ocr_text", "operator": "contains", "value": "ОСАГО" },
+              { "field": "ocr_text", "operator": "contains", "value": "КАСКО" },
+              { "field": "ocr_text", "operator": "contains", "value": "СТС" }
+            ]
+          },
+          "target_path_template": "Личное / Авто / {owner}",
+          "actions": { "retention_years": 3 }
+        },
+        {
+          "name": "Личное: недвижимость и ЖКХ",
+          "priority": 66,
+          "conditions": {
+            "op": "OR",
+            "rules": [
+              { "field": "ocr_text", "operator": "contains", "value": "ЕГРН" },
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "квитанция"
+              },
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "поверка счётчика"
+              }
+            ]
+          },
+          "target_path_template": "Личное / Недвижимость и ЖКХ",
+          "actions": { "retention_years": 5 }
+        },
+        {
+          "name": "Личное: медицина и гарантии",
+          "priority": 67,
+          "conditions": {
+            "op": "OR",
+            "rules": [
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "гарантийный талон"
+              },
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "полис ОМС"
+              },
+              {
+                "field": "ocr_text",
+                "operator": "contains",
+                "value": "МЕДИЦИНСКАЯ СПРАВКА"
+              }
+            ]
+          },
+          "target_path_template": "Личное / Медицина и гарантии",
+          "actions": { "retention_years": 3 }
+        }
+      ]
+    }
+  ]
+}

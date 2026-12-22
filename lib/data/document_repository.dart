@@ -344,6 +344,24 @@ class VaultRepository extends ChangeNotifier {
     }
   }
 
+  /// Appends a changelog entry for a module table using the same HLC and
+  /// field-level protocol as core repository methods.
+  Future<void> logSyncChange(
+    String entityType,
+    String entityId, {
+    required String table,
+    required List<String> pk,
+    required List<Object?> pkValues,
+    String operation = 'upsert',
+  }) => _logChange(
+    entityType,
+    entityId,
+    table: table,
+    pk: pk,
+    pkValues: pkValues,
+    operation: operation,
+  );
+
   Future<void> _logDocument(String id, {String operation = 'upsert'}) =>
       _logChange(
         'document',
@@ -775,6 +793,23 @@ class VaultRepository extends ChangeNotifier {
             customFieldsJson: d.Value(jsonEncode(draft.customFields)),
             notes: d.Value(_emptyToNull(draft.notes)),
             isInbox: d.Value(isInbox || draft.isInbox ? 1 : 0),
+            folderId: d.Value(draft.folderId),
+            isArchived: d.Value(draft.isArchived == true ? 1 : 0),
+            archivedAt: d.Value(
+              draft.archivedAt == null ? null : dateToMs(draft.archivedAt!),
+            ),
+            physicalStatus: d.Value(draft.physicalStatus ?? 'unknown'),
+            inventoryCode: d.Value(_emptyToNull(draft.inventoryCode)),
+            retentionUntil: d.Value(
+              draft.retentionUntil == null
+                  ? null
+                  : dateToMs(draft.retentionUntil!),
+            ),
+            isLocked: d.Value(draft.isLocked == true ? 1 : 0),
+            isPinnedOffline: d.Value(draft.isPinnedOffline == true ? 1 : 0),
+            autoRoutedRuleId: d.Value(_emptyToNull(draft.autoRoutedRuleId)),
+            routingConfidence: d.Value(draft.routingConfidence),
+            routingConfirmed: d.Value(draft.routingConfirmed == false ? 0 : 1),
             hlcUpdatedAt: hlc,
             originDeviceId: deviceId,
             createdAt: ts,
@@ -845,6 +880,41 @@ class VaultRepository extends ChangeNotifier {
         ),
         customFieldsJson: d.Value(jsonEncode(draft.customFields)),
         notes: d.Value(_emptyToNull(draft.notes)),
+        folderId: draft.folderId == null
+            ? const d.Value.absent()
+            : d.Value(draft.folderId),
+        isArchived: draft.isArchived == null
+            ? const d.Value.absent()
+            : d.Value(draft.isArchived! ? 1 : 0),
+        archivedAt: draft.archivedAt == null
+            ? const d.Value.absent()
+            : d.Value(dateToMs(draft.archivedAt!)),
+        physicalStatus: draft.physicalStatus == null
+            ? const d.Value.absent()
+            : d.Value(draft.physicalStatus!),
+        inventoryCode: draft.inventoryCode == null
+            ? const d.Value.absent()
+            : d.Value(_emptyToNull(draft.inventoryCode)),
+        retentionUntil: draft.clearRetention
+            ? const d.Value(null)
+            : draft.retentionUntil == null
+            ? const d.Value.absent()
+            : d.Value(dateToMs(draft.retentionUntil!)),
+        isLocked: draft.isLocked == null
+            ? const d.Value.absent()
+            : d.Value(draft.isLocked! ? 1 : 0),
+        isPinnedOffline: draft.isPinnedOffline == null
+            ? const d.Value.absent()
+            : d.Value(draft.isPinnedOffline! ? 1 : 0),
+        autoRoutedRuleId: draft.autoRoutedRuleId == null
+            ? const d.Value.absent()
+            : d.Value(_emptyToNull(draft.autoRoutedRuleId)),
+        routingConfidence: draft.routingConfidence == null
+            ? const d.Value.absent()
+            : d.Value(draft.routingConfidence),
+        routingConfirmed: draft.routingConfirmed == null
+            ? const d.Value.absent()
+            : d.Value(draft.routingConfirmed! ? 1 : 0),
         hlcUpdatedAt: d.Value(hlc),
         updatedAt: d.Value(_nowMs),
       ),
@@ -907,8 +977,70 @@ class VaultRepository extends ChangeNotifier {
 
   Future<void> markinWork(String id) => setStatusOverride(id, 'in_progress');
   Future<void> markDone(String id) => setStatusOverride(id, 'done');
-  Future<void> archiveDocument(String id) => setStatusOverride(id, 'archived');
   Future<void> returnToWork(String id) => setStatusOverride(id, null);
+
+  /// Archives a document into the archive tree (status archived + explicit
+  /// `is_archived` flag/archivedAt/folder for the Archive module).
+  Future<void> archiveDocument(String id, {String? folderId}) async {
+    final now = _nowMs;
+    await patchDocument(
+      id,
+      DocumentsCompanion(
+        statusOverride: const d.Value('archived'),
+        isArchived: const d.Value(1),
+        archivedAt: d.Value(now),
+        folderId: folderId == null ? const d.Value.absent() : d.Value(folderId),
+      ),
+      auditEvent: 'archived',
+      auditPayload: {'folder_id': folderId, 'archived_at': now},
+    );
+  }
+
+  /// Returns an archived document to the active Radar / registry.
+  Future<void> unarchiveDocument(String id) async {
+    await patchDocument(
+      id,
+      const DocumentsCompanion(
+        statusOverride: d.Value(null),
+        isArchived: d.Value(0),
+        archivedAt: d.Value(null),
+      ),
+      auditEvent: 'unarchived',
+    );
+  }
+
+  /// Moves a document to an archive folder (or roots it with null).
+  Future<void> setDocumentFolder(String id, String? folderId) => patchDocument(
+    id,
+    DocumentsCompanion(
+      folderId: folderId == null ? const d.Value(null) : d.Value(folderId),
+    ),
+    auditEvent: 'folder_changed',
+    auditPayload: {'folder_id': folderId},
+  );
+
+  /// Legal Hold toggle (controller verifies the master password first).
+  Future<void> setDocumentLegalHold(String id, bool locked) => patchDocument(
+    id,
+    DocumentsCompanion(isLocked: d.Value(locked ? 1 : 0)),
+    auditEvent: 'legal_hold_changed',
+    auditPayload: {'is_locked': locked},
+  );
+
+  Future<bool> isDocumentLocked(String id) async {
+    final row = await (db.select(
+      db.documents,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+    return row?.isLocked == 1;
+  }
+
+  Future<void> _requireEditableDocument(String docId, String action) async {
+    if (await isDocumentLocked(docId)) {
+      throw StateError(
+        'Документ защищён Legal Hold: $action запрещено до снятия блокировки мастер-паролем.',
+      );
+    }
+  }
 
   Future<void> markInboxProcessed(String id) => patchDocument(
     id,
@@ -924,6 +1056,7 @@ class VaultRepository extends ChangeNotifier {
   );
 
   Future<void> softDeleteDocument(String id) async {
+    await _requireEditableDocument(id, 'удаление документа');
     final hlc = _todayClock;
     await (db.update(db.documents)..where((t) => t.id.equals(id))).write(
       DocumentsCompanion(
@@ -957,6 +1090,7 @@ class VaultRepository extends ChangeNotifier {
 
   /// Permanently removes a document, its attachments, blobs, items and logs.
   Future<void> purgeDocument(String id) async {
+    await _requireEditableDocument(id, 'безвозвратное удаление документа');
     final atts = await (db.select(
       db.attachments,
     )..where((t) => t.documentId.equals(id))).get();
@@ -1070,6 +1204,7 @@ class VaultRepository extends ChangeNotifier {
     )..where((t) => t.isDeleted.equals(1))).get();
     var removed = 0;
     for (final doc in deleted) {
+      if (doc.isLocked == 1) continue;
       if ((doc.deletedAt ?? 0) <= cutoff) {
         await purgeDocument(doc.id);
         removed++;
@@ -1082,10 +1217,13 @@ class VaultRepository extends ChangeNotifier {
     final deleted = await (db.select(
       db.documents,
     )..where((t) => t.isDeleted.equals(1))).get();
+    var count = 0;
     for (final doc in deleted) {
+      if (doc.isLocked == 1) continue;
       await purgeDocument(doc.id);
+      count++;
     }
-    return deleted.length;
+    return count;
   }
 
   Future<DocumentView> duplicateDocument(
@@ -1123,6 +1261,14 @@ class VaultRepository extends ChangeNotifier {
         customFields: draft.customFields,
         notes: draft.notes,
         tags: draft.tags,
+        folderId: draft.folderId,
+        isArchived: false,
+        physicalStatus: draft.physicalStatus,
+        inventoryCode: draft.inventoryCode,
+        retentionUntil: draft.retentionUntil,
+        isLocked: false,
+        isPinnedOffline: draft.isPinnedOffline,
+        routingConfirmed: true,
       ),
     );
     await addLink(sourceDocId: copy.id, targetDocId: id, linkType: 'related');
@@ -1168,6 +1314,14 @@ class VaultRepository extends ChangeNotifier {
         customFields: draft.customFields,
         tags: draft.tags,
         notes: draft.notes,
+        folderId: draft.folderId,
+        isArchived: false,
+        physicalStatus: draft.physicalStatus,
+        inventoryCode: draft.inventoryCode,
+        retentionUntil: draft.retentionUntil,
+        isLocked: false,
+        isPinnedOffline: draft.isPinnedOffline,
+        routingConfirmed: true,
       ),
     );
     await patchDocument(
@@ -1180,7 +1334,7 @@ class VaultRepository extends ChangeNotifier {
       linkType: 'version',
     );
     if (src.traffic.status != TrafficStatus.archived) {
-      await archiveDocument(id);
+      await archiveDocument(id, folderId: src.doc.folderId);
     }
     return (await loadView(created.id))!;
   }
@@ -1213,6 +1367,17 @@ class VaultRepository extends ChangeNotifier {
     customFields: _decodeMap(v.doc.customFieldsJson),
     notes: v.doc.notes ?? '',
     tags: v.tags.map((t) => t.name).toList(),
+    folderId: v.doc.folderId,
+    isArchived: v.doc.isArchived == 1,
+    archivedAt: msToDate(v.doc.archivedAt),
+    physicalStatus: v.doc.physicalStatus,
+    inventoryCode: v.doc.inventoryCode ?? '',
+    retentionUntil: msToDate(v.doc.retentionUntil),
+    isLocked: v.doc.isLocked == 1,
+    isPinnedOffline: v.doc.isPinnedOffline == 1,
+    autoRoutedRuleId: v.doc.autoRoutedRuleId,
+    routingConfidence: v.doc.routingConfidence,
+    routingConfirmed: v.doc.routingConfirmed == 1,
   );
 
   static String? _emptyToNull(String? v) {
@@ -2267,6 +2432,7 @@ class VaultRepository extends ChangeNotifier {
     String? actionItemId,
     int pageCount = 1,
   }) async {
+    await _requireEditableDocument(docId, 'добавление вложений');
     final name = (filename ?? source.uri.pathSegments.last).trim();
     final sha = await hashFile(source);
     final existing = await (db.select(
@@ -2296,11 +2462,13 @@ class VaultRepository extends ChangeNotifier {
     var nonce = stored.nonceB64;
     var size = stored.sizeBytes;
     String? thumbBlobUuid;
+    String? thumbNonceB64;
     if (reusable.isNotEmpty) {
       blobUuid = reusable.first.blobUuid;
       nonce = reusable.first.nonceB64;
       size = reusable.first.sizeBytes;
       thumbBlobUuid = reusable.first.thumbBlobUuid;
+      thumbNonceB64 = reusable.first.thumbNonceB64;
       await blobs.deleteBlob(stored.blobUuid);
     }
     if ((thumbBlobUuid ?? '').isEmpty) {
@@ -2314,6 +2482,7 @@ class VaultRepository extends ChangeNotifier {
         if (thumb != null) {
           final storedThumb = await blobs.encryptBytes(thumb, dek);
           thumbBlobUuid = storedThumb.blobUuid;
+          thumbNonceB64 = storedThumb.nonceB64;
         }
       } catch (_) {}
     }
@@ -2331,6 +2500,7 @@ class VaultRepository extends ChangeNotifier {
             pageCount: d.Value(pageCount),
             blobUuid: blobUuid,
             thumbBlobUuid: d.Value(thumbBlobUuid),
+            thumbNonceB64: d.Value(thumbNonceB64),
             nonceB64: nonce,
             sha256Hash: sha,
             sortOrder: d.Value(list.where((a) => a.isDeleted == 0).length),
@@ -2398,6 +2568,7 @@ class VaultRepository extends ChangeNotifier {
     String role = 'primary',
     String? actionItemId,
   }) async {
+    await _requireEditableDocument(docId, 'копирование вложения');
     final src = await (db.select(
       db.attachments,
     )..where((t) => t.id.equals(existingAttachmentId))).getSingleOrNull();
@@ -2422,6 +2593,7 @@ class VaultRepository extends ChangeNotifier {
             pageCount: d.Value(src.pageCount),
             blobUuid: src.blobUuid,
             thumbBlobUuid: d.Value(src.thumbBlobUuid),
+            thumbNonceB64: d.Value(src.thumbNonceB64),
             nonceB64: src.nonceB64,
             sha256Hash: src.sha256Hash,
             localState: d.Value(src.localState),
@@ -2495,6 +2667,7 @@ class VaultRepository extends ChangeNotifier {
       db.attachments,
     )..where((t) => t.id.equals(attachmentId))).getSingleOrNull();
     if (att == null) return;
+    await _requireEditableDocument(att.documentId, 'удаление вложения');
     final hlc = _todayClock;
     await (db.update(
       db.attachments,
@@ -2546,6 +2719,7 @@ class VaultRepository extends ChangeNotifier {
       db.attachments,
     )..where((t) => t.id.equals(attachmentId))).getSingleOrNull();
     if (att == null) return;
+    await _requireEditableDocument(att.documentId, 'изменение вложения');
     final hlc = _todayClock;
     await (db.update(
       db.attachments,

@@ -59,6 +59,8 @@ class AppSettings {
     this.scanDefaultFilter = 'bw',
     this.scanAutoCrop = true,
     this.scanAutoStraighten = true,
+    this.archiveAutoRouteEnabled = true,
+    this.autoArchiveAfterDays = 0,
   }) : registryColumns = registryColumns ?? const [];
 
   String themeMode; // system | light | dark
@@ -156,6 +158,11 @@ class AppSettings {
   bool scanAutoCrop;
   bool scanAutoStraighten;
 
+  /// Archive automation: route OCR'd imports automatically through rules/
+  /// classifier, and auto-archive closed documents after N days (0 = off).
+  bool archiveAutoRouteEnabled;
+  int autoArchiveAfterDays;
+
   OcrOptions get ocrOptions => OcrOptions(
     languages: ocrLanguage,
     psm: ocrPsm,
@@ -225,6 +232,8 @@ class AppSettings {
     'scan_default_filter': scanDefaultFilter,
     'scan_auto_crop': scanAutoCrop,
     'scan_auto_straighten': scanAutoStraighten,
+    'archive_auto_route_enabled': archiveAutoRouteEnabled,
+    'auto_archive_after_days': autoArchiveAfterDays,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -296,6 +305,12 @@ class AppSettings {
       scanDefaultFilter: _scanFilters.contains(filter) ? filter : 'bw',
       scanAutoCrop: json['scan_auto_crop'] != false,
       scanAutoStraighten: json['scan_auto_straighten'] != false,
+      archiveAutoRouteEnabled: json['archive_auto_route_enabled'] != false,
+      autoArchiveAfterDays:
+          ((json['auto_archive_after_days'] as num?)?.toInt() ?? 0).clamp(
+            0,
+            3650,
+          ),
     );
   }
 

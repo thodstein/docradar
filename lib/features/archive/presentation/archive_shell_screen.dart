@@ -1,0 +1,1504 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../app/app_controller.dart';
+import '../../../app/scope.dart';
+import '../../../core/database/app_database.dart';
+import '../../../core/utils/dr_date.dart';
+import '../../../data/models.dart';
+import '../../../ui/widgets/common.dart';
+import '../domain/smart_folder_query.dart';
+import 'archive_mobile_screen.dart';
+import 'dry_run_sort_dialog.dart';
+import 'on_demand_pdf_viewer.dart';
+import 'routing_rules_screen.dart' show showImportPresetsDialog;
+import 'widgets/bulk_import_dialog.dart';
+import 'widgets/bundle_tray_bar.dart';
+import 'widgets/folder_tree_widget.dart';
+import 'widgets/pc_connection_badge.dart';
+
+class ArchiveShellScreen extends StatefulWidget {
+  const ArchiveShellScreen({
+    super.key,
+    this.initialFolderId,
+    this.initialQuery,
+  });
+
+  final String? initialFolderId;
+  final String? initialQuery;
+
+  @override
+  State<ArchiveShellScreen> createState() => _ArchiveShellScreenState();
+}
+
+class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
+  final _searchCtrl = TextEditingController();
+  Timer? _debounce;
+  String _scope = 'folder'; // folder | archive | all
+  String _mode = 'table'; // table | grid | timeline
+  String? _selectedFolderId;
+  String? _selectedDocId;
+  SmartFolderQuery? _smartFilter;
+  String? _smartName;
+  Map<String, FtsSnippetHit> _snippets = const {};
+  int _ftsGeneration = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedFolderId = widget.initialFolderId;
+    if (widget.initialQuery != null && widget.initialQuery!.trim().isNotEmpty) {
+      _searchCtrl.text = widget.initialQuery!.trim();
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _runFts(widget.initialQuery!.trim()),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged(String value) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 220), () {
+      _runFts(value.trim());
+    });
+    setState(() {});
+  }
+
+  Future<void> _runFts(String query) async {
+    final gen = ++_ftsGeneration;
+    if (query.isEmpty) {
+      if (mounted) setState(() => _snippets = const {});
+      return;
+    }
+    final controller = AppScope.read(context);
+    final hits = await controller.searchSnippets(query);
+    if (!mounted || gen != _ftsGeneration) return;
+    setState(() {
+      _snippets = {for (final h in hits) h.documentId: h};
+    });
+  }
+
+  Set<String> _folderWithDescendants(AppController controller, String? id) {
+    if (id == null) return const {};
+    final out = <String>{id};
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (final f in controller.archiveFolders) {
+        if (f.parentId != null && out.contains(f.parentId) && out.add(f.id)) {
+          changed = true;
+        }
+      }
+    }
+    return out;
+  }
+
+  List<DocumentView> _filterDocs(AppController controller) {
+    final query = _searchCtrl.text.trim().toLowerCase();
+    final tokens = query
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    final folderSet = _scope == 'folder'
+        ? _folderWithDescendants(controller, _selectedFolderId)
+        : const <String>{};
+    final out = <DocumentView>[];
+    for (final v in controller.visibleViews) {
+      if (v.doc.isDeleted != 0) continue;
+      if (_smartFilter != null && !_smartFilter!.matches(v)) continue;
+      if (_smartFilter == null) {
+        if (_scope == 'archive' && !v.isArchived) continue;
+        if (_scope == 'folder' &&
+            _selectedFolderId != null &&
+            !folderSet.contains(v.doc.folderId)) {
+          continue;
+        }
+      }
+      if (tokens.isNotEmpty) {
+        final hay = [
+          v.title,
+          v.doc.docNumber ?? '',
+          v.doc.issuer ?? '',
+          v.doc.ownerName ?? '',
+          v.doc.category ?? '',
+          v.doc.inventoryCode ?? '',
+          v.doc.physicalLocation ?? '',
+          ...v.tags.map((t) => t.name),
+        ].join(' ').toLowerCase();
+        final localMatch = tokens.every(hay.contains);
+        if (!localMatch && !_snippets.containsKey(v.id)) continue;
+      }
+      out.add(v);
+    }
+    out.sort((a, b) {
+      final da = a.doc.issueDate ?? a.doc.createdAt;
+      final db = b.doc.issueDate ?? b.doc.createdAt;
+      return db.compareTo(da);
+    });
+    return out;
+  }
+
+  Future<void> _createFolder(AppController controller) async {
+    final nameCtrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Новая папка архива'),
+        content: TextField(
+          controller: nameCtrl,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: 'Название папки *',
+            helperText: _selectedFolderId == null
+                ? 'Корневой уровень'
+                : 'Внутри: ${controller.archiveFolderPath(_selectedFolderId) ?? ''}',
+          ),
+          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, nameCtrl.text.trim()),
+            child: const Text('Создать'),
+          ),
+        ],
+      ),
+    );
+    nameCtrl.dispose();
+    if (name == null || name.isEmpty) return;
+    try {
+      final folder = await controller.archiveRepo.createFolder(
+        name: name,
+        parentId: _selectedFolderId,
+        workspaceId: await controller.archiveRepo.defaultWorkspaceId(),
+      );
+      await controller.refresh();
+      if (mounted) setState(() => _selectedFolderId = folder.id);
+    } catch (e) {
+      if (mounted) showSnack(context, '$e', error: true);
+    }
+  }
+
+  Future<void> _renameFolder(AppController controller, String id) async {
+    final folder = await controller.archiveRepo.folderById(id);
+    if (folder == null) return;
+    final nameCtrl = TextEditingController(text: folder.name);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Переименовать папку'),
+        content: TextField(
+          controller: nameCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Название'),
+          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, nameCtrl.text.trim()),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+    nameCtrl.dispose();
+    if (name == null || name.isEmpty) return;
+    try {
+      await controller.archiveRepo.updateFolder(id, name: name);
+      await controller.refresh();
+    } catch (e) {
+      if (mounted) showSnack(context, '$e', error: true);
+    }
+  }
+
+  Future<void> _deleteFolder(AppController controller, String id) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Удалить папку?'),
+        content: const Text(
+          'Документы будут перемещены в родительскую папку. Вложенные папки удаляются рекурсивно.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await controller.archiveRepo.deleteFolder(id, recursive: true);
+      await controller.refresh();
+      if (mounted) setState(() => _selectedFolderId = null);
+    } catch (e) {
+      if (mounted) showSnack(context, '$e', error: true);
+    }
+  }
+
+  Future<void> _saveSmartFolder(AppController controller) async {
+    final nameCtrl = TextEditingController(
+      text: _searchCtrl.text.trim().isEmpty
+          ? 'Моя умная папка'
+          : _searchCtrl.text.trim(),
+    );
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Сохранить как умную папку'),
+        content: TextField(
+          controller: nameCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Название умной папки'),
+          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, nameCtrl.text.trim()),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+    nameCtrl.dispose();
+    if (name == null || name.isEmpty) return;
+    try {
+      await controller.archiveRepo.saveSmartFolder(
+        name: name,
+        query: SmartFolderQuery(
+          text: _searchCtrl.text.trim(),
+          archivedOnly: _scope == 'archive',
+          folderId: _scope == 'folder' ? _selectedFolderId : null,
+        ),
+        workspaceId: await controller.archiveRepo.defaultWorkspaceId(),
+      );
+      await controller.refresh();
+    } catch (e) {
+      if (mounted) showSnack(context, '$e', error: true);
+    }
+  }
+
+  Future<void> _moveDoc(
+    AppController controller,
+    String docId,
+    String? folderId,
+  ) async {
+    try {
+      await controller.moveDocumentToFolder(docId, folderId);
+      if (mounted) {
+        showSnack(
+          context,
+          folderId == null
+              ? 'Документ перемещён в корень архива.'
+              : 'Документ перемещён: ${controller.archiveFolderPath(folderId) ?? ''}',
+        );
+      }
+    } catch (e) {
+      if (mounted) showSnack(context, '$e', error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 820) {
+          return ArchiveMobileScreen(
+            initialFolderId: widget.initialFolderId,
+            initialQuery: widget.initialQuery,
+          );
+        }
+        return _buildDesktop(context);
+      },
+    );
+  }
+
+  Widget _buildDesktop(BuildContext context) {
+    final controller = AppScope.of(context);
+    final theme = Theme.of(context);
+    final docs = _filterDocs(controller);
+    DocumentView? selected;
+    if (_selectedDocId != null) {
+      for (final v in controller.visibleViews) {
+        if (v.id == _selectedDocId) {
+          selected = v;
+          break;
+        }
+      }
+    }
+    final counts = <String, int>{};
+    for (final v in controller.visibleViews) {
+      final fid = v.doc.folderId;
+      if (fid != null) counts[fid] = (counts[fid] ?? 0) + 1;
+    }
+    final folderTree = controller.archiveFolders
+        .where(
+          (f) =>
+              f.workspaceId == controller.workspaces.firstOrNull?.id ||
+              controller.workspaces.isEmpty,
+        )
+        .toList();
+    final folders = folderTree.isEmpty ? controller.archiveFolders : folderTree;
+
+    return Column(
+      children: [
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PageHeader(
+                  title: 'Архив документов',
+                  subtitle: 'Иерархия папок, умные подборки, полнотекстовый поиск по OCR и автосортировка',
+                  actions: [
+                    const PcConnectionBadge(),
+                    OutlinedButton.icon(
+                      onPressed: () => showBulkImportDialog(
+                        context,
+                        rootFolderId: _selectedFolderId,
+                      ),
+                      icon: const Icon(
+                        Icons.drive_folder_upload_outlined,
+                        size: 17,
+                      ),
+                      label: const Text('Импорт папки'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => showDryRunSortDialog(context),
+                      icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                      label: const Text('Автосортировка'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => context.go('/archive/routing'),
+                      icon: const Icon(Icons.rule_rounded, size: 17),
+                      label: const Text('Правила'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => showImportPresetsDialog(context),
+                      icon: const Icon(Icons.category_outlined, size: 17),
+                      label: const Text('Пресеты'),
+                    ),
+                    IconButton(
+                      tooltip: 'Поиск дубликатов и пустых карточек',
+                      onPressed: () => context.go('/duplicates'),
+                      icon: const Icon(Icons.file_copy_outlined),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: 282,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Папки',
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Новая папка',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => _createFolder(controller),
+                                  icon: const Icon(
+                                    Icons.create_new_folder_outlined,
+                                    size: 19,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Переименовать выбранную папку',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: _selectedFolderId == null
+                                      ? null
+                                      : () => _renameFolder(
+                                          controller,
+                                          _selectedFolderId!,
+                                        ),
+                                  icon: const Icon(
+                                    Icons.drive_file_rename_outline,
+                                    size: 18,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Удалить выбранную папку',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: _selectedFolderId == null
+                                      ? null
+                                      : () => _deleteFolder(
+                                          controller,
+                                          _selectedFolderId!,
+                                        ),
+                                  icon: const Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 18,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Expanded(
+                              child: SingleChildScrollView(
+                                child: SizedBox(
+                                  height: 320,
+                                  child: FolderTreeWidget(
+                                    folders: folders,
+                                    selectedId: _smartFilter == null
+                                        ? _selectedFolderId
+                                        : null,
+                                    workspaceId:
+                                        controller.workspaces.firstOrNull?.id,
+                                    counts: counts,
+                                    onSelected: (id) => setState(() {
+                                      _selectedFolderId = id;
+                                      _smartFilter = null;
+                                      _smartName = null;
+                                    }),
+                                    onDocumentDropped: (docId, folderId) =>
+                                        _moveDoc(controller, docId, folderId),
+                                    onFolderDropped:
+                                        (folderId, parentId) async {
+                                          try {
+                                            await controller.archiveRepo
+                                                .updateFolder(
+                                                  folderId,
+                                                  parentId: parentId,
+                                                );
+                                            await controller.refresh();
+                                          } catch (e) {
+                                            if (context.mounted) {
+                                              showSnack(
+                                                context,
+                                                '$e',
+                                                error: true,
+                                              );
+                                            }
+                                          }
+                                        },
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const Divider(),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Умные папки',
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Сохранить текущий фильтр как умную папку',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => _saveSmartFolder(controller),
+                                  icon: const Icon(
+                                    Icons.bookmark_add_outlined,
+                                    size: 18,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                _smartChip(
+                                  'Без бумажного оригинала',
+                                  const SmartFolderQuery(
+                                    onlyWithoutPaper: true,
+                                  ),
+                                ),
+                                _smartChip(
+                                  'Закреплённые офлайн',
+                                  const SmartFolderQuery(
+                                    pinnedOfflineOnly: true,
+                                  ),
+                                ),
+                                _smartChip(
+                                  'Неподтверждённые автопереносы',
+                                  const SmartFolderQuery(
+                                    routingUnconfirmed: true,
+                                  ),
+                                ),
+                                _smartChip(
+                                  'К утилизации / пересмотру',
+                                  const SmartFolderQuery(
+                                    retentionDueOnly: true,
+                                  ),
+                                ),
+                                for (final sf in controller.smartFolders)
+                                  InputChip(
+                                    label: Text(
+                                      sf.name,
+                                      style: theme.textTheme.labelSmall,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    avatar: const Icon(
+                                      Icons.auto_awesome_outlined,
+                                      size: 13,
+                                    ),
+                                    selected: _smartName == sf.name,
+                                    onPressed: () => setState(() {
+                                      _smartFilter = SmartFolderQuery.decode(
+                                        sf.filterQueryJson,
+                                      );
+                                      _smartName = sf.name;
+                                    }),
+                                    onDeleted: () async {
+                                      await controller.archiveRepo
+                                          .deleteSmartFolder(sf.id);
+                                      await controller.refresh();
+                                      if (mounted && _smartName == sf.name) {
+                                        setState(() {
+                                          _smartFilter = null;
+                                          _smartName = null;
+                                        });
+                                      }
+                                    },
+                                  ),
+                              ],
+                            ),
+                            if (_smartName != null) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                'Фильтр: $_smartName',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 10),
+                          ],
+                        ),
+                      ),
+                      VerticalDivider(
+                        width: 20,
+                        color: theme.colorScheme.outlineVariant.withValues(
+                          alpha: 0.6,
+                        ),
+                      ),
+                      Expanded(
+                        flex: 3,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            TextField(
+                              key: const Key('archive-search-field'),
+                              controller: _searchCtrl,
+                              onChanged: _onSearchChanged,
+                              decoration: InputDecoration(
+                                hintText: 'Поиск по названию, реквизитам, месту хранения, тегам и OCR-тексту…',
+                                prefixIcon: const Icon(Icons.search_rounded),
+                                suffixIcon: _searchCtrl.text.isEmpty
+                                    ? null
+                                    : IconButton(
+                                        tooltip: 'Очистить',
+                                        onPressed: () {
+                                          _searchCtrl.clear();
+                                          _onSearchChanged('');
+                                        },
+                                        icon: const Icon(Icons.close_rounded),
+                                      ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                ChoiceChip(
+                                  label: const Text(
+                                    'Текущая папка (+ подпапки)',
+                                  ),
+                                  selected: _scope == 'folder',
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (_) =>
+                                      setState(() => _scope = 'folder'),
+                                ),
+                                ChoiceChip(
+                                  label: const Text('Весь Архив'),
+                                  selected: _scope == 'archive',
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (_) =>
+                                      setState(() => _scope = 'archive'),
+                                ),
+                                ChoiceChip(
+                                  label: const Text('Радар + Архив'),
+                                  selected: _scope == 'all',
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (_) =>
+                                      setState(() => _scope = 'all'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Документов: ${docs.length}${_selectedFolderId == null ? '' : ' · ${controller.archiveFolderPath(_selectedFolderId) ?? ''}'}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelMedium
+                                        ?.copyWith(
+                                          color: theme
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                        ),
+                                  ),
+                                ),
+                                SegmentedButton<String>(
+                                  showSelectedIcon: false,
+                                  style: SegmentedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                    ),
+                                  ),
+                                  segments: const [
+                                    ButtonSegment(
+                                      value: 'table',
+                                      icon: Icon(
+                                        Icons.view_list_rounded,
+                                        size: 16,
+                                      ),
+                                      label: Text('Таблица'),
+                                    ),
+                                    ButtonSegment(
+                                      value: 'grid',
+                                      icon: Icon(
+                                        Icons.grid_view_rounded,
+                                        size: 16,
+                                      ),
+                                      label: Text('Плитка'),
+                                    ),
+                                    ButtonSegment(
+                                      value: 'timeline',
+                                      icon: Icon(
+                                        Icons.timeline_rounded,
+                                        size: 16,
+                                      ),
+                                      label: Text('Лента'),
+                                    ),
+                                  ],
+                                  selected: {_mode},
+                                  onSelectionChanged: (s) =>
+                                      setState(() => _mode = s.first),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Expanded(
+                              child: docs.isEmpty
+                                  ? EmptyState(
+                                      icon: Icons.folder_off_outlined,
+                                      title: 'В архиве пока ничего нет',
+                                      message: 'Импортируйте папку с документами или подключите готовые пресеты категорий (ПБ, ТБ, ГО и ЧС, Договоры, Личное).',
+                                      action: FilledButton.icon(
+                                        onPressed: () =>
+                                            showImportPresetsDialog(context),
+                                        icon: const Icon(
+                                          Icons.category_outlined,
+                                          size: 17,
+                                        ),
+                                        label: const Text('Подключить пресеты'),
+                                      ),
+                                    )
+                                  : KeyedSubtree(
+                                      key: Key('archive-mode-$_mode'),
+                                      child: _buildDocsList(
+                                        context,
+                                        controller,
+                                        docs,
+                                      ),
+                                    ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (selected != null) ...[
+                        VerticalDivider(
+                          width: 20,
+                          color: theme.colorScheme.outlineVariant.withValues(
+                            alpha: 0.6,
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: _PreviewPane(
+                            controller: controller,
+                            view: selected,
+                            snippet: _snippets[selected.id]?.snippet,
+                            onClose: () =>
+                                setState(() => _selectedDocId = null),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        ),
+        const BundleTrayBar(),
+      ],
+    );
+  }
+
+  Widget _smartChip(String label, SmartFolderQuery query) {
+    final active = _smartFilter != null && _smartName == label;
+    return ChoiceChip(
+      label: Text(label, style: const TextStyle(fontSize: 11.5)),
+      selected: active,
+      visualDensity: VisualDensity.compact,
+      onSelected: (_) => setState(() {
+        if (active) {
+          _smartFilter = null;
+          _smartName = null;
+        } else {
+          _smartFilter = query;
+          _smartName = label;
+        }
+      }),
+    );
+  }
+
+  Widget _buildDocsList(
+    BuildContext context,
+    AppController controller,
+    List<DocumentView> docs,
+  ) {
+    if (_mode == 'grid') {
+      return GridView.builder(
+        padding: const EdgeInsets.only(bottom: 12),
+        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: 190,
+          childAspectRatio: 0.86,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+        ),
+        itemCount: docs.length,
+        itemBuilder: (context, i) => _gridTile(context, controller, docs[i]),
+      );
+    }
+    if (_mode == 'timeline') {
+      final groups = <String, List<DocumentView>>{};
+      for (final v in docs) {
+        final date =
+            msToDate(v.doc.issueDate) ??
+            msToDate(v.doc.createdAt) ??
+            DateTime.now();
+        final key = '${date.year} · ${_monthRu(date.month)}';
+        groups.putIfAbsent(key, () => []).add(v);
+      }
+      final keys = groups.keys.toList();
+      return ListView.builder(
+        padding: const EdgeInsets.only(bottom: 12),
+        itemCount: keys.length,
+        itemBuilder: (context, i) {
+          final k = keys[i];
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.calendar_month_outlined,
+                      size: 16,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      k,
+                      style: Theme.of(context).textTheme.titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${groups[k]!.length}',
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                  ],
+                ),
+              ),
+              for (final v in groups[k]!) _docRow(context, controller, v),
+              const SizedBox(height: 4),
+            ],
+          );
+        },
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 12),
+      itemCount: docs.length,
+      itemBuilder: (context, i) => _docRow(context, controller, docs[i]),
+    );
+  }
+
+  Widget _docRow(
+    BuildContext context,
+    AppController controller,
+    DocumentView view,
+  ) {
+    final theme = Theme.of(context);
+    final selected = _selectedDocId == view.id;
+    final snippet = _snippets[view.id]?.snippet;
+    final folderPath =
+        controller.archiveFolderPath(view.doc.folderId) ?? 'Без папки';
+    final titleChild = Row(
+      children: [
+        if (view.isArchived)
+          Padding(
+            padding: const EdgeInsets.only(right: 5),
+            child: Icon(
+              Icons.inventory_2_rounded,
+              size: 14,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        Expanded(
+          child: Text(
+            view.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    );
+    return Draggable<ArchiveDocumentDragData>(
+      data: ArchiveDocumentDragData(documentId: view.id, title: view.title),
+      feedback: Material(
+        elevation: 4,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Text(view.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      ),
+      childWhenDragging: Opacity(
+        opacity: 0.4,
+        child: _rowCard(
+          context,
+          view,
+          selected,
+          titleChild,
+          folderPath,
+          snippet,
+          theme,
+        ),
+      ),
+      child: _rowCard(
+        context,
+        view,
+        selected,
+        titleChild,
+        folderPath,
+        snippet,
+        theme,
+      ),
+    );
+  }
+
+  Widget _rowCard(
+    BuildContext context,
+    DocumentView view,
+    bool selected,
+    Widget titleChild,
+    String folderPath,
+    String? snippet,
+    ThemeData theme,
+  ) {
+    return Card(
+      elevation: 0,
+      margin: const EdgeInsets.only(bottom: 6),
+      color: selected
+          ? theme.colorScheme.primaryContainer.withValues(alpha: 0.45)
+          : theme.colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(
+          color: selected
+              ? theme.colorScheme.primary
+              : theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () {
+          setState(() => _selectedDocId = view.id);
+          final primary = view.attachments
+              .where((a) => a.isDeleted == 0)
+              .firstOrNull;
+          if (primary != null && (primary.thumbBlobUuid ?? '').isEmpty) {
+            unawaited(
+              AppScope.read(context).ensureAttachmentThumbnail(primary.id),
+            );
+          }
+        },
+        onLongPress: () {
+          final controller = AppScope.read(context);
+          controller.toggleBundleTray(view.id);
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: titleChild),
+                  const SizedBox(width: 6),
+                  if (view.doc.routingConfirmed == 0)
+                    Tooltip(
+                      message: 'Автоперенос не подтверждён',
+                      child: Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 15,
+                        color: theme.colorScheme.tertiary,
+                      ),
+                    ),
+                  if (view.doc.isLocked == 1)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: Icon(
+                        Icons.lock_rounded,
+                        size: 14,
+                        color: theme.colorScheme.error,
+                      ),
+                    ),
+                  if (view.isPinnedOffline == 1)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: Icon(
+                        Icons.push_pin_rounded,
+                        size: 14,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                  const SizedBox(width: 4),
+                  StatusPill(status: view.status, compact: true),
+                  IconButton(
+                    tooltip: 'В сборку пакета',
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 17,
+                    onPressed: () =>
+                        AppScope.read(context).toggleBundleTray(view.id),
+                    icon: Icon(
+                      AppScope.of(context).bundleTrayIds.contains(view.id)
+                          ? Icons.bookmark_added_rounded
+                          : Icons.bookmark_add_outlined,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Row(
+                children: [
+                  Icon(
+                    Icons.folder_outlined,
+                    size: 13,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      folderPath,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  if ((view.doc.inventoryCode ?? '').isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      view.doc.inventoryCode!,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              if (snippet != null && snippet.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                SnippetHighlight(snippet: snippet, maxLines: 2),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _gridTile(
+    BuildContext context,
+    AppController controller,
+    DocumentView view,
+  ) {
+    final theme = Theme.of(context);
+    final primary = view.attachments.where((a) => a.isDeleted == 0).firstOrNull;
+    final selected = _selectedDocId == view.id;
+    return Draggable<ArchiveDocumentDragData>(
+      data: ArchiveDocumentDragData(documentId: view.id, title: view.title),
+      feedback: Material(
+        elevation: 4,
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Text(view.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      ),
+      child: Card(
+        elevation: 0,
+        color: selected
+            ? theme.colorScheme.primaryContainer.withValues(alpha: 0.5)
+            : theme.colorScheme.surfaceContainerLow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: selected
+                ? theme.colorScheme.primary
+                : theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+          ),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => setState(() => _selectedDocId = view.id),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      color: theme.colorScheme.surfaceContainerHighest,
+                      alignment: Alignment.center,
+                      child: primary == null
+                          ? Icon(
+                              Icons.description_outlined,
+                              size: 38,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            )
+                          : _ThumbView(
+                              controller: controller,
+                              attachment: primary,
+                            ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  view.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        (view.doc.issueDate != null
+                            ? formatDate(msToDate(view.doc.issueDate)!)
+                            : formatDate(
+                                msToDate(view.doc.createdAt) ?? DateTime.now(),
+                              )),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall,
+                      ),
+                    ),
+                    if ((view.doc.inventoryCode ?? '').isNotEmpty)
+                      Text(
+                        view.doc.inventoryCode!,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String _monthRu(int month) => const [
+    'январь',
+    'февраль',
+    'март',
+    'апрель',
+    'май',
+    'июнь',
+    'июль',
+    'август',
+    'сентябрь',
+    'октябрь',
+    'ноябрь',
+    'декабрь',
+  ][(month - 1).clamp(0, 11)];
+}
+
+/// Renders FTS5 snippet markers `[[...]]` with primary highlight.
+class SnippetHighlight extends StatelessWidget {
+  const SnippetHighlight({
+    super.key,
+    required this.snippet,
+    this.maxLines = 2,
+    this.style,
+  });
+
+  final String snippet;
+  final int maxLines;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final base =
+        style ??
+        theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        );
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    while (cursor < snippet.length) {
+      final start = snippet.indexOf('[[', cursor);
+      if (start < 0) {
+        spans.add(TextSpan(text: snippet.substring(cursor)));
+        break;
+      }
+      if (start > cursor) {
+        spans.add(TextSpan(text: snippet.substring(cursor, start)));
+      }
+      final end = snippet.indexOf(']]', start + 2);
+      if (end < 0) {
+        spans.add(TextSpan(text: snippet.substring(start)));
+        break;
+      }
+      spans.add(
+        TextSpan(
+          text: snippet.substring(start + 2, end),
+          style: base?.copyWith(
+            color: theme.colorScheme.primary,
+            fontWeight: FontWeight.w800,
+            backgroundColor: theme.colorScheme.primary.withValues(alpha: 0.12),
+          ),
+        ),
+      );
+      cursor = end + 2;
+    }
+    return Text.rich(
+      TextSpan(style: base, children: spans),
+      maxLines: maxLines,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+}
+
+class _ThumbView extends StatelessWidget {
+  const _ThumbView({required this.controller, required this.attachment});
+  final AppController controller;
+  final Attachment attachment;
+
+  @override
+  Widget build(BuildContext context) {
+    final thumb = attachment.thumbBlobUuid;
+    if (thumb == null ||
+        thumb.isEmpty ||
+        !controller.repo.blobs.exists(thumb)) {
+      return Icon(
+        Icons.description_outlined,
+        size: 38,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      );
+    }
+    return FutureBuilder<Uint8List>(
+      future: controller.repo.blobs.decryptBytes(thumb, controller.repo.dek),
+      builder: (context, snap) {
+        final bytes = snap.data;
+        if (bytes == null || bytes.isEmpty) {
+          return Icon(
+            Icons.description_outlined,
+            size: 38,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          );
+        }
+        return Image.memory(
+          bytes,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (_, _, _) =>
+              const Icon(Icons.image_not_supported_outlined),
+        );
+      },
+    );
+  }
+}
+
+class _PreviewPane extends StatelessWidget {
+  const _PreviewPane({
+    required this.controller,
+    required this.view,
+    required this.snippet,
+    required this.onClose,
+  });
+
+  final AppController controller;
+  final DocumentView view;
+  final String? snippet;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final primary = view.attachments.where((a) => a.isDeleted == 0).firstOrNull;
+    final folder = controller.archiveFolderPath(view.doc.folderId);
+    return ListView(
+      padding: const EdgeInsets.only(top: 4, bottom: 12),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Предпросмотр',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Закрыть предпросмотр',
+              visualDensity: VisualDensity.compact,
+              onPressed: onClose,
+              icon: const Icon(Icons.close_rounded, size: 18),
+            ),
+          ],
+        ),
+        Container(
+          height: 220,
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          clipBehavior: Clip.antiAlias,
+          alignment: Alignment.center,
+          child: primary == null
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.description_outlined,
+                      size: 44,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: 6),
+                    Text('Нет вложений', style: theme.textTheme.labelSmall),
+                  ],
+                )
+              : _ThumbView(controller: controller, attachment: primary),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          view.title,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            StatusPill(status: view.status, compact: true),
+            if (view.isArchived)
+              const Chip(
+                label: Text('Архив'),
+                visualDensity: VisualDensity.compact,
+              ),
+            if (view.doc.isLocked == 1)
+              Chip(
+                avatar: Icon(
+                  Icons.lock_rounded,
+                  size: 14,
+                  color: theme.colorScheme.error,
+                ),
+                label: const Text('Legal Hold'),
+                visualDensity: VisualDensity.compact,
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (folder != null) InfoRow(label: 'Папка', value: folder),
+        if ((view.doc.issuer ?? '').isNotEmpty)
+          InfoRow(label: 'Отправитель', value: view.doc.issuer!),
+        if ((view.doc.docNumber ?? '').isNotEmpty)
+          InfoRow(label: 'Номер', value: view.doc.docNumber!),
+        if ((view.doc.inventoryCode ?? '').isNotEmpty)
+          InfoRow(label: 'Инв. код', value: view.doc.inventoryCode!),
+        if ((view.doc.physicalLocation ?? '').isNotEmpty)
+          InfoRow(label: 'Место хранения', value: view.doc.physicalLocation!),
+        if (primary != null)
+          InfoRow(
+            label: 'Вложение',
+            value:
+                '${primary.originalFilename} · ${(primary.sizeBytes / 1024).toStringAsFixed(0)} КБ',
+          ),
+        if (snippet != null && snippet!.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Фрагмент OCR',
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 4),
+          SnippetHighlight(snippet: snippet!, maxLines: 8),
+        ],
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            FilledButton.icon(
+              onPressed: () => context.go('/doc/${view.id}'),
+              icon: const Icon(Icons.open_in_new_rounded, size: 16),
+              label: const Text('Открыть'),
+            ),
+            if (!view.isArchived)
+              OutlinedButton.icon(
+                onPressed: controller.busy
+                    ? null
+                    : () async {
+                        await controller.archiveDocumentToFolder(
+                          view.id,
+                          folderId: view.doc.folderId,
+                        );
+                      },
+                icon: const Icon(Icons.inventory_2_outlined, size: 16),
+                label: const Text('В архив'),
+              )
+            else
+              OutlinedButton.icon(
+                onPressed: controller.busy
+                    ? null
+                    : () => controller.unarchiveDocument(view.id),
+                icon: const Icon(Icons.unarchive_outlined, size: 16),
+                label: const Text('Разархивировать'),
+              ),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final folderId = await showArchiveFolderPicker(
+                  context,
+                  controller.archiveFolders,
+                  selectedId: view.doc.folderId,
+                  workspaceId: view.doc.workspaceId,
+                  title: 'Переместить документ',
+                );
+                if (folderId == null) return;
+                await controller.moveDocumentToFolder(view.id, folderId);
+              },
+              icon: const Icon(Icons.drive_file_move_outlined, size: 16),
+              label: const Text('Переместить'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final pinned = view.doc.isPinnedOffline != 1;
+                await controller.setDocumentPinnedOffline(view.id, pinned);
+              },
+              icon: Icon(
+                view.doc.isPinnedOffline == 1
+                    ? Icons.push_pin_rounded
+                    : Icons.push_pin_outlined,
+                size: 16,
+              ),
+              label: Text(
+                view.doc.isPinnedOffline == 1
+                    ? 'Открепить'
+                    : 'Закрепить офлайн',
+              ),
+            ),
+            if (primary != null)
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          OnDemandPdfViewerScreen(attachmentId: primary.id),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.visibility_outlined, size: 16),
+                label: const Text('Просмотр'),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Convenience helper for decoding JSON custom fields (used in tests).
+Map<String, dynamic> decodeArchiveJson(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return const {};
+  try {
+    final v = jsonDecode(raw);
+    return v is Map ? v.cast<String, dynamic>() : const {};
+  } catch (_) {
+    return const {};
+  }
+}

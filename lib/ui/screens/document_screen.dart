@@ -16,6 +16,8 @@ import '../../core/utils/clipboard_guard.dart';
 import '../../core/utils/dr_date.dart';
 import '../../data/document_repository.dart';
 import '../../data/models.dart';
+import '../../features/archive/presentation/widgets/physical_location_card.dart';
+import '../../features/archive/presentation/widgets/routing_suggestion_bar.dart';
 import '../widgets/common.dart';
 import '../widgets/document_card_editor.dart';
 import '../widgets/document_files.dart';
@@ -627,9 +629,17 @@ class _DocumentScreenState extends State<DocumentScreen> {
         : (tabIndex == 1 ? 1 : (showItems && tabIndex == 2 ? 2 : 3));
     final isPinned = controller.isDocumentPinned(view.id);
     final Widget body = switch (tabKind) {
-      0 => DocumentCardEditor(
-        view: view,
-        onSaved: () => setState(() => _tab = 0),
+      0 => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RoutingSuggestionBar(view: view),
+          PhysicalLocationCard(view: view),
+          const SizedBox(height: 12),
+          DocumentCardEditor(
+            view: view,
+            onSaved: () => setState(() => _tab = 0),
+          ),
+        ],
       ),
       1 => DocumentFilesTab(
         view: view,
@@ -798,6 +808,29 @@ class _DocumentScreenState extends State<DocumentScreen> {
                           ),
                           icon: const Icon(Icons.qr_code_2_rounded, size: 18),
                           label: const Text('QR-этикетка'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: _busy
+                              ? null
+                              : () async {
+                                  if (view.isArchived) {
+                                    await controller.unarchiveDocument(view.id);
+                                  } else {
+                                    await controller.archiveDocumentToFolder(
+                                      view.id,
+                                      folderId: view.doc.folderId,
+                                    );
+                                  }
+                                },
+                          icon: Icon(
+                            view.isArchived
+                                ? Icons.unarchive_outlined
+                                : Icons.inventory_2_outlined,
+                            size: 18,
+                          ),
+                          label: Text(
+                            view.isArchived ? 'Разархивировать' : 'В архив',
+                          ),
                         ),
                         if (view.doc.docType == 'correspondence' &&
                             view.status != TrafficStatus.done)

@@ -24,7 +24,112 @@ class Workspaces extends Table {
   Set<Column> get primaryKey => {id};
 }
 
-@DataClassName('Document')
+/// Hierarchical archive folders (Archive module, schema v3).
+@DataClassName('ArchiveFolder')
+class ArchiveFolders extends Table {
+  @override
+  String get tableName => 'archive_folders';
+  TextColumn get id => text()();
+  TextColumn get workspaceId => text().references(Workspaces, #id)();
+  TextColumn get parentId =>
+      text().nullable().references(ArchiveFolders, #id)();
+  TextColumn get name => text()();
+  TextColumn get description => text().nullable()();
+  TextColumn get icon => text().nullable()();
+  TextColumn get colorHex => text().nullable()();
+  IntColumn get isPinnedOffline => integer().withDefault(const Constant(0))();
+  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
+  IntColumn get isDeleted => integer().withDefault(const Constant(0))();
+  TextColumn get hlcUpdatedAt => text()();
+  TextColumn get originDeviceId => text()();
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Virtual filter folders that evaluate their saved JSON query dynamically.
+@DataClassName('SmartFolder')
+class SmartFolders extends Table {
+  @override
+  String get tableName => 'smart_folders';
+  TextColumn get id => text()();
+  TextColumn get workspaceId => text().references(Workspaces, #id)();
+  TextColumn get name => text()();
+  TextColumn get icon => text().nullable()();
+  TextColumn get colorHex => text().nullable()();
+  TextColumn get filterQueryJson => text()();
+  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
+  IntColumn get isDeleted => integer().withDefault(const Constant(0))();
+  TextColumn get hlcUpdatedAt => text()();
+  TextColumn get originDeviceId => text()();
+  IntColumn get updatedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Level 1 auto-routing rules (priority ASC, conditions/actions JSON).
+@DataClassName('RoutingRule')
+class RoutingRules extends Table {
+  @override
+  String get tableName => 'routing_rules';
+  TextColumn get id => text()();
+  TextColumn get workspaceId => text().references(Workspaces, #id)();
+  TextColumn get name => text()();
+  IntColumn get priority => integer().withDefault(const Constant(100))();
+  IntColumn get isEnabled => integer().withDefault(const Constant(1))();
+  TextColumn get conditionsJson => text()();
+  TextColumn get targetFolderId =>
+      text().nullable().references(ArchiveFolders, #id)();
+  TextColumn get targetPathTemplate => text().nullable()();
+  TextColumn get actionsJson => text().nullable()();
+  RealColumn get minConfidence => real().withDefault(const Constant(0.8))();
+  IntColumn get isDeleted => integer().withDefault(const Constant(0))();
+  TextColumn get hlcUpdatedAt => text()();
+  TextColumn get originDeviceId => text()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Level 2/3 folder keyword weights and incremental on-device learning.
+@DataClassName('FolderClassifierTerm')
+class FolderClassifierTerms extends Table {
+  @override
+  String get tableName => 'folder_classifier_terms';
+  TextColumn get folderId =>
+      text().references(ArchiveFolders, #id, onDelete: KeyAction.cascade)();
+  TextColumn get term => text()();
+  RealColumn get manualWeight => real().withDefault(const Constant(0))();
+  IntColumn get learnedCount => integer().withDefault(const Constant(0))();
+  IntColumn get updatedAt => integer()();
+  IntColumn get isDeleted => integer().withDefault(const Constant(0))();
+  TextColumn get hlcUpdatedAt => text().withDefault(const Constant(''))();
+  TextColumn get originDeviceId => text().withDefault(const Constant(''))();
+
+  @override
+  Set<Column> get primaryKey => {folderId, term};
+}
+
+/// Batch sorting journal used for instant Batch Undo.
+@DataClassName('RoutingBatch')
+class RoutingBatches extends Table {
+  @override
+  String get tableName => 'routing_batches';
+  TextColumn get id => text()();
+  TextColumn get description => text()();
+  TextColumn get movesJson => text()();
+  IntColumn get isReverted => integer().withDefault(const Constant(0))();
+  IntColumn get isDeleted => integer().withDefault(const Constant(0))();
+  IntColumn get createdAt => integer()();
+  TextColumn get hlcUpdatedAt => text()();
+  TextColumn get originDeviceId => text()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 class Documents extends Table {
   @override
   String get tableName => 'documents';
@@ -41,22 +146,38 @@ class Documents extends Table {
   IntColumn get dueDate => integer().nullable()();
   IntColumn get leadTimeDays => integer().withDefault(const Constant(0))();
   IntColumn get isPerpetual => integer().withDefault(const Constant(0))();
-  TextColumn get deadlineMode => text().withDefault(const Constant('calendar'))();
+  TextColumn get deadlineMode =>
+      text().withDefault(const Constant('calendar'))();
   IntColumn get workdaysCount => integer().nullable()();
-  TextColumn get bufferDaysJson => text().withDefault(const Constant('[60,30,7,1]'))();
+  TextColumn get bufferDaysJson =>
+      text().withDefault(const Constant('[60,30,7,1]'))();
   TextColumn get statusOverride => text().nullable()();
   TextColumn get recurrenceRule => text().nullable()();
   TextColumn get parentVersionId => text().nullable()();
   RealColumn get estimatedCost => real().nullable()();
   TextColumn get currency => text().withDefault(const Constant('RUB'))();
   TextColumn get physicalLocation => text().nullable()();
-  TextColumn get custodyStatus => text().withDefault(const Constant('in_storage'))();
+  TextColumn get custodyStatus =>
+      text().withDefault(const Constant('in_storage'))();
   TextColumn get custodyHolder => text().nullable()();
   IntColumn get custodyGivenAt => integer().nullable()();
   IntColumn get custodyReturnDue => integer().nullable()();
   TextColumn get customFieldsJson => text().withDefault(const Constant('{}'))();
   TextColumn get notes => text().nullable()();
   IntColumn get isInbox => integer().withDefault(const Constant(0))();
+  TextColumn get folderId =>
+      text().nullable().references(ArchiveFolders, #id)();
+  IntColumn get isArchived => integer().withDefault(const Constant(0))();
+  IntColumn get archivedAt => integer().nullable()();
+  TextColumn get physicalStatus =>
+      text().withDefault(const Constant('unknown'))();
+  TextColumn get inventoryCode => text().nullable()();
+  IntColumn get retentionUntil => integer().nullable()();
+  IntColumn get isLocked => integer().withDefault(const Constant(0))();
+  IntColumn get isPinnedOffline => integer().withDefault(const Constant(0))();
+  TextColumn get autoRoutedRuleId => text().nullable()();
+  RealColumn get routingConfidence => real().nullable()();
+  IntColumn get routingConfirmed => integer().withDefault(const Constant(1))();
   IntColumn get isDeleted => integer().withDefault(const Constant(0))();
   IntColumn get deletedAt => integer().nullable()();
   TextColumn get hlcUpdatedAt => text()();
@@ -101,7 +222,8 @@ class Attachments extends Table {
   String get tableName => 'attachments';
   TextColumn get id => text()();
   TextColumn get documentId => text().references(Documents, #id)();
-  TextColumn get actionItemId => text().nullable().references(ActionItems, #id)();
+  TextColumn get actionItemId =>
+      text().nullable().references(ActionItems, #id)();
   TextColumn get role => text().withDefault(const Constant('primary'))();
   TextColumn get originalFilename => text()();
   TextColumn get mimeType => text()();
@@ -109,9 +231,14 @@ class Attachments extends Table {
   IntColumn get pageCount => integer().withDefault(const Constant(1))();
   TextColumn get blobUuid => text()();
   TextColumn get thumbBlobUuid => text().nullable()();
+  TextColumn get thumbNonceB64 => text().nullable()();
   TextColumn get nonceB64 => text()();
   TextColumn get sha256Hash => text()();
-  TextColumn get localState => text().withDefault(const Constant('available'))();
+  TextColumn get localState =>
+      text().withDefault(const Constant('available'))();
+  IntColumn get isCachedLocally => integer().withDefault(const Constant(1))();
+  IntColumn get syncedToPrimary => integer().withDefault(const Constant(0))();
+  IntColumn get lastAccessedAt => integer().nullable()();
   TextColumn get ocrStatus => text().withDefault(const Constant('pending'))();
   IntColumn get ocrQualityScore => integer().nullable()();
   BlobColumn get ocrTextGz => blob().nullable()();
@@ -199,7 +326,8 @@ class DossierRequirements extends Table {
   TextColumn get id => text()();
   TextColumn get dossierId => text().references(Dossiers, #id)();
   TextColumn get title => text()();
-  TextColumn get linkedDocumentId => text().nullable().references(Documents, #id)();
+  TextColumn get linkedDocumentId =>
+      text().nullable().references(Documents, #id)();
   TextColumn get autoMatchRuleJson => text().nullable()();
   IntColumn get isMandatory => integer().withDefault(const Constant(1))();
   IntColumn get sortOrder => integer().withDefault(const Constant(0))();
@@ -260,6 +388,12 @@ class PairedDevices extends Table {
   TextColumn get lastPushedHlc => text().nullable()();
   IntColumn get lastSyncAt => integer().nullable()();
   IntColumn get isRevoked => integer().withDefault(const Constant(0))();
+  TextColumn get deviceRole =>
+      text().withDefault(const Constant('primary_vault'))();
+  TextColumn get vpnHost => text().nullable()();
+  IntColumn get vpnPort => integer().withDefault(const Constant(47821))();
+  IntColumn get fallbackMirrorEnabled =>
+      integer().withDefault(const Constant(0))();
   IntColumn get createdAt => integer()();
 
   @override

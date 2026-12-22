@@ -711,6 +711,781 @@ class WorkspacesCompanion extends UpdateCompanion<Workspace> {
   }
 }
 
+class $ArchiveFoldersTable extends ArchiveFolders
+    with TableInfo<$ArchiveFoldersTable, ArchiveFolder> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ArchiveFoldersTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _workspaceIdMeta = const VerificationMeta(
+    'workspaceId',
+  );
+  @override
+  late final GeneratedColumn<String> workspaceId = GeneratedColumn<String>(
+    'workspace_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES workspaces (id)',
+    ),
+  );
+  static const VerificationMeta _parentIdMeta = const VerificationMeta(
+    'parentId',
+  );
+  @override
+  late final GeneratedColumn<String> parentId = GeneratedColumn<String>(
+    'parent_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES archive_folders (id)',
+    ),
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _descriptionMeta = const VerificationMeta(
+    'description',
+  );
+  @override
+  late final GeneratedColumn<String> description = GeneratedColumn<String>(
+    'description',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _iconMeta = const VerificationMeta('icon');
+  @override
+  late final GeneratedColumn<String> icon = GeneratedColumn<String>(
+    'icon',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _colorHexMeta = const VerificationMeta(
+    'colorHex',
+  );
+  @override
+  late final GeneratedColumn<String> colorHex = GeneratedColumn<String>(
+    'color_hex',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _isPinnedOfflineMeta = const VerificationMeta(
+    'isPinnedOffline',
+  );
+  @override
+  late final GeneratedColumn<int> isPinnedOffline = GeneratedColumn<int>(
+    'is_pinned_offline',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _sortOrderMeta = const VerificationMeta(
+    'sortOrder',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
+    'sort_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _isDeletedMeta = const VerificationMeta(
+    'isDeleted',
+  );
+  @override
+  late final GeneratedColumn<int> isDeleted = GeneratedColumn<int>(
+    'is_deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _hlcUpdatedAtMeta = const VerificationMeta(
+    'hlcUpdatedAt',
+  );
+  @override
+  late final GeneratedColumn<String> hlcUpdatedAt = GeneratedColumn<String>(
+    'hlc_updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _originDeviceIdMeta = const VerificationMeta(
+    'originDeviceId',
+  );
+  @override
+  late final GeneratedColumn<String> originDeviceId = GeneratedColumn<String>(
+    'origin_device_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    workspaceId,
+    parentId,
+    name,
+    description,
+    icon,
+    colorHex,
+    isPinnedOffline,
+    sortOrder,
+    isDeleted,
+    hlcUpdatedAt,
+    originDeviceId,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'archive_folders';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ArchiveFolder> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('workspace_id')) {
+      context.handle(
+        _workspaceIdMeta,
+        workspaceId.isAcceptableOrUnknown(
+          data['workspace_id']!,
+          _workspaceIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_workspaceIdMeta);
+    }
+    if (data.containsKey('parent_id')) {
+      context.handle(
+        _parentIdMeta,
+        parentId.isAcceptableOrUnknown(data['parent_id']!, _parentIdMeta),
+      );
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('description')) {
+      context.handle(
+        _descriptionMeta,
+        description.isAcceptableOrUnknown(
+          data['description']!,
+          _descriptionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('icon')) {
+      context.handle(
+        _iconMeta,
+        icon.isAcceptableOrUnknown(data['icon']!, _iconMeta),
+      );
+    }
+    if (data.containsKey('color_hex')) {
+      context.handle(
+        _colorHexMeta,
+        colorHex.isAcceptableOrUnknown(data['color_hex']!, _colorHexMeta),
+      );
+    }
+    if (data.containsKey('is_pinned_offline')) {
+      context.handle(
+        _isPinnedOfflineMeta,
+        isPinnedOffline.isAcceptableOrUnknown(
+          data['is_pinned_offline']!,
+          _isPinnedOfflineMeta,
+        ),
+      );
+    }
+    if (data.containsKey('sort_order')) {
+      context.handle(
+        _sortOrderMeta,
+        sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta),
+      );
+    }
+    if (data.containsKey('is_deleted')) {
+      context.handle(
+        _isDeletedMeta,
+        isDeleted.isAcceptableOrUnknown(data['is_deleted']!, _isDeletedMeta),
+      );
+    }
+    if (data.containsKey('hlc_updated_at')) {
+      context.handle(
+        _hlcUpdatedAtMeta,
+        hlcUpdatedAt.isAcceptableOrUnknown(
+          data['hlc_updated_at']!,
+          _hlcUpdatedAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_hlcUpdatedAtMeta);
+    }
+    if (data.containsKey('origin_device_id')) {
+      context.handle(
+        _originDeviceIdMeta,
+        originDeviceId.isAcceptableOrUnknown(
+          data['origin_device_id']!,
+          _originDeviceIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_originDeviceIdMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ArchiveFolder map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ArchiveFolder(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      workspaceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}workspace_id'],
+      )!,
+      parentId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}parent_id'],
+      ),
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      description: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}description'],
+      ),
+      icon: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}icon'],
+      ),
+      colorHex: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}color_hex'],
+      ),
+      isPinnedOffline: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_pinned_offline'],
+      )!,
+      sortOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order'],
+      )!,
+      isDeleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_deleted'],
+      )!,
+      hlcUpdatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}hlc_updated_at'],
+      )!,
+      originDeviceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin_device_id'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ArchiveFoldersTable createAlias(String alias) {
+    return $ArchiveFoldersTable(attachedDatabase, alias);
+  }
+}
+
+class ArchiveFolder extends DataClass implements Insertable<ArchiveFolder> {
+  final String id;
+  final String workspaceId;
+  final String? parentId;
+  final String name;
+  final String? description;
+  final String? icon;
+  final String? colorHex;
+  final int isPinnedOffline;
+  final int sortOrder;
+  final int isDeleted;
+  final String hlcUpdatedAt;
+  final String originDeviceId;
+  final int createdAt;
+  const ArchiveFolder({
+    required this.id,
+    required this.workspaceId,
+    this.parentId,
+    required this.name,
+    this.description,
+    this.icon,
+    this.colorHex,
+    required this.isPinnedOffline,
+    required this.sortOrder,
+    required this.isDeleted,
+    required this.hlcUpdatedAt,
+    required this.originDeviceId,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['workspace_id'] = Variable<String>(workspaceId);
+    if (!nullToAbsent || parentId != null) {
+      map['parent_id'] = Variable<String>(parentId);
+    }
+    map['name'] = Variable<String>(name);
+    if (!nullToAbsent || description != null) {
+      map['description'] = Variable<String>(description);
+    }
+    if (!nullToAbsent || icon != null) {
+      map['icon'] = Variable<String>(icon);
+    }
+    if (!nullToAbsent || colorHex != null) {
+      map['color_hex'] = Variable<String>(colorHex);
+    }
+    map['is_pinned_offline'] = Variable<int>(isPinnedOffline);
+    map['sort_order'] = Variable<int>(sortOrder);
+    map['is_deleted'] = Variable<int>(isDeleted);
+    map['hlc_updated_at'] = Variable<String>(hlcUpdatedAt);
+    map['origin_device_id'] = Variable<String>(originDeviceId);
+    map['created_at'] = Variable<int>(createdAt);
+    return map;
+  }
+
+  ArchiveFoldersCompanion toCompanion(bool nullToAbsent) {
+    return ArchiveFoldersCompanion(
+      id: Value(id),
+      workspaceId: Value(workspaceId),
+      parentId: parentId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(parentId),
+      name: Value(name),
+      description: description == null && nullToAbsent
+          ? const Value.absent()
+          : Value(description),
+      icon: icon == null && nullToAbsent ? const Value.absent() : Value(icon),
+      colorHex: colorHex == null && nullToAbsent
+          ? const Value.absent()
+          : Value(colorHex),
+      isPinnedOffline: Value(isPinnedOffline),
+      sortOrder: Value(sortOrder),
+      isDeleted: Value(isDeleted),
+      hlcUpdatedAt: Value(hlcUpdatedAt),
+      originDeviceId: Value(originDeviceId),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory ArchiveFolder.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ArchiveFolder(
+      id: serializer.fromJson<String>(json['id']),
+      workspaceId: serializer.fromJson<String>(json['workspaceId']),
+      parentId: serializer.fromJson<String?>(json['parentId']),
+      name: serializer.fromJson<String>(json['name']),
+      description: serializer.fromJson<String?>(json['description']),
+      icon: serializer.fromJson<String?>(json['icon']),
+      colorHex: serializer.fromJson<String?>(json['colorHex']),
+      isPinnedOffline: serializer.fromJson<int>(json['isPinnedOffline']),
+      sortOrder: serializer.fromJson<int>(json['sortOrder']),
+      isDeleted: serializer.fromJson<int>(json['isDeleted']),
+      hlcUpdatedAt: serializer.fromJson<String>(json['hlcUpdatedAt']),
+      originDeviceId: serializer.fromJson<String>(json['originDeviceId']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'workspaceId': serializer.toJson<String>(workspaceId),
+      'parentId': serializer.toJson<String?>(parentId),
+      'name': serializer.toJson<String>(name),
+      'description': serializer.toJson<String?>(description),
+      'icon': serializer.toJson<String?>(icon),
+      'colorHex': serializer.toJson<String?>(colorHex),
+      'isPinnedOffline': serializer.toJson<int>(isPinnedOffline),
+      'sortOrder': serializer.toJson<int>(sortOrder),
+      'isDeleted': serializer.toJson<int>(isDeleted),
+      'hlcUpdatedAt': serializer.toJson<String>(hlcUpdatedAt),
+      'originDeviceId': serializer.toJson<String>(originDeviceId),
+      'createdAt': serializer.toJson<int>(createdAt),
+    };
+  }
+
+  ArchiveFolder copyWith({
+    String? id,
+    String? workspaceId,
+    Value<String?> parentId = const Value.absent(),
+    String? name,
+    Value<String?> description = const Value.absent(),
+    Value<String?> icon = const Value.absent(),
+    Value<String?> colorHex = const Value.absent(),
+    int? isPinnedOffline,
+    int? sortOrder,
+    int? isDeleted,
+    String? hlcUpdatedAt,
+    String? originDeviceId,
+    int? createdAt,
+  }) => ArchiveFolder(
+    id: id ?? this.id,
+    workspaceId: workspaceId ?? this.workspaceId,
+    parentId: parentId.present ? parentId.value : this.parentId,
+    name: name ?? this.name,
+    description: description.present ? description.value : this.description,
+    icon: icon.present ? icon.value : this.icon,
+    colorHex: colorHex.present ? colorHex.value : this.colorHex,
+    isPinnedOffline: isPinnedOffline ?? this.isPinnedOffline,
+    sortOrder: sortOrder ?? this.sortOrder,
+    isDeleted: isDeleted ?? this.isDeleted,
+    hlcUpdatedAt: hlcUpdatedAt ?? this.hlcUpdatedAt,
+    originDeviceId: originDeviceId ?? this.originDeviceId,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  ArchiveFolder copyWithCompanion(ArchiveFoldersCompanion data) {
+    return ArchiveFolder(
+      id: data.id.present ? data.id.value : this.id,
+      workspaceId: data.workspaceId.present
+          ? data.workspaceId.value
+          : this.workspaceId,
+      parentId: data.parentId.present ? data.parentId.value : this.parentId,
+      name: data.name.present ? data.name.value : this.name,
+      description: data.description.present
+          ? data.description.value
+          : this.description,
+      icon: data.icon.present ? data.icon.value : this.icon,
+      colorHex: data.colorHex.present ? data.colorHex.value : this.colorHex,
+      isPinnedOffline: data.isPinnedOffline.present
+          ? data.isPinnedOffline.value
+          : this.isPinnedOffline,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
+      isDeleted: data.isDeleted.present ? data.isDeleted.value : this.isDeleted,
+      hlcUpdatedAt: data.hlcUpdatedAt.present
+          ? data.hlcUpdatedAt.value
+          : this.hlcUpdatedAt,
+      originDeviceId: data.originDeviceId.present
+          ? data.originDeviceId.value
+          : this.originDeviceId,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ArchiveFolder(')
+          ..write('id: $id, ')
+          ..write('workspaceId: $workspaceId, ')
+          ..write('parentId: $parentId, ')
+          ..write('name: $name, ')
+          ..write('description: $description, ')
+          ..write('icon: $icon, ')
+          ..write('colorHex: $colorHex, ')
+          ..write('isPinnedOffline: $isPinnedOffline, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('isDeleted: $isDeleted, ')
+          ..write('hlcUpdatedAt: $hlcUpdatedAt, ')
+          ..write('originDeviceId: $originDeviceId, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    workspaceId,
+    parentId,
+    name,
+    description,
+    icon,
+    colorHex,
+    isPinnedOffline,
+    sortOrder,
+    isDeleted,
+    hlcUpdatedAt,
+    originDeviceId,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ArchiveFolder &&
+          other.id == this.id &&
+          other.workspaceId == this.workspaceId &&
+          other.parentId == this.parentId &&
+          other.name == this.name &&
+          other.description == this.description &&
+          other.icon == this.icon &&
+          other.colorHex == this.colorHex &&
+          other.isPinnedOffline == this.isPinnedOffline &&
+          other.sortOrder == this.sortOrder &&
+          other.isDeleted == this.isDeleted &&
+          other.hlcUpdatedAt == this.hlcUpdatedAt &&
+          other.originDeviceId == this.originDeviceId &&
+          other.createdAt == this.createdAt);
+}
+
+class ArchiveFoldersCompanion extends UpdateCompanion<ArchiveFolder> {
+  final Value<String> id;
+  final Value<String> workspaceId;
+  final Value<String?> parentId;
+  final Value<String> name;
+  final Value<String?> description;
+  final Value<String?> icon;
+  final Value<String?> colorHex;
+  final Value<int> isPinnedOffline;
+  final Value<int> sortOrder;
+  final Value<int> isDeleted;
+  final Value<String> hlcUpdatedAt;
+  final Value<String> originDeviceId;
+  final Value<int> createdAt;
+  final Value<int> rowid;
+  const ArchiveFoldersCompanion({
+    this.id = const Value.absent(),
+    this.workspaceId = const Value.absent(),
+    this.parentId = const Value.absent(),
+    this.name = const Value.absent(),
+    this.description = const Value.absent(),
+    this.icon = const Value.absent(),
+    this.colorHex = const Value.absent(),
+    this.isPinnedOffline = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.isDeleted = const Value.absent(),
+    this.hlcUpdatedAt = const Value.absent(),
+    this.originDeviceId = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ArchiveFoldersCompanion.insert({
+    required String id,
+    required String workspaceId,
+    this.parentId = const Value.absent(),
+    required String name,
+    this.description = const Value.absent(),
+    this.icon = const Value.absent(),
+    this.colorHex = const Value.absent(),
+    this.isPinnedOffline = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.isDeleted = const Value.absent(),
+    required String hlcUpdatedAt,
+    required String originDeviceId,
+    required int createdAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       workspaceId = Value(workspaceId),
+       name = Value(name),
+       hlcUpdatedAt = Value(hlcUpdatedAt),
+       originDeviceId = Value(originDeviceId),
+       createdAt = Value(createdAt);
+  static Insertable<ArchiveFolder> custom({
+    Expression<String>? id,
+    Expression<String>? workspaceId,
+    Expression<String>? parentId,
+    Expression<String>? name,
+    Expression<String>? description,
+    Expression<String>? icon,
+    Expression<String>? colorHex,
+    Expression<int>? isPinnedOffline,
+    Expression<int>? sortOrder,
+    Expression<int>? isDeleted,
+    Expression<String>? hlcUpdatedAt,
+    Expression<String>? originDeviceId,
+    Expression<int>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (workspaceId != null) 'workspace_id': workspaceId,
+      if (parentId != null) 'parent_id': parentId,
+      if (name != null) 'name': name,
+      if (description != null) 'description': description,
+      if (icon != null) 'icon': icon,
+      if (colorHex != null) 'color_hex': colorHex,
+      if (isPinnedOffline != null) 'is_pinned_offline': isPinnedOffline,
+      if (sortOrder != null) 'sort_order': sortOrder,
+      if (isDeleted != null) 'is_deleted': isDeleted,
+      if (hlcUpdatedAt != null) 'hlc_updated_at': hlcUpdatedAt,
+      if (originDeviceId != null) 'origin_device_id': originDeviceId,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ArchiveFoldersCompanion copyWith({
+    Value<String>? id,
+    Value<String>? workspaceId,
+    Value<String?>? parentId,
+    Value<String>? name,
+    Value<String?>? description,
+    Value<String?>? icon,
+    Value<String?>? colorHex,
+    Value<int>? isPinnedOffline,
+    Value<int>? sortOrder,
+    Value<int>? isDeleted,
+    Value<String>? hlcUpdatedAt,
+    Value<String>? originDeviceId,
+    Value<int>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return ArchiveFoldersCompanion(
+      id: id ?? this.id,
+      workspaceId: workspaceId ?? this.workspaceId,
+      parentId: parentId ?? this.parentId,
+      name: name ?? this.name,
+      description: description ?? this.description,
+      icon: icon ?? this.icon,
+      colorHex: colorHex ?? this.colorHex,
+      isPinnedOffline: isPinnedOffline ?? this.isPinnedOffline,
+      sortOrder: sortOrder ?? this.sortOrder,
+      isDeleted: isDeleted ?? this.isDeleted,
+      hlcUpdatedAt: hlcUpdatedAt ?? this.hlcUpdatedAt,
+      originDeviceId: originDeviceId ?? this.originDeviceId,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (workspaceId.present) {
+      map['workspace_id'] = Variable<String>(workspaceId.value);
+    }
+    if (parentId.present) {
+      map['parent_id'] = Variable<String>(parentId.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (description.present) {
+      map['description'] = Variable<String>(description.value);
+    }
+    if (icon.present) {
+      map['icon'] = Variable<String>(icon.value);
+    }
+    if (colorHex.present) {
+      map['color_hex'] = Variable<String>(colorHex.value);
+    }
+    if (isPinnedOffline.present) {
+      map['is_pinned_offline'] = Variable<int>(isPinnedOffline.value);
+    }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<int>(sortOrder.value);
+    }
+    if (isDeleted.present) {
+      map['is_deleted'] = Variable<int>(isDeleted.value);
+    }
+    if (hlcUpdatedAt.present) {
+      map['hlc_updated_at'] = Variable<String>(hlcUpdatedAt.value);
+    }
+    if (originDeviceId.present) {
+      map['origin_device_id'] = Variable<String>(originDeviceId.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ArchiveFoldersCompanion(')
+          ..write('id: $id, ')
+          ..write('workspaceId: $workspaceId, ')
+          ..write('parentId: $parentId, ')
+          ..write('name: $name, ')
+          ..write('description: $description, ')
+          ..write('icon: $icon, ')
+          ..write('colorHex: $colorHex, ')
+          ..write('isPinnedOffline: $isPinnedOffline, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('isDeleted: $isDeleted, ')
+          ..write('hlcUpdatedAt: $hlcUpdatedAt, ')
+          ..write('originDeviceId: $originDeviceId, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $DocumentsTable extends Documents
     with TableInfo<$DocumentsTable, Document> {
   @override
@@ -1039,6 +1814,136 @@ class $DocumentsTable extends Documents
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _folderIdMeta = const VerificationMeta(
+    'folderId',
+  );
+  @override
+  late final GeneratedColumn<String> folderId = GeneratedColumn<String>(
+    'folder_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES archive_folders (id)',
+    ),
+  );
+  static const VerificationMeta _isArchivedMeta = const VerificationMeta(
+    'isArchived',
+  );
+  @override
+  late final GeneratedColumn<int> isArchived = GeneratedColumn<int>(
+    'is_archived',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _archivedAtMeta = const VerificationMeta(
+    'archivedAt',
+  );
+  @override
+  late final GeneratedColumn<int> archivedAt = GeneratedColumn<int>(
+    'archived_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _physicalStatusMeta = const VerificationMeta(
+    'physicalStatus',
+  );
+  @override
+  late final GeneratedColumn<String> physicalStatus = GeneratedColumn<String>(
+    'physical_status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('unknown'),
+  );
+  static const VerificationMeta _inventoryCodeMeta = const VerificationMeta(
+    'inventoryCode',
+  );
+  @override
+  late final GeneratedColumn<String> inventoryCode = GeneratedColumn<String>(
+    'inventory_code',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _retentionUntilMeta = const VerificationMeta(
+    'retentionUntil',
+  );
+  @override
+  late final GeneratedColumn<int> retentionUntil = GeneratedColumn<int>(
+    'retention_until',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _isLockedMeta = const VerificationMeta(
+    'isLocked',
+  );
+  @override
+  late final GeneratedColumn<int> isLocked = GeneratedColumn<int>(
+    'is_locked',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _isPinnedOfflineMeta = const VerificationMeta(
+    'isPinnedOffline',
+  );
+  @override
+  late final GeneratedColumn<int> isPinnedOffline = GeneratedColumn<int>(
+    'is_pinned_offline',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _autoRoutedRuleIdMeta = const VerificationMeta(
+    'autoRoutedRuleId',
+  );
+  @override
+  late final GeneratedColumn<String> autoRoutedRuleId = GeneratedColumn<String>(
+    'auto_routed_rule_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _routingConfidenceMeta = const VerificationMeta(
+    'routingConfidence',
+  );
+  @override
+  late final GeneratedColumn<double> routingConfidence =
+      GeneratedColumn<double>(
+        'routing_confidence',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _routingConfirmedMeta = const VerificationMeta(
+    'routingConfirmed',
+  );
+  @override
+  late final GeneratedColumn<int> routingConfirmed = GeneratedColumn<int>(
+    'routing_confirmed',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
   static const VerificationMeta _isDeletedMeta = const VerificationMeta(
     'isDeleted',
   );
@@ -1149,6 +2054,17 @@ class $DocumentsTable extends Documents
     customFieldsJson,
     notes,
     isInbox,
+    folderId,
+    isArchived,
+    archivedAt,
+    physicalStatus,
+    inventoryCode,
+    retentionUntil,
+    isLocked,
+    isPinnedOffline,
+    autoRoutedRuleId,
+    routingConfidence,
+    routingConfirmed,
     isDeleted,
     deletedAt,
     hlcUpdatedAt,
@@ -1399,6 +2315,93 @@ class $DocumentsTable extends Documents
         isInbox.isAcceptableOrUnknown(data['is_inbox']!, _isInboxMeta),
       );
     }
+    if (data.containsKey('folder_id')) {
+      context.handle(
+        _folderIdMeta,
+        folderId.isAcceptableOrUnknown(data['folder_id']!, _folderIdMeta),
+      );
+    }
+    if (data.containsKey('is_archived')) {
+      context.handle(
+        _isArchivedMeta,
+        isArchived.isAcceptableOrUnknown(data['is_archived']!, _isArchivedMeta),
+      );
+    }
+    if (data.containsKey('archived_at')) {
+      context.handle(
+        _archivedAtMeta,
+        archivedAt.isAcceptableOrUnknown(data['archived_at']!, _archivedAtMeta),
+      );
+    }
+    if (data.containsKey('physical_status')) {
+      context.handle(
+        _physicalStatusMeta,
+        physicalStatus.isAcceptableOrUnknown(
+          data['physical_status']!,
+          _physicalStatusMeta,
+        ),
+      );
+    }
+    if (data.containsKey('inventory_code')) {
+      context.handle(
+        _inventoryCodeMeta,
+        inventoryCode.isAcceptableOrUnknown(
+          data['inventory_code']!,
+          _inventoryCodeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('retention_until')) {
+      context.handle(
+        _retentionUntilMeta,
+        retentionUntil.isAcceptableOrUnknown(
+          data['retention_until']!,
+          _retentionUntilMeta,
+        ),
+      );
+    }
+    if (data.containsKey('is_locked')) {
+      context.handle(
+        _isLockedMeta,
+        isLocked.isAcceptableOrUnknown(data['is_locked']!, _isLockedMeta),
+      );
+    }
+    if (data.containsKey('is_pinned_offline')) {
+      context.handle(
+        _isPinnedOfflineMeta,
+        isPinnedOffline.isAcceptableOrUnknown(
+          data['is_pinned_offline']!,
+          _isPinnedOfflineMeta,
+        ),
+      );
+    }
+    if (data.containsKey('auto_routed_rule_id')) {
+      context.handle(
+        _autoRoutedRuleIdMeta,
+        autoRoutedRuleId.isAcceptableOrUnknown(
+          data['auto_routed_rule_id']!,
+          _autoRoutedRuleIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('routing_confidence')) {
+      context.handle(
+        _routingConfidenceMeta,
+        routingConfidence.isAcceptableOrUnknown(
+          data['routing_confidence']!,
+          _routingConfidenceMeta,
+        ),
+      );
+    }
+    if (data.containsKey('routing_confirmed')) {
+      context.handle(
+        _routingConfirmedMeta,
+        routingConfirmed.isAcceptableOrUnknown(
+          data['routing_confirmed']!,
+          _routingConfirmedMeta,
+        ),
+      );
+    }
     if (data.containsKey('is_deleted')) {
       context.handle(
         _isDeletedMeta,
@@ -1583,6 +2586,50 @@ class $DocumentsTable extends Documents
         DriftSqlType.int,
         data['${effectivePrefix}is_inbox'],
       )!,
+      folderId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}folder_id'],
+      ),
+      isArchived: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_archived'],
+      )!,
+      archivedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}archived_at'],
+      ),
+      physicalStatus: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}physical_status'],
+      )!,
+      inventoryCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}inventory_code'],
+      ),
+      retentionUntil: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}retention_until'],
+      ),
+      isLocked: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_locked'],
+      )!,
+      isPinnedOffline: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_pinned_offline'],
+      )!,
+      autoRoutedRuleId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}auto_routed_rule_id'],
+      ),
+      routingConfidence: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}routing_confidence'],
+      ),
+      routingConfirmed: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}routing_confirmed'],
+      )!,
       isDeleted: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}is_deleted'],
@@ -1650,6 +2697,17 @@ class Document extends DataClass implements Insertable<Document> {
   final String customFieldsJson;
   final String? notes;
   final int isInbox;
+  final String? folderId;
+  final int isArchived;
+  final int? archivedAt;
+  final String physicalStatus;
+  final String? inventoryCode;
+  final int? retentionUntil;
+  final int isLocked;
+  final int isPinnedOffline;
+  final String? autoRoutedRuleId;
+  final double? routingConfidence;
+  final int routingConfirmed;
   final int isDeleted;
   final int? deletedAt;
   final String hlcUpdatedAt;
@@ -1687,6 +2745,17 @@ class Document extends DataClass implements Insertable<Document> {
     required this.customFieldsJson,
     this.notes,
     required this.isInbox,
+    this.folderId,
+    required this.isArchived,
+    this.archivedAt,
+    required this.physicalStatus,
+    this.inventoryCode,
+    this.retentionUntil,
+    required this.isLocked,
+    required this.isPinnedOffline,
+    this.autoRoutedRuleId,
+    this.routingConfidence,
+    required this.routingConfirmed,
     required this.isDeleted,
     this.deletedAt,
     required this.hlcUpdatedAt,
@@ -1761,6 +2830,29 @@ class Document extends DataClass implements Insertable<Document> {
       map['notes'] = Variable<String>(notes);
     }
     map['is_inbox'] = Variable<int>(isInbox);
+    if (!nullToAbsent || folderId != null) {
+      map['folder_id'] = Variable<String>(folderId);
+    }
+    map['is_archived'] = Variable<int>(isArchived);
+    if (!nullToAbsent || archivedAt != null) {
+      map['archived_at'] = Variable<int>(archivedAt);
+    }
+    map['physical_status'] = Variable<String>(physicalStatus);
+    if (!nullToAbsent || inventoryCode != null) {
+      map['inventory_code'] = Variable<String>(inventoryCode);
+    }
+    if (!nullToAbsent || retentionUntil != null) {
+      map['retention_until'] = Variable<int>(retentionUntil);
+    }
+    map['is_locked'] = Variable<int>(isLocked);
+    map['is_pinned_offline'] = Variable<int>(isPinnedOffline);
+    if (!nullToAbsent || autoRoutedRuleId != null) {
+      map['auto_routed_rule_id'] = Variable<String>(autoRoutedRuleId);
+    }
+    if (!nullToAbsent || routingConfidence != null) {
+      map['routing_confidence'] = Variable<double>(routingConfidence);
+    }
+    map['routing_confirmed'] = Variable<int>(routingConfirmed);
     map['is_deleted'] = Variable<int>(isDeleted);
     if (!nullToAbsent || deletedAt != null) {
       map['deleted_at'] = Variable<int>(deletedAt);
@@ -1838,6 +2930,29 @@ class Document extends DataClass implements Insertable<Document> {
           ? const Value.absent()
           : Value(notes),
       isInbox: Value(isInbox),
+      folderId: folderId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(folderId),
+      isArchived: Value(isArchived),
+      archivedAt: archivedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(archivedAt),
+      physicalStatus: Value(physicalStatus),
+      inventoryCode: inventoryCode == null && nullToAbsent
+          ? const Value.absent()
+          : Value(inventoryCode),
+      retentionUntil: retentionUntil == null && nullToAbsent
+          ? const Value.absent()
+          : Value(retentionUntil),
+      isLocked: Value(isLocked),
+      isPinnedOffline: Value(isPinnedOffline),
+      autoRoutedRuleId: autoRoutedRuleId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(autoRoutedRuleId),
+      routingConfidence: routingConfidence == null && nullToAbsent
+          ? const Value.absent()
+          : Value(routingConfidence),
+      routingConfirmed: Value(routingConfirmed),
       isDeleted: Value(isDeleted),
       deletedAt: deletedAt == null && nullToAbsent
           ? const Value.absent()
@@ -1885,6 +3000,19 @@ class Document extends DataClass implements Insertable<Document> {
       customFieldsJson: serializer.fromJson<String>(json['customFieldsJson']),
       notes: serializer.fromJson<String?>(json['notes']),
       isInbox: serializer.fromJson<int>(json['isInbox']),
+      folderId: serializer.fromJson<String?>(json['folderId']),
+      isArchived: serializer.fromJson<int>(json['isArchived']),
+      archivedAt: serializer.fromJson<int?>(json['archivedAt']),
+      physicalStatus: serializer.fromJson<String>(json['physicalStatus']),
+      inventoryCode: serializer.fromJson<String?>(json['inventoryCode']),
+      retentionUntil: serializer.fromJson<int?>(json['retentionUntil']),
+      isLocked: serializer.fromJson<int>(json['isLocked']),
+      isPinnedOffline: serializer.fromJson<int>(json['isPinnedOffline']),
+      autoRoutedRuleId: serializer.fromJson<String?>(json['autoRoutedRuleId']),
+      routingConfidence: serializer.fromJson<double?>(
+        json['routingConfidence'],
+      ),
+      routingConfirmed: serializer.fromJson<int>(json['routingConfirmed']),
       isDeleted: serializer.fromJson<int>(json['isDeleted']),
       deletedAt: serializer.fromJson<int?>(json['deletedAt']),
       hlcUpdatedAt: serializer.fromJson<String>(json['hlcUpdatedAt']),
@@ -1927,6 +3055,17 @@ class Document extends DataClass implements Insertable<Document> {
       'customFieldsJson': serializer.toJson<String>(customFieldsJson),
       'notes': serializer.toJson<String?>(notes),
       'isInbox': serializer.toJson<int>(isInbox),
+      'folderId': serializer.toJson<String?>(folderId),
+      'isArchived': serializer.toJson<int>(isArchived),
+      'archivedAt': serializer.toJson<int?>(archivedAt),
+      'physicalStatus': serializer.toJson<String>(physicalStatus),
+      'inventoryCode': serializer.toJson<String?>(inventoryCode),
+      'retentionUntil': serializer.toJson<int?>(retentionUntil),
+      'isLocked': serializer.toJson<int>(isLocked),
+      'isPinnedOffline': serializer.toJson<int>(isPinnedOffline),
+      'autoRoutedRuleId': serializer.toJson<String?>(autoRoutedRuleId),
+      'routingConfidence': serializer.toJson<double?>(routingConfidence),
+      'routingConfirmed': serializer.toJson<int>(routingConfirmed),
       'isDeleted': serializer.toJson<int>(isDeleted),
       'deletedAt': serializer.toJson<int?>(deletedAt),
       'hlcUpdatedAt': serializer.toJson<String>(hlcUpdatedAt),
@@ -1967,6 +3106,17 @@ class Document extends DataClass implements Insertable<Document> {
     String? customFieldsJson,
     Value<String?> notes = const Value.absent(),
     int? isInbox,
+    Value<String?> folderId = const Value.absent(),
+    int? isArchived,
+    Value<int?> archivedAt = const Value.absent(),
+    String? physicalStatus,
+    Value<String?> inventoryCode = const Value.absent(),
+    Value<int?> retentionUntil = const Value.absent(),
+    int? isLocked,
+    int? isPinnedOffline,
+    Value<String?> autoRoutedRuleId = const Value.absent(),
+    Value<double?> routingConfidence = const Value.absent(),
+    int? routingConfirmed,
     int? isDeleted,
     Value<int?> deletedAt = const Value.absent(),
     String? hlcUpdatedAt,
@@ -2024,6 +3174,25 @@ class Document extends DataClass implements Insertable<Document> {
     customFieldsJson: customFieldsJson ?? this.customFieldsJson,
     notes: notes.present ? notes.value : this.notes,
     isInbox: isInbox ?? this.isInbox,
+    folderId: folderId.present ? folderId.value : this.folderId,
+    isArchived: isArchived ?? this.isArchived,
+    archivedAt: archivedAt.present ? archivedAt.value : this.archivedAt,
+    physicalStatus: physicalStatus ?? this.physicalStatus,
+    inventoryCode: inventoryCode.present
+        ? inventoryCode.value
+        : this.inventoryCode,
+    retentionUntil: retentionUntil.present
+        ? retentionUntil.value
+        : this.retentionUntil,
+    isLocked: isLocked ?? this.isLocked,
+    isPinnedOffline: isPinnedOffline ?? this.isPinnedOffline,
+    autoRoutedRuleId: autoRoutedRuleId.present
+        ? autoRoutedRuleId.value
+        : this.autoRoutedRuleId,
+    routingConfidence: routingConfidence.present
+        ? routingConfidence.value
+        : this.routingConfidence,
+    routingConfirmed: routingConfirmed ?? this.routingConfirmed,
     isDeleted: isDeleted ?? this.isDeleted,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
     hlcUpdatedAt: hlcUpdatedAt ?? this.hlcUpdatedAt,
@@ -2097,6 +3266,35 @@ class Document extends DataClass implements Insertable<Document> {
           : this.customFieldsJson,
       notes: data.notes.present ? data.notes.value : this.notes,
       isInbox: data.isInbox.present ? data.isInbox.value : this.isInbox,
+      folderId: data.folderId.present ? data.folderId.value : this.folderId,
+      isArchived: data.isArchived.present
+          ? data.isArchived.value
+          : this.isArchived,
+      archivedAt: data.archivedAt.present
+          ? data.archivedAt.value
+          : this.archivedAt,
+      physicalStatus: data.physicalStatus.present
+          ? data.physicalStatus.value
+          : this.physicalStatus,
+      inventoryCode: data.inventoryCode.present
+          ? data.inventoryCode.value
+          : this.inventoryCode,
+      retentionUntil: data.retentionUntil.present
+          ? data.retentionUntil.value
+          : this.retentionUntil,
+      isLocked: data.isLocked.present ? data.isLocked.value : this.isLocked,
+      isPinnedOffline: data.isPinnedOffline.present
+          ? data.isPinnedOffline.value
+          : this.isPinnedOffline,
+      autoRoutedRuleId: data.autoRoutedRuleId.present
+          ? data.autoRoutedRuleId.value
+          : this.autoRoutedRuleId,
+      routingConfidence: data.routingConfidence.present
+          ? data.routingConfidence.value
+          : this.routingConfidence,
+      routingConfirmed: data.routingConfirmed.present
+          ? data.routingConfirmed.value
+          : this.routingConfirmed,
       isDeleted: data.isDeleted.present ? data.isDeleted.value : this.isDeleted,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
       hlcUpdatedAt: data.hlcUpdatedAt.present
@@ -2145,6 +3343,17 @@ class Document extends DataClass implements Insertable<Document> {
           ..write('customFieldsJson: $customFieldsJson, ')
           ..write('notes: $notes, ')
           ..write('isInbox: $isInbox, ')
+          ..write('folderId: $folderId, ')
+          ..write('isArchived: $isArchived, ')
+          ..write('archivedAt: $archivedAt, ')
+          ..write('physicalStatus: $physicalStatus, ')
+          ..write('inventoryCode: $inventoryCode, ')
+          ..write('retentionUntil: $retentionUntil, ')
+          ..write('isLocked: $isLocked, ')
+          ..write('isPinnedOffline: $isPinnedOffline, ')
+          ..write('autoRoutedRuleId: $autoRoutedRuleId, ')
+          ..write('routingConfidence: $routingConfidence, ')
+          ..write('routingConfirmed: $routingConfirmed, ')
           ..write('isDeleted: $isDeleted, ')
           ..write('deletedAt: $deletedAt, ')
           ..write('hlcUpdatedAt: $hlcUpdatedAt, ')
@@ -2187,6 +3396,17 @@ class Document extends DataClass implements Insertable<Document> {
     customFieldsJson,
     notes,
     isInbox,
+    folderId,
+    isArchived,
+    archivedAt,
+    physicalStatus,
+    inventoryCode,
+    retentionUntil,
+    isLocked,
+    isPinnedOffline,
+    autoRoutedRuleId,
+    routingConfidence,
+    routingConfirmed,
     isDeleted,
     deletedAt,
     hlcUpdatedAt,
@@ -2228,6 +3448,17 @@ class Document extends DataClass implements Insertable<Document> {
           other.customFieldsJson == this.customFieldsJson &&
           other.notes == this.notes &&
           other.isInbox == this.isInbox &&
+          other.folderId == this.folderId &&
+          other.isArchived == this.isArchived &&
+          other.archivedAt == this.archivedAt &&
+          other.physicalStatus == this.physicalStatus &&
+          other.inventoryCode == this.inventoryCode &&
+          other.retentionUntil == this.retentionUntil &&
+          other.isLocked == this.isLocked &&
+          other.isPinnedOffline == this.isPinnedOffline &&
+          other.autoRoutedRuleId == this.autoRoutedRuleId &&
+          other.routingConfidence == this.routingConfidence &&
+          other.routingConfirmed == this.routingConfirmed &&
           other.isDeleted == this.isDeleted &&
           other.deletedAt == this.deletedAt &&
           other.hlcUpdatedAt == this.hlcUpdatedAt &&
@@ -2267,6 +3498,17 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
   final Value<String> customFieldsJson;
   final Value<String?> notes;
   final Value<int> isInbox;
+  final Value<String?> folderId;
+  final Value<int> isArchived;
+  final Value<int?> archivedAt;
+  final Value<String> physicalStatus;
+  final Value<String?> inventoryCode;
+  final Value<int?> retentionUntil;
+  final Value<int> isLocked;
+  final Value<int> isPinnedOffline;
+  final Value<String?> autoRoutedRuleId;
+  final Value<double?> routingConfidence;
+  final Value<int> routingConfirmed;
   final Value<int> isDeleted;
   final Value<int?> deletedAt;
   final Value<String> hlcUpdatedAt;
@@ -2305,6 +3547,17 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     this.customFieldsJson = const Value.absent(),
     this.notes = const Value.absent(),
     this.isInbox = const Value.absent(),
+    this.folderId = const Value.absent(),
+    this.isArchived = const Value.absent(),
+    this.archivedAt = const Value.absent(),
+    this.physicalStatus = const Value.absent(),
+    this.inventoryCode = const Value.absent(),
+    this.retentionUntil = const Value.absent(),
+    this.isLocked = const Value.absent(),
+    this.isPinnedOffline = const Value.absent(),
+    this.autoRoutedRuleId = const Value.absent(),
+    this.routingConfidence = const Value.absent(),
+    this.routingConfirmed = const Value.absent(),
     this.isDeleted = const Value.absent(),
     this.deletedAt = const Value.absent(),
     this.hlcUpdatedAt = const Value.absent(),
@@ -2344,6 +3597,17 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     this.customFieldsJson = const Value.absent(),
     this.notes = const Value.absent(),
     this.isInbox = const Value.absent(),
+    this.folderId = const Value.absent(),
+    this.isArchived = const Value.absent(),
+    this.archivedAt = const Value.absent(),
+    this.physicalStatus = const Value.absent(),
+    this.inventoryCode = const Value.absent(),
+    this.retentionUntil = const Value.absent(),
+    this.isLocked = const Value.absent(),
+    this.isPinnedOffline = const Value.absent(),
+    this.autoRoutedRuleId = const Value.absent(),
+    this.routingConfidence = const Value.absent(),
+    this.routingConfirmed = const Value.absent(),
     this.isDeleted = const Value.absent(),
     this.deletedAt = const Value.absent(),
     required String hlcUpdatedAt,
@@ -2390,6 +3654,17 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     Expression<String>? customFieldsJson,
     Expression<String>? notes,
     Expression<int>? isInbox,
+    Expression<String>? folderId,
+    Expression<int>? isArchived,
+    Expression<int>? archivedAt,
+    Expression<String>? physicalStatus,
+    Expression<String>? inventoryCode,
+    Expression<int>? retentionUntil,
+    Expression<int>? isLocked,
+    Expression<int>? isPinnedOffline,
+    Expression<String>? autoRoutedRuleId,
+    Expression<double>? routingConfidence,
+    Expression<int>? routingConfirmed,
     Expression<int>? isDeleted,
     Expression<int>? deletedAt,
     Expression<String>? hlcUpdatedAt,
@@ -2429,6 +3704,17 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
       if (customFieldsJson != null) 'custom_fields_json': customFieldsJson,
       if (notes != null) 'notes': notes,
       if (isInbox != null) 'is_inbox': isInbox,
+      if (folderId != null) 'folder_id': folderId,
+      if (isArchived != null) 'is_archived': isArchived,
+      if (archivedAt != null) 'archived_at': archivedAt,
+      if (physicalStatus != null) 'physical_status': physicalStatus,
+      if (inventoryCode != null) 'inventory_code': inventoryCode,
+      if (retentionUntil != null) 'retention_until': retentionUntil,
+      if (isLocked != null) 'is_locked': isLocked,
+      if (isPinnedOffline != null) 'is_pinned_offline': isPinnedOffline,
+      if (autoRoutedRuleId != null) 'auto_routed_rule_id': autoRoutedRuleId,
+      if (routingConfidence != null) 'routing_confidence': routingConfidence,
+      if (routingConfirmed != null) 'routing_confirmed': routingConfirmed,
       if (isDeleted != null) 'is_deleted': isDeleted,
       if (deletedAt != null) 'deleted_at': deletedAt,
       if (hlcUpdatedAt != null) 'hlc_updated_at': hlcUpdatedAt,
@@ -2470,6 +3756,17 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     Value<String>? customFieldsJson,
     Value<String?>? notes,
     Value<int>? isInbox,
+    Value<String?>? folderId,
+    Value<int>? isArchived,
+    Value<int?>? archivedAt,
+    Value<String>? physicalStatus,
+    Value<String?>? inventoryCode,
+    Value<int?>? retentionUntil,
+    Value<int>? isLocked,
+    Value<int>? isPinnedOffline,
+    Value<String?>? autoRoutedRuleId,
+    Value<double?>? routingConfidence,
+    Value<int>? routingConfirmed,
     Value<int>? isDeleted,
     Value<int?>? deletedAt,
     Value<String>? hlcUpdatedAt,
@@ -2509,6 +3806,17 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
       customFieldsJson: customFieldsJson ?? this.customFieldsJson,
       notes: notes ?? this.notes,
       isInbox: isInbox ?? this.isInbox,
+      folderId: folderId ?? this.folderId,
+      isArchived: isArchived ?? this.isArchived,
+      archivedAt: archivedAt ?? this.archivedAt,
+      physicalStatus: physicalStatus ?? this.physicalStatus,
+      inventoryCode: inventoryCode ?? this.inventoryCode,
+      retentionUntil: retentionUntil ?? this.retentionUntil,
+      isLocked: isLocked ?? this.isLocked,
+      isPinnedOffline: isPinnedOffline ?? this.isPinnedOffline,
+      autoRoutedRuleId: autoRoutedRuleId ?? this.autoRoutedRuleId,
+      routingConfidence: routingConfidence ?? this.routingConfidence,
+      routingConfirmed: routingConfirmed ?? this.routingConfirmed,
       isDeleted: isDeleted ?? this.isDeleted,
       deletedAt: deletedAt ?? this.deletedAt,
       hlcUpdatedAt: hlcUpdatedAt ?? this.hlcUpdatedAt,
@@ -2610,6 +3918,39 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     if (isInbox.present) {
       map['is_inbox'] = Variable<int>(isInbox.value);
     }
+    if (folderId.present) {
+      map['folder_id'] = Variable<String>(folderId.value);
+    }
+    if (isArchived.present) {
+      map['is_archived'] = Variable<int>(isArchived.value);
+    }
+    if (archivedAt.present) {
+      map['archived_at'] = Variable<int>(archivedAt.value);
+    }
+    if (physicalStatus.present) {
+      map['physical_status'] = Variable<String>(physicalStatus.value);
+    }
+    if (inventoryCode.present) {
+      map['inventory_code'] = Variable<String>(inventoryCode.value);
+    }
+    if (retentionUntil.present) {
+      map['retention_until'] = Variable<int>(retentionUntil.value);
+    }
+    if (isLocked.present) {
+      map['is_locked'] = Variable<int>(isLocked.value);
+    }
+    if (isPinnedOffline.present) {
+      map['is_pinned_offline'] = Variable<int>(isPinnedOffline.value);
+    }
+    if (autoRoutedRuleId.present) {
+      map['auto_routed_rule_id'] = Variable<String>(autoRoutedRuleId.value);
+    }
+    if (routingConfidence.present) {
+      map['routing_confidence'] = Variable<double>(routingConfidence.value);
+    }
+    if (routingConfirmed.present) {
+      map['routing_confirmed'] = Variable<int>(routingConfirmed.value);
+    }
     if (isDeleted.present) {
       map['is_deleted'] = Variable<int>(isDeleted.value);
     }
@@ -2669,6 +4010,17 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
           ..write('customFieldsJson: $customFieldsJson, ')
           ..write('notes: $notes, ')
           ..write('isInbox: $isInbox, ')
+          ..write('folderId: $folderId, ')
+          ..write('isArchived: $isArchived, ')
+          ..write('archivedAt: $archivedAt, ')
+          ..write('physicalStatus: $physicalStatus, ')
+          ..write('inventoryCode: $inventoryCode, ')
+          ..write('retentionUntil: $retentionUntil, ')
+          ..write('isLocked: $isLocked, ')
+          ..write('isPinnedOffline: $isPinnedOffline, ')
+          ..write('autoRoutedRuleId: $autoRoutedRuleId, ')
+          ..write('routingConfidence: $routingConfidence, ')
+          ..write('routingConfirmed: $routingConfirmed, ')
           ..write('isDeleted: $isDeleted, ')
           ..write('deletedAt: $deletedAt, ')
           ..write('hlcUpdatedAt: $hlcUpdatedAt, ')
@@ -3779,6 +5131,17 @@ class $AttachmentsTable extends Attachments
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _thumbNonceB64Meta = const VerificationMeta(
+    'thumbNonceB64',
+  );
+  @override
+  late final GeneratedColumn<String> thumbNonceB64 = GeneratedColumn<String>(
+    'thumb_nonce_b64',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _nonceB64Meta = const VerificationMeta(
     'nonceB64',
   );
@@ -3812,6 +5175,41 @@ class $AttachmentsTable extends Attachments
     type: DriftSqlType.string,
     requiredDuringInsert: false,
     defaultValue: const Constant('available'),
+  );
+  static const VerificationMeta _isCachedLocallyMeta = const VerificationMeta(
+    'isCachedLocally',
+  );
+  @override
+  late final GeneratedColumn<int> isCachedLocally = GeneratedColumn<int>(
+    'is_cached_locally',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _syncedToPrimaryMeta = const VerificationMeta(
+    'syncedToPrimary',
+  );
+  @override
+  late final GeneratedColumn<int> syncedToPrimary = GeneratedColumn<int>(
+    'synced_to_primary',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _lastAccessedAtMeta = const VerificationMeta(
+    'lastAccessedAt',
+  );
+  @override
+  late final GeneratedColumn<int> lastAccessedAt = GeneratedColumn<int>(
+    'last_accessed_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
   );
   static const VerificationMeta _ocrStatusMeta = const VerificationMeta(
     'ocrStatus',
@@ -3927,9 +5325,13 @@ class $AttachmentsTable extends Attachments
     pageCount,
     blobUuid,
     thumbBlobUuid,
+    thumbNonceB64,
     nonceB64,
     sha256Hash,
     localState,
+    isCachedLocally,
+    syncedToPrimary,
+    lastAccessedAt,
     ocrStatus,
     ocrQualityScore,
     ocrTextGz,
@@ -4030,6 +5432,15 @@ class $AttachmentsTable extends Attachments
         ),
       );
     }
+    if (data.containsKey('thumb_nonce_b64')) {
+      context.handle(
+        _thumbNonceB64Meta,
+        thumbNonceB64.isAcceptableOrUnknown(
+          data['thumb_nonce_b64']!,
+          _thumbNonceB64Meta,
+        ),
+      );
+    }
     if (data.containsKey('nonce_b64')) {
       context.handle(
         _nonceB64Meta,
@@ -4050,6 +5461,33 @@ class $AttachmentsTable extends Attachments
       context.handle(
         _localStateMeta,
         localState.isAcceptableOrUnknown(data['local_state']!, _localStateMeta),
+      );
+    }
+    if (data.containsKey('is_cached_locally')) {
+      context.handle(
+        _isCachedLocallyMeta,
+        isCachedLocally.isAcceptableOrUnknown(
+          data['is_cached_locally']!,
+          _isCachedLocallyMeta,
+        ),
+      );
+    }
+    if (data.containsKey('synced_to_primary')) {
+      context.handle(
+        _syncedToPrimaryMeta,
+        syncedToPrimary.isAcceptableOrUnknown(
+          data['synced_to_primary']!,
+          _syncedToPrimaryMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_accessed_at')) {
+      context.handle(
+        _lastAccessedAtMeta,
+        lastAccessedAt.isAcceptableOrUnknown(
+          data['last_accessed_at']!,
+          _lastAccessedAtMeta,
+        ),
       );
     }
     if (data.containsKey('ocr_status')) {
@@ -4170,6 +5608,10 @@ class $AttachmentsTable extends Attachments
         DriftSqlType.string,
         data['${effectivePrefix}thumb_blob_uuid'],
       ),
+      thumbNonceB64: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thumb_nonce_b64'],
+      ),
       nonceB64: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}nonce_b64'],
@@ -4182,6 +5624,18 @@ class $AttachmentsTable extends Attachments
         DriftSqlType.string,
         data['${effectivePrefix}local_state'],
       )!,
+      isCachedLocally: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_cached_locally'],
+      )!,
+      syncedToPrimary: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}synced_to_primary'],
+      )!,
+      lastAccessedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_accessed_at'],
+      ),
       ocrStatus: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}ocr_status'],
@@ -4238,9 +5692,13 @@ class Attachment extends DataClass implements Insertable<Attachment> {
   final int pageCount;
   final String blobUuid;
   final String? thumbBlobUuid;
+  final String? thumbNonceB64;
   final String nonceB64;
   final String sha256Hash;
   final String localState;
+  final int isCachedLocally;
+  final int syncedToPrimary;
+  final int? lastAccessedAt;
   final String ocrStatus;
   final int? ocrQualityScore;
   final Uint8List? ocrTextGz;
@@ -4261,9 +5719,13 @@ class Attachment extends DataClass implements Insertable<Attachment> {
     required this.pageCount,
     required this.blobUuid,
     this.thumbBlobUuid,
+    this.thumbNonceB64,
     required this.nonceB64,
     required this.sha256Hash,
     required this.localState,
+    required this.isCachedLocally,
+    required this.syncedToPrimary,
+    this.lastAccessedAt,
     required this.ocrStatus,
     this.ocrQualityScore,
     this.ocrTextGz,
@@ -4291,9 +5753,17 @@ class Attachment extends DataClass implements Insertable<Attachment> {
     if (!nullToAbsent || thumbBlobUuid != null) {
       map['thumb_blob_uuid'] = Variable<String>(thumbBlobUuid);
     }
+    if (!nullToAbsent || thumbNonceB64 != null) {
+      map['thumb_nonce_b64'] = Variable<String>(thumbNonceB64);
+    }
     map['nonce_b64'] = Variable<String>(nonceB64);
     map['sha256_hash'] = Variable<String>(sha256Hash);
     map['local_state'] = Variable<String>(localState);
+    map['is_cached_locally'] = Variable<int>(isCachedLocally);
+    map['synced_to_primary'] = Variable<int>(syncedToPrimary);
+    if (!nullToAbsent || lastAccessedAt != null) {
+      map['last_accessed_at'] = Variable<int>(lastAccessedAt);
+    }
     map['ocr_status'] = Variable<String>(ocrStatus);
     if (!nullToAbsent || ocrQualityScore != null) {
       map['ocr_quality_score'] = Variable<int>(ocrQualityScore);
@@ -4328,9 +5798,17 @@ class Attachment extends DataClass implements Insertable<Attachment> {
       thumbBlobUuid: thumbBlobUuid == null && nullToAbsent
           ? const Value.absent()
           : Value(thumbBlobUuid),
+      thumbNonceB64: thumbNonceB64 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(thumbNonceB64),
       nonceB64: Value(nonceB64),
       sha256Hash: Value(sha256Hash),
       localState: Value(localState),
+      isCachedLocally: Value(isCachedLocally),
+      syncedToPrimary: Value(syncedToPrimary),
+      lastAccessedAt: lastAccessedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastAccessedAt),
       ocrStatus: Value(ocrStatus),
       ocrQualityScore: ocrQualityScore == null && nullToAbsent
           ? const Value.absent()
@@ -4365,9 +5843,13 @@ class Attachment extends DataClass implements Insertable<Attachment> {
       pageCount: serializer.fromJson<int>(json['pageCount']),
       blobUuid: serializer.fromJson<String>(json['blobUuid']),
       thumbBlobUuid: serializer.fromJson<String?>(json['thumbBlobUuid']),
+      thumbNonceB64: serializer.fromJson<String?>(json['thumbNonceB64']),
       nonceB64: serializer.fromJson<String>(json['nonceB64']),
       sha256Hash: serializer.fromJson<String>(json['sha256Hash']),
       localState: serializer.fromJson<String>(json['localState']),
+      isCachedLocally: serializer.fromJson<int>(json['isCachedLocally']),
+      syncedToPrimary: serializer.fromJson<int>(json['syncedToPrimary']),
+      lastAccessedAt: serializer.fromJson<int?>(json['lastAccessedAt']),
       ocrStatus: serializer.fromJson<String>(json['ocrStatus']),
       ocrQualityScore: serializer.fromJson<int?>(json['ocrQualityScore']),
       ocrTextGz: serializer.fromJson<Uint8List?>(json['ocrTextGz']),
@@ -4393,9 +5875,13 @@ class Attachment extends DataClass implements Insertable<Attachment> {
       'pageCount': serializer.toJson<int>(pageCount),
       'blobUuid': serializer.toJson<String>(blobUuid),
       'thumbBlobUuid': serializer.toJson<String?>(thumbBlobUuid),
+      'thumbNonceB64': serializer.toJson<String?>(thumbNonceB64),
       'nonceB64': serializer.toJson<String>(nonceB64),
       'sha256Hash': serializer.toJson<String>(sha256Hash),
       'localState': serializer.toJson<String>(localState),
+      'isCachedLocally': serializer.toJson<int>(isCachedLocally),
+      'syncedToPrimary': serializer.toJson<int>(syncedToPrimary),
+      'lastAccessedAt': serializer.toJson<int?>(lastAccessedAt),
       'ocrStatus': serializer.toJson<String>(ocrStatus),
       'ocrQualityScore': serializer.toJson<int?>(ocrQualityScore),
       'ocrTextGz': serializer.toJson<Uint8List?>(ocrTextGz),
@@ -4419,9 +5905,13 @@ class Attachment extends DataClass implements Insertable<Attachment> {
     int? pageCount,
     String? blobUuid,
     Value<String?> thumbBlobUuid = const Value.absent(),
+    Value<String?> thumbNonceB64 = const Value.absent(),
     String? nonceB64,
     String? sha256Hash,
     String? localState,
+    int? isCachedLocally,
+    int? syncedToPrimary,
+    Value<int?> lastAccessedAt = const Value.absent(),
     String? ocrStatus,
     Value<int?> ocrQualityScore = const Value.absent(),
     Value<Uint8List?> ocrTextGz = const Value.absent(),
@@ -4444,9 +5934,17 @@ class Attachment extends DataClass implements Insertable<Attachment> {
     thumbBlobUuid: thumbBlobUuid.present
         ? thumbBlobUuid.value
         : this.thumbBlobUuid,
+    thumbNonceB64: thumbNonceB64.present
+        ? thumbNonceB64.value
+        : this.thumbNonceB64,
     nonceB64: nonceB64 ?? this.nonceB64,
     sha256Hash: sha256Hash ?? this.sha256Hash,
     localState: localState ?? this.localState,
+    isCachedLocally: isCachedLocally ?? this.isCachedLocally,
+    syncedToPrimary: syncedToPrimary ?? this.syncedToPrimary,
+    lastAccessedAt: lastAccessedAt.present
+        ? lastAccessedAt.value
+        : this.lastAccessedAt,
     ocrStatus: ocrStatus ?? this.ocrStatus,
     ocrQualityScore: ocrQualityScore.present
         ? ocrQualityScore.value
@@ -4479,6 +5977,9 @@ class Attachment extends DataClass implements Insertable<Attachment> {
       thumbBlobUuid: data.thumbBlobUuid.present
           ? data.thumbBlobUuid.value
           : this.thumbBlobUuid,
+      thumbNonceB64: data.thumbNonceB64.present
+          ? data.thumbNonceB64.value
+          : this.thumbNonceB64,
       nonceB64: data.nonceB64.present ? data.nonceB64.value : this.nonceB64,
       sha256Hash: data.sha256Hash.present
           ? data.sha256Hash.value
@@ -4486,6 +5987,15 @@ class Attachment extends DataClass implements Insertable<Attachment> {
       localState: data.localState.present
           ? data.localState.value
           : this.localState,
+      isCachedLocally: data.isCachedLocally.present
+          ? data.isCachedLocally.value
+          : this.isCachedLocally,
+      syncedToPrimary: data.syncedToPrimary.present
+          ? data.syncedToPrimary.value
+          : this.syncedToPrimary,
+      lastAccessedAt: data.lastAccessedAt.present
+          ? data.lastAccessedAt.value
+          : this.lastAccessedAt,
       ocrStatus: data.ocrStatus.present ? data.ocrStatus.value : this.ocrStatus,
       ocrQualityScore: data.ocrQualityScore.present
           ? data.ocrQualityScore.value
@@ -4517,9 +6027,13 @@ class Attachment extends DataClass implements Insertable<Attachment> {
           ..write('pageCount: $pageCount, ')
           ..write('blobUuid: $blobUuid, ')
           ..write('thumbBlobUuid: $thumbBlobUuid, ')
+          ..write('thumbNonceB64: $thumbNonceB64, ')
           ..write('nonceB64: $nonceB64, ')
           ..write('sha256Hash: $sha256Hash, ')
           ..write('localState: $localState, ')
+          ..write('isCachedLocally: $isCachedLocally, ')
+          ..write('syncedToPrimary: $syncedToPrimary, ')
+          ..write('lastAccessedAt: $lastAccessedAt, ')
           ..write('ocrStatus: $ocrStatus, ')
           ..write('ocrQualityScore: $ocrQualityScore, ')
           ..write('ocrTextGz: $ocrTextGz, ')
@@ -4545,9 +6059,13 @@ class Attachment extends DataClass implements Insertable<Attachment> {
     pageCount,
     blobUuid,
     thumbBlobUuid,
+    thumbNonceB64,
     nonceB64,
     sha256Hash,
     localState,
+    isCachedLocally,
+    syncedToPrimary,
+    lastAccessedAt,
     ocrStatus,
     ocrQualityScore,
     $driftBlobEquality.hash(ocrTextGz),
@@ -4572,9 +6090,13 @@ class Attachment extends DataClass implements Insertable<Attachment> {
           other.pageCount == this.pageCount &&
           other.blobUuid == this.blobUuid &&
           other.thumbBlobUuid == this.thumbBlobUuid &&
+          other.thumbNonceB64 == this.thumbNonceB64 &&
           other.nonceB64 == this.nonceB64 &&
           other.sha256Hash == this.sha256Hash &&
           other.localState == this.localState &&
+          other.isCachedLocally == this.isCachedLocally &&
+          other.syncedToPrimary == this.syncedToPrimary &&
+          other.lastAccessedAt == this.lastAccessedAt &&
           other.ocrStatus == this.ocrStatus &&
           other.ocrQualityScore == this.ocrQualityScore &&
           $driftBlobEquality.equals(other.ocrTextGz, this.ocrTextGz) &&
@@ -4597,9 +6119,13 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
   final Value<int> pageCount;
   final Value<String> blobUuid;
   final Value<String?> thumbBlobUuid;
+  final Value<String?> thumbNonceB64;
   final Value<String> nonceB64;
   final Value<String> sha256Hash;
   final Value<String> localState;
+  final Value<int> isCachedLocally;
+  final Value<int> syncedToPrimary;
+  final Value<int?> lastAccessedAt;
   final Value<String> ocrStatus;
   final Value<int?> ocrQualityScore;
   final Value<Uint8List?> ocrTextGz;
@@ -4621,9 +6147,13 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
     this.pageCount = const Value.absent(),
     this.blobUuid = const Value.absent(),
     this.thumbBlobUuid = const Value.absent(),
+    this.thumbNonceB64 = const Value.absent(),
     this.nonceB64 = const Value.absent(),
     this.sha256Hash = const Value.absent(),
     this.localState = const Value.absent(),
+    this.isCachedLocally = const Value.absent(),
+    this.syncedToPrimary = const Value.absent(),
+    this.lastAccessedAt = const Value.absent(),
     this.ocrStatus = const Value.absent(),
     this.ocrQualityScore = const Value.absent(),
     this.ocrTextGz = const Value.absent(),
@@ -4646,9 +6176,13 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
     this.pageCount = const Value.absent(),
     required String blobUuid,
     this.thumbBlobUuid = const Value.absent(),
+    this.thumbNonceB64 = const Value.absent(),
     required String nonceB64,
     required String sha256Hash,
     this.localState = const Value.absent(),
+    this.isCachedLocally = const Value.absent(),
+    this.syncedToPrimary = const Value.absent(),
+    this.lastAccessedAt = const Value.absent(),
     this.ocrStatus = const Value.absent(),
     this.ocrQualityScore = const Value.absent(),
     this.ocrTextGz = const Value.absent(),
@@ -4681,9 +6215,13 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
     Expression<int>? pageCount,
     Expression<String>? blobUuid,
     Expression<String>? thumbBlobUuid,
+    Expression<String>? thumbNonceB64,
     Expression<String>? nonceB64,
     Expression<String>? sha256Hash,
     Expression<String>? localState,
+    Expression<int>? isCachedLocally,
+    Expression<int>? syncedToPrimary,
+    Expression<int>? lastAccessedAt,
     Expression<String>? ocrStatus,
     Expression<int>? ocrQualityScore,
     Expression<Uint8List>? ocrTextGz,
@@ -4706,9 +6244,13 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
       if (pageCount != null) 'page_count': pageCount,
       if (blobUuid != null) 'blob_uuid': blobUuid,
       if (thumbBlobUuid != null) 'thumb_blob_uuid': thumbBlobUuid,
+      if (thumbNonceB64 != null) 'thumb_nonce_b64': thumbNonceB64,
       if (nonceB64 != null) 'nonce_b64': nonceB64,
       if (sha256Hash != null) 'sha256_hash': sha256Hash,
       if (localState != null) 'local_state': localState,
+      if (isCachedLocally != null) 'is_cached_locally': isCachedLocally,
+      if (syncedToPrimary != null) 'synced_to_primary': syncedToPrimary,
+      if (lastAccessedAt != null) 'last_accessed_at': lastAccessedAt,
       if (ocrStatus != null) 'ocr_status': ocrStatus,
       if (ocrQualityScore != null) 'ocr_quality_score': ocrQualityScore,
       if (ocrTextGz != null) 'ocr_text_gz': ocrTextGz,
@@ -4733,9 +6275,13 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
     Value<int>? pageCount,
     Value<String>? blobUuid,
     Value<String?>? thumbBlobUuid,
+    Value<String?>? thumbNonceB64,
     Value<String>? nonceB64,
     Value<String>? sha256Hash,
     Value<String>? localState,
+    Value<int>? isCachedLocally,
+    Value<int>? syncedToPrimary,
+    Value<int?>? lastAccessedAt,
     Value<String>? ocrStatus,
     Value<int?>? ocrQualityScore,
     Value<Uint8List?>? ocrTextGz,
@@ -4758,9 +6304,13 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
       pageCount: pageCount ?? this.pageCount,
       blobUuid: blobUuid ?? this.blobUuid,
       thumbBlobUuid: thumbBlobUuid ?? this.thumbBlobUuid,
+      thumbNonceB64: thumbNonceB64 ?? this.thumbNonceB64,
       nonceB64: nonceB64 ?? this.nonceB64,
       sha256Hash: sha256Hash ?? this.sha256Hash,
       localState: localState ?? this.localState,
+      isCachedLocally: isCachedLocally ?? this.isCachedLocally,
+      syncedToPrimary: syncedToPrimary ?? this.syncedToPrimary,
+      lastAccessedAt: lastAccessedAt ?? this.lastAccessedAt,
       ocrStatus: ocrStatus ?? this.ocrStatus,
       ocrQualityScore: ocrQualityScore ?? this.ocrQualityScore,
       ocrTextGz: ocrTextGz ?? this.ocrTextGz,
@@ -4807,6 +6357,9 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
     if (thumbBlobUuid.present) {
       map['thumb_blob_uuid'] = Variable<String>(thumbBlobUuid.value);
     }
+    if (thumbNonceB64.present) {
+      map['thumb_nonce_b64'] = Variable<String>(thumbNonceB64.value);
+    }
     if (nonceB64.present) {
       map['nonce_b64'] = Variable<String>(nonceB64.value);
     }
@@ -4815,6 +6368,15 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
     }
     if (localState.present) {
       map['local_state'] = Variable<String>(localState.value);
+    }
+    if (isCachedLocally.present) {
+      map['is_cached_locally'] = Variable<int>(isCachedLocally.value);
+    }
+    if (syncedToPrimary.present) {
+      map['synced_to_primary'] = Variable<int>(syncedToPrimary.value);
+    }
+    if (lastAccessedAt.present) {
+      map['last_accessed_at'] = Variable<int>(lastAccessedAt.value);
     }
     if (ocrStatus.present) {
       map['ocr_status'] = Variable<String>(ocrStatus.value);
@@ -4862,9 +6424,13 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
           ..write('pageCount: $pageCount, ')
           ..write('blobUuid: $blobUuid, ')
           ..write('thumbBlobUuid: $thumbBlobUuid, ')
+          ..write('thumbNonceB64: $thumbNonceB64, ')
           ..write('nonceB64: $nonceB64, ')
           ..write('sha256Hash: $sha256Hash, ')
           ..write('localState: $localState, ')
+          ..write('isCachedLocally: $isCachedLocally, ')
+          ..write('syncedToPrimary: $syncedToPrimary, ')
+          ..write('lastAccessedAt: $lastAccessedAt, ')
           ..write('ocrStatus: $ocrStatus, ')
           ..write('ocrQualityScore: $ocrQualityScore, ')
           ..write('ocrTextGz: $ocrTextGz, ')
@@ -8757,6 +10323,52 @@ class $PairedDevicesTable extends PairedDevices
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _deviceRoleMeta = const VerificationMeta(
+    'deviceRole',
+  );
+  @override
+  late final GeneratedColumn<String> deviceRole = GeneratedColumn<String>(
+    'device_role',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('primary_vault'),
+  );
+  static const VerificationMeta _vpnHostMeta = const VerificationMeta(
+    'vpnHost',
+  );
+  @override
+  late final GeneratedColumn<String> vpnHost = GeneratedColumn<String>(
+    'vpn_host',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _vpnPortMeta = const VerificationMeta(
+    'vpnPort',
+  );
+  @override
+  late final GeneratedColumn<int> vpnPort = GeneratedColumn<int>(
+    'vpn_port',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(47821),
+  );
+  static const VerificationMeta _fallbackMirrorEnabledMeta =
+      const VerificationMeta('fallbackMirrorEnabled');
+  @override
+  late final GeneratedColumn<int> fallbackMirrorEnabled = GeneratedColumn<int>(
+    'fallback_mirror_enabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -8780,6 +10392,10 @@ class $PairedDevicesTable extends PairedDevices
     lastPushedHlc,
     lastSyncAt,
     isRevoked,
+    deviceRole,
+    vpnHost,
+    vpnPort,
+    fallbackMirrorEnabled,
     createdAt,
   ];
   @override
@@ -8880,6 +10496,33 @@ class $PairedDevicesTable extends PairedDevices
         isRevoked.isAcceptableOrUnknown(data['is_revoked']!, _isRevokedMeta),
       );
     }
+    if (data.containsKey('device_role')) {
+      context.handle(
+        _deviceRoleMeta,
+        deviceRole.isAcceptableOrUnknown(data['device_role']!, _deviceRoleMeta),
+      );
+    }
+    if (data.containsKey('vpn_host')) {
+      context.handle(
+        _vpnHostMeta,
+        vpnHost.isAcceptableOrUnknown(data['vpn_host']!, _vpnHostMeta),
+      );
+    }
+    if (data.containsKey('vpn_port')) {
+      context.handle(
+        _vpnPortMeta,
+        vpnPort.isAcceptableOrUnknown(data['vpn_port']!, _vpnPortMeta),
+      );
+    }
+    if (data.containsKey('fallback_mirror_enabled')) {
+      context.handle(
+        _fallbackMirrorEnabledMeta,
+        fallbackMirrorEnabled.isAcceptableOrUnknown(
+          data['fallback_mirror_enabled']!,
+          _fallbackMirrorEnabledMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -8937,6 +10580,22 @@ class $PairedDevicesTable extends PairedDevices
         DriftSqlType.int,
         data['${effectivePrefix}is_revoked'],
       )!,
+      deviceRole: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}device_role'],
+      )!,
+      vpnHost: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}vpn_host'],
+      ),
+      vpnPort: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}vpn_port'],
+      )!,
+      fallbackMirrorEnabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}fallback_mirror_enabled'],
+      )!,
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}created_at'],
@@ -8961,6 +10620,10 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
   final String? lastPushedHlc;
   final int? lastSyncAt;
   final int isRevoked;
+  final String deviceRole;
+  final String? vpnHost;
+  final int vpnPort;
+  final int fallbackMirrorEnabled;
   final int createdAt;
   const PairedDevice({
     required this.deviceId,
@@ -8973,6 +10636,10 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
     this.lastPushedHlc,
     this.lastSyncAt,
     required this.isRevoked,
+    required this.deviceRole,
+    this.vpnHost,
+    required this.vpnPort,
+    required this.fallbackMirrorEnabled,
     required this.createdAt,
   });
   @override
@@ -8998,6 +10665,12 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
       map['last_sync_at'] = Variable<int>(lastSyncAt);
     }
     map['is_revoked'] = Variable<int>(isRevoked);
+    map['device_role'] = Variable<String>(deviceRole);
+    if (!nullToAbsent || vpnHost != null) {
+      map['vpn_host'] = Variable<String>(vpnHost);
+    }
+    map['vpn_port'] = Variable<int>(vpnPort);
+    map['fallback_mirror_enabled'] = Variable<int>(fallbackMirrorEnabled);
     map['created_at'] = Variable<int>(createdAt);
     return map;
   }
@@ -9024,6 +10697,12 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
           ? const Value.absent()
           : Value(lastSyncAt),
       isRevoked: Value(isRevoked),
+      deviceRole: Value(deviceRole),
+      vpnHost: vpnHost == null && nullToAbsent
+          ? const Value.absent()
+          : Value(vpnHost),
+      vpnPort: Value(vpnPort),
+      fallbackMirrorEnabled: Value(fallbackMirrorEnabled),
       createdAt: Value(createdAt),
     );
   }
@@ -9046,6 +10725,12 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
       lastPushedHlc: serializer.fromJson<String?>(json['lastPushedHlc']),
       lastSyncAt: serializer.fromJson<int?>(json['lastSyncAt']),
       isRevoked: serializer.fromJson<int>(json['isRevoked']),
+      deviceRole: serializer.fromJson<String>(json['deviceRole']),
+      vpnHost: serializer.fromJson<String?>(json['vpnHost']),
+      vpnPort: serializer.fromJson<int>(json['vpnPort']),
+      fallbackMirrorEnabled: serializer.fromJson<int>(
+        json['fallbackMirrorEnabled'],
+      ),
       createdAt: serializer.fromJson<int>(json['createdAt']),
     );
   }
@@ -9063,6 +10748,10 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
       'lastPushedHlc': serializer.toJson<String?>(lastPushedHlc),
       'lastSyncAt': serializer.toJson<int?>(lastSyncAt),
       'isRevoked': serializer.toJson<int>(isRevoked),
+      'deviceRole': serializer.toJson<String>(deviceRole),
+      'vpnHost': serializer.toJson<String?>(vpnHost),
+      'vpnPort': serializer.toJson<int>(vpnPort),
+      'fallbackMirrorEnabled': serializer.toJson<int>(fallbackMirrorEnabled),
       'createdAt': serializer.toJson<int>(createdAt),
     };
   }
@@ -9078,6 +10767,10 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
     Value<String?> lastPushedHlc = const Value.absent(),
     Value<int?> lastSyncAt = const Value.absent(),
     int? isRevoked,
+    String? deviceRole,
+    Value<String?> vpnHost = const Value.absent(),
+    int? vpnPort,
+    int? fallbackMirrorEnabled,
     int? createdAt,
   }) => PairedDevice(
     deviceId: deviceId ?? this.deviceId,
@@ -9096,6 +10789,10 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
         : this.lastPushedHlc,
     lastSyncAt: lastSyncAt.present ? lastSyncAt.value : this.lastSyncAt,
     isRevoked: isRevoked ?? this.isRevoked,
+    deviceRole: deviceRole ?? this.deviceRole,
+    vpnHost: vpnHost.present ? vpnHost.value : this.vpnHost,
+    vpnPort: vpnPort ?? this.vpnPort,
+    fallbackMirrorEnabled: fallbackMirrorEnabled ?? this.fallbackMirrorEnabled,
     createdAt: createdAt ?? this.createdAt,
   );
   PairedDevice copyWithCompanion(PairedDevicesCompanion data) {
@@ -9124,6 +10821,14 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
           ? data.lastSyncAt.value
           : this.lastSyncAt,
       isRevoked: data.isRevoked.present ? data.isRevoked.value : this.isRevoked,
+      deviceRole: data.deviceRole.present
+          ? data.deviceRole.value
+          : this.deviceRole,
+      vpnHost: data.vpnHost.present ? data.vpnHost.value : this.vpnHost,
+      vpnPort: data.vpnPort.present ? data.vpnPort.value : this.vpnPort,
+      fallbackMirrorEnabled: data.fallbackMirrorEnabled.present
+          ? data.fallbackMirrorEnabled.value
+          : this.fallbackMirrorEnabled,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
   }
@@ -9141,6 +10846,10 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
           ..write('lastPushedHlc: $lastPushedHlc, ')
           ..write('lastSyncAt: $lastSyncAt, ')
           ..write('isRevoked: $isRevoked, ')
+          ..write('deviceRole: $deviceRole, ')
+          ..write('vpnHost: $vpnHost, ')
+          ..write('vpnPort: $vpnPort, ')
+          ..write('fallbackMirrorEnabled: $fallbackMirrorEnabled, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
@@ -9158,6 +10867,10 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
     lastPushedHlc,
     lastSyncAt,
     isRevoked,
+    deviceRole,
+    vpnHost,
+    vpnPort,
+    fallbackMirrorEnabled,
     createdAt,
   );
   @override
@@ -9174,6 +10887,10 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
           other.lastPushedHlc == this.lastPushedHlc &&
           other.lastSyncAt == this.lastSyncAt &&
           other.isRevoked == this.isRevoked &&
+          other.deviceRole == this.deviceRole &&
+          other.vpnHost == this.vpnHost &&
+          other.vpnPort == this.vpnPort &&
+          other.fallbackMirrorEnabled == this.fallbackMirrorEnabled &&
           other.createdAt == this.createdAt);
 }
 
@@ -9188,6 +10905,10 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
   final Value<String?> lastPushedHlc;
   final Value<int?> lastSyncAt;
   final Value<int> isRevoked;
+  final Value<String> deviceRole;
+  final Value<String?> vpnHost;
+  final Value<int> vpnPort;
+  final Value<int> fallbackMirrorEnabled;
   final Value<int> createdAt;
   final Value<int> rowid;
   const PairedDevicesCompanion({
@@ -9201,6 +10922,10 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
     this.lastPushedHlc = const Value.absent(),
     this.lastSyncAt = const Value.absent(),
     this.isRevoked = const Value.absent(),
+    this.deviceRole = const Value.absent(),
+    this.vpnHost = const Value.absent(),
+    this.vpnPort = const Value.absent(),
+    this.fallbackMirrorEnabled = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -9215,6 +10940,10 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
     this.lastPushedHlc = const Value.absent(),
     this.lastSyncAt = const Value.absent(),
     this.isRevoked = const Value.absent(),
+    this.deviceRole = const Value.absent(),
+    this.vpnHost = const Value.absent(),
+    this.vpnPort = const Value.absent(),
+    this.fallbackMirrorEnabled = const Value.absent(),
     required int createdAt,
     this.rowid = const Value.absent(),
   }) : deviceId = Value(deviceId),
@@ -9233,6 +10962,10 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
     Expression<String>? lastPushedHlc,
     Expression<int>? lastSyncAt,
     Expression<int>? isRevoked,
+    Expression<String>? deviceRole,
+    Expression<String>? vpnHost,
+    Expression<int>? vpnPort,
+    Expression<int>? fallbackMirrorEnabled,
     Expression<int>? createdAt,
     Expression<int>? rowid,
   }) {
@@ -9248,6 +10981,11 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
       if (lastPushedHlc != null) 'last_pushed_hlc': lastPushedHlc,
       if (lastSyncAt != null) 'last_sync_at': lastSyncAt,
       if (isRevoked != null) 'is_revoked': isRevoked,
+      if (deviceRole != null) 'device_role': deviceRole,
+      if (vpnHost != null) 'vpn_host': vpnHost,
+      if (vpnPort != null) 'vpn_port': vpnPort,
+      if (fallbackMirrorEnabled != null)
+        'fallback_mirror_enabled': fallbackMirrorEnabled,
       if (createdAt != null) 'created_at': createdAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -9264,6 +11002,10 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
     Value<String?>? lastPushedHlc,
     Value<int?>? lastSyncAt,
     Value<int>? isRevoked,
+    Value<String>? deviceRole,
+    Value<String?>? vpnHost,
+    Value<int>? vpnPort,
+    Value<int>? fallbackMirrorEnabled,
     Value<int>? createdAt,
     Value<int>? rowid,
   }) {
@@ -9279,6 +11021,11 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
       lastPushedHlc: lastPushedHlc ?? this.lastPushedHlc,
       lastSyncAt: lastSyncAt ?? this.lastSyncAt,
       isRevoked: isRevoked ?? this.isRevoked,
+      deviceRole: deviceRole ?? this.deviceRole,
+      vpnHost: vpnHost ?? this.vpnHost,
+      vpnPort: vpnPort ?? this.vpnPort,
+      fallbackMirrorEnabled:
+          fallbackMirrorEnabled ?? this.fallbackMirrorEnabled,
       createdAt: createdAt ?? this.createdAt,
       rowid: rowid ?? this.rowid,
     );
@@ -9319,6 +11066,20 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
     if (isRevoked.present) {
       map['is_revoked'] = Variable<int>(isRevoked.value);
     }
+    if (deviceRole.present) {
+      map['device_role'] = Variable<String>(deviceRole.value);
+    }
+    if (vpnHost.present) {
+      map['vpn_host'] = Variable<String>(vpnHost.value);
+    }
+    if (vpnPort.present) {
+      map['vpn_port'] = Variable<int>(vpnPort.value);
+    }
+    if (fallbackMirrorEnabled.present) {
+      map['fallback_mirror_enabled'] = Variable<int>(
+        fallbackMirrorEnabled.value,
+      );
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<int>(createdAt.value);
     }
@@ -9341,6 +11102,10 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
           ..write('lastPushedHlc: $lastPushedHlc, ')
           ..write('lastSyncAt: $lastSyncAt, ')
           ..write('isRevoked: $isRevoked, ')
+          ..write('deviceRole: $deviceRole, ')
+          ..write('vpnHost: $vpnHost, ')
+          ..write('vpnPort: $vpnPort, ')
+          ..write('fallbackMirrorEnabled: $fallbackMirrorEnabled, ')
           ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -11021,10 +12786,2535 @@ class SyncConflictsCompanion extends UpdateCompanion<SyncConflict> {
   }
 }
 
+class $SmartFoldersTable extends SmartFolders
+    with TableInfo<$SmartFoldersTable, SmartFolder> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SmartFoldersTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _workspaceIdMeta = const VerificationMeta(
+    'workspaceId',
+  );
+  @override
+  late final GeneratedColumn<String> workspaceId = GeneratedColumn<String>(
+    'workspace_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES workspaces (id)',
+    ),
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _iconMeta = const VerificationMeta('icon');
+  @override
+  late final GeneratedColumn<String> icon = GeneratedColumn<String>(
+    'icon',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _colorHexMeta = const VerificationMeta(
+    'colorHex',
+  );
+  @override
+  late final GeneratedColumn<String> colorHex = GeneratedColumn<String>(
+    'color_hex',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _filterQueryJsonMeta = const VerificationMeta(
+    'filterQueryJson',
+  );
+  @override
+  late final GeneratedColumn<String> filterQueryJson = GeneratedColumn<String>(
+    'filter_query_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sortOrderMeta = const VerificationMeta(
+    'sortOrder',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
+    'sort_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _isDeletedMeta = const VerificationMeta(
+    'isDeleted',
+  );
+  @override
+  late final GeneratedColumn<int> isDeleted = GeneratedColumn<int>(
+    'is_deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _hlcUpdatedAtMeta = const VerificationMeta(
+    'hlcUpdatedAt',
+  );
+  @override
+  late final GeneratedColumn<String> hlcUpdatedAt = GeneratedColumn<String>(
+    'hlc_updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _originDeviceIdMeta = const VerificationMeta(
+    'originDeviceId',
+  );
+  @override
+  late final GeneratedColumn<String> originDeviceId = GeneratedColumn<String>(
+    'origin_device_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    workspaceId,
+    name,
+    icon,
+    colorHex,
+    filterQueryJson,
+    sortOrder,
+    isDeleted,
+    hlcUpdatedAt,
+    originDeviceId,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'smart_folders';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SmartFolder> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('workspace_id')) {
+      context.handle(
+        _workspaceIdMeta,
+        workspaceId.isAcceptableOrUnknown(
+          data['workspace_id']!,
+          _workspaceIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_workspaceIdMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('icon')) {
+      context.handle(
+        _iconMeta,
+        icon.isAcceptableOrUnknown(data['icon']!, _iconMeta),
+      );
+    }
+    if (data.containsKey('color_hex')) {
+      context.handle(
+        _colorHexMeta,
+        colorHex.isAcceptableOrUnknown(data['color_hex']!, _colorHexMeta),
+      );
+    }
+    if (data.containsKey('filter_query_json')) {
+      context.handle(
+        _filterQueryJsonMeta,
+        filterQueryJson.isAcceptableOrUnknown(
+          data['filter_query_json']!,
+          _filterQueryJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_filterQueryJsonMeta);
+    }
+    if (data.containsKey('sort_order')) {
+      context.handle(
+        _sortOrderMeta,
+        sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta),
+      );
+    }
+    if (data.containsKey('is_deleted')) {
+      context.handle(
+        _isDeletedMeta,
+        isDeleted.isAcceptableOrUnknown(data['is_deleted']!, _isDeletedMeta),
+      );
+    }
+    if (data.containsKey('hlc_updated_at')) {
+      context.handle(
+        _hlcUpdatedAtMeta,
+        hlcUpdatedAt.isAcceptableOrUnknown(
+          data['hlc_updated_at']!,
+          _hlcUpdatedAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_hlcUpdatedAtMeta);
+    }
+    if (data.containsKey('origin_device_id')) {
+      context.handle(
+        _originDeviceIdMeta,
+        originDeviceId.isAcceptableOrUnknown(
+          data['origin_device_id']!,
+          _originDeviceIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_originDeviceIdMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  SmartFolder map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SmartFolder(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      workspaceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}workspace_id'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      icon: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}icon'],
+      ),
+      colorHex: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}color_hex'],
+      ),
+      filterQueryJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}filter_query_json'],
+      )!,
+      sortOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order'],
+      )!,
+      isDeleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_deleted'],
+      )!,
+      hlcUpdatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}hlc_updated_at'],
+      )!,
+      originDeviceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin_device_id'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $SmartFoldersTable createAlias(String alias) {
+    return $SmartFoldersTable(attachedDatabase, alias);
+  }
+}
+
+class SmartFolder extends DataClass implements Insertable<SmartFolder> {
+  final String id;
+  final String workspaceId;
+  final String name;
+  final String? icon;
+  final String? colorHex;
+  final String filterQueryJson;
+  final int sortOrder;
+  final int isDeleted;
+  final String hlcUpdatedAt;
+  final String originDeviceId;
+  final int updatedAt;
+  const SmartFolder({
+    required this.id,
+    required this.workspaceId,
+    required this.name,
+    this.icon,
+    this.colorHex,
+    required this.filterQueryJson,
+    required this.sortOrder,
+    required this.isDeleted,
+    required this.hlcUpdatedAt,
+    required this.originDeviceId,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['workspace_id'] = Variable<String>(workspaceId);
+    map['name'] = Variable<String>(name);
+    if (!nullToAbsent || icon != null) {
+      map['icon'] = Variable<String>(icon);
+    }
+    if (!nullToAbsent || colorHex != null) {
+      map['color_hex'] = Variable<String>(colorHex);
+    }
+    map['filter_query_json'] = Variable<String>(filterQueryJson);
+    map['sort_order'] = Variable<int>(sortOrder);
+    map['is_deleted'] = Variable<int>(isDeleted);
+    map['hlc_updated_at'] = Variable<String>(hlcUpdatedAt);
+    map['origin_device_id'] = Variable<String>(originDeviceId);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  SmartFoldersCompanion toCompanion(bool nullToAbsent) {
+    return SmartFoldersCompanion(
+      id: Value(id),
+      workspaceId: Value(workspaceId),
+      name: Value(name),
+      icon: icon == null && nullToAbsent ? const Value.absent() : Value(icon),
+      colorHex: colorHex == null && nullToAbsent
+          ? const Value.absent()
+          : Value(colorHex),
+      filterQueryJson: Value(filterQueryJson),
+      sortOrder: Value(sortOrder),
+      isDeleted: Value(isDeleted),
+      hlcUpdatedAt: Value(hlcUpdatedAt),
+      originDeviceId: Value(originDeviceId),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory SmartFolder.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SmartFolder(
+      id: serializer.fromJson<String>(json['id']),
+      workspaceId: serializer.fromJson<String>(json['workspaceId']),
+      name: serializer.fromJson<String>(json['name']),
+      icon: serializer.fromJson<String?>(json['icon']),
+      colorHex: serializer.fromJson<String?>(json['colorHex']),
+      filterQueryJson: serializer.fromJson<String>(json['filterQueryJson']),
+      sortOrder: serializer.fromJson<int>(json['sortOrder']),
+      isDeleted: serializer.fromJson<int>(json['isDeleted']),
+      hlcUpdatedAt: serializer.fromJson<String>(json['hlcUpdatedAt']),
+      originDeviceId: serializer.fromJson<String>(json['originDeviceId']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'workspaceId': serializer.toJson<String>(workspaceId),
+      'name': serializer.toJson<String>(name),
+      'icon': serializer.toJson<String?>(icon),
+      'colorHex': serializer.toJson<String?>(colorHex),
+      'filterQueryJson': serializer.toJson<String>(filterQueryJson),
+      'sortOrder': serializer.toJson<int>(sortOrder),
+      'isDeleted': serializer.toJson<int>(isDeleted),
+      'hlcUpdatedAt': serializer.toJson<String>(hlcUpdatedAt),
+      'originDeviceId': serializer.toJson<String>(originDeviceId),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  SmartFolder copyWith({
+    String? id,
+    String? workspaceId,
+    String? name,
+    Value<String?> icon = const Value.absent(),
+    Value<String?> colorHex = const Value.absent(),
+    String? filterQueryJson,
+    int? sortOrder,
+    int? isDeleted,
+    String? hlcUpdatedAt,
+    String? originDeviceId,
+    int? updatedAt,
+  }) => SmartFolder(
+    id: id ?? this.id,
+    workspaceId: workspaceId ?? this.workspaceId,
+    name: name ?? this.name,
+    icon: icon.present ? icon.value : this.icon,
+    colorHex: colorHex.present ? colorHex.value : this.colorHex,
+    filterQueryJson: filterQueryJson ?? this.filterQueryJson,
+    sortOrder: sortOrder ?? this.sortOrder,
+    isDeleted: isDeleted ?? this.isDeleted,
+    hlcUpdatedAt: hlcUpdatedAt ?? this.hlcUpdatedAt,
+    originDeviceId: originDeviceId ?? this.originDeviceId,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  SmartFolder copyWithCompanion(SmartFoldersCompanion data) {
+    return SmartFolder(
+      id: data.id.present ? data.id.value : this.id,
+      workspaceId: data.workspaceId.present
+          ? data.workspaceId.value
+          : this.workspaceId,
+      name: data.name.present ? data.name.value : this.name,
+      icon: data.icon.present ? data.icon.value : this.icon,
+      colorHex: data.colorHex.present ? data.colorHex.value : this.colorHex,
+      filterQueryJson: data.filterQueryJson.present
+          ? data.filterQueryJson.value
+          : this.filterQueryJson,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
+      isDeleted: data.isDeleted.present ? data.isDeleted.value : this.isDeleted,
+      hlcUpdatedAt: data.hlcUpdatedAt.present
+          ? data.hlcUpdatedAt.value
+          : this.hlcUpdatedAt,
+      originDeviceId: data.originDeviceId.present
+          ? data.originDeviceId.value
+          : this.originDeviceId,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SmartFolder(')
+          ..write('id: $id, ')
+          ..write('workspaceId: $workspaceId, ')
+          ..write('name: $name, ')
+          ..write('icon: $icon, ')
+          ..write('colorHex: $colorHex, ')
+          ..write('filterQueryJson: $filterQueryJson, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('isDeleted: $isDeleted, ')
+          ..write('hlcUpdatedAt: $hlcUpdatedAt, ')
+          ..write('originDeviceId: $originDeviceId, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    workspaceId,
+    name,
+    icon,
+    colorHex,
+    filterQueryJson,
+    sortOrder,
+    isDeleted,
+    hlcUpdatedAt,
+    originDeviceId,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SmartFolder &&
+          other.id == this.id &&
+          other.workspaceId == this.workspaceId &&
+          other.name == this.name &&
+          other.icon == this.icon &&
+          other.colorHex == this.colorHex &&
+          other.filterQueryJson == this.filterQueryJson &&
+          other.sortOrder == this.sortOrder &&
+          other.isDeleted == this.isDeleted &&
+          other.hlcUpdatedAt == this.hlcUpdatedAt &&
+          other.originDeviceId == this.originDeviceId &&
+          other.updatedAt == this.updatedAt);
+}
+
+class SmartFoldersCompanion extends UpdateCompanion<SmartFolder> {
+  final Value<String> id;
+  final Value<String> workspaceId;
+  final Value<String> name;
+  final Value<String?> icon;
+  final Value<String?> colorHex;
+  final Value<String> filterQueryJson;
+  final Value<int> sortOrder;
+  final Value<int> isDeleted;
+  final Value<String> hlcUpdatedAt;
+  final Value<String> originDeviceId;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const SmartFoldersCompanion({
+    this.id = const Value.absent(),
+    this.workspaceId = const Value.absent(),
+    this.name = const Value.absent(),
+    this.icon = const Value.absent(),
+    this.colorHex = const Value.absent(),
+    this.filterQueryJson = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.isDeleted = const Value.absent(),
+    this.hlcUpdatedAt = const Value.absent(),
+    this.originDeviceId = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SmartFoldersCompanion.insert({
+    required String id,
+    required String workspaceId,
+    required String name,
+    this.icon = const Value.absent(),
+    this.colorHex = const Value.absent(),
+    required String filterQueryJson,
+    this.sortOrder = const Value.absent(),
+    this.isDeleted = const Value.absent(),
+    required String hlcUpdatedAt,
+    required String originDeviceId,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       workspaceId = Value(workspaceId),
+       name = Value(name),
+       filterQueryJson = Value(filterQueryJson),
+       hlcUpdatedAt = Value(hlcUpdatedAt),
+       originDeviceId = Value(originDeviceId),
+       updatedAt = Value(updatedAt);
+  static Insertable<SmartFolder> custom({
+    Expression<String>? id,
+    Expression<String>? workspaceId,
+    Expression<String>? name,
+    Expression<String>? icon,
+    Expression<String>? colorHex,
+    Expression<String>? filterQueryJson,
+    Expression<int>? sortOrder,
+    Expression<int>? isDeleted,
+    Expression<String>? hlcUpdatedAt,
+    Expression<String>? originDeviceId,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (workspaceId != null) 'workspace_id': workspaceId,
+      if (name != null) 'name': name,
+      if (icon != null) 'icon': icon,
+      if (colorHex != null) 'color_hex': colorHex,
+      if (filterQueryJson != null) 'filter_query_json': filterQueryJson,
+      if (sortOrder != null) 'sort_order': sortOrder,
+      if (isDeleted != null) 'is_deleted': isDeleted,
+      if (hlcUpdatedAt != null) 'hlc_updated_at': hlcUpdatedAt,
+      if (originDeviceId != null) 'origin_device_id': originDeviceId,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SmartFoldersCompanion copyWith({
+    Value<String>? id,
+    Value<String>? workspaceId,
+    Value<String>? name,
+    Value<String?>? icon,
+    Value<String?>? colorHex,
+    Value<String>? filterQueryJson,
+    Value<int>? sortOrder,
+    Value<int>? isDeleted,
+    Value<String>? hlcUpdatedAt,
+    Value<String>? originDeviceId,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return SmartFoldersCompanion(
+      id: id ?? this.id,
+      workspaceId: workspaceId ?? this.workspaceId,
+      name: name ?? this.name,
+      icon: icon ?? this.icon,
+      colorHex: colorHex ?? this.colorHex,
+      filterQueryJson: filterQueryJson ?? this.filterQueryJson,
+      sortOrder: sortOrder ?? this.sortOrder,
+      isDeleted: isDeleted ?? this.isDeleted,
+      hlcUpdatedAt: hlcUpdatedAt ?? this.hlcUpdatedAt,
+      originDeviceId: originDeviceId ?? this.originDeviceId,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (workspaceId.present) {
+      map['workspace_id'] = Variable<String>(workspaceId.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (icon.present) {
+      map['icon'] = Variable<String>(icon.value);
+    }
+    if (colorHex.present) {
+      map['color_hex'] = Variable<String>(colorHex.value);
+    }
+    if (filterQueryJson.present) {
+      map['filter_query_json'] = Variable<String>(filterQueryJson.value);
+    }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<int>(sortOrder.value);
+    }
+    if (isDeleted.present) {
+      map['is_deleted'] = Variable<int>(isDeleted.value);
+    }
+    if (hlcUpdatedAt.present) {
+      map['hlc_updated_at'] = Variable<String>(hlcUpdatedAt.value);
+    }
+    if (originDeviceId.present) {
+      map['origin_device_id'] = Variable<String>(originDeviceId.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SmartFoldersCompanion(')
+          ..write('id: $id, ')
+          ..write('workspaceId: $workspaceId, ')
+          ..write('name: $name, ')
+          ..write('icon: $icon, ')
+          ..write('colorHex: $colorHex, ')
+          ..write('filterQueryJson: $filterQueryJson, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('isDeleted: $isDeleted, ')
+          ..write('hlcUpdatedAt: $hlcUpdatedAt, ')
+          ..write('originDeviceId: $originDeviceId, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $RoutingRulesTable extends RoutingRules
+    with TableInfo<$RoutingRulesTable, RoutingRule> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $RoutingRulesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _workspaceIdMeta = const VerificationMeta(
+    'workspaceId',
+  );
+  @override
+  late final GeneratedColumn<String> workspaceId = GeneratedColumn<String>(
+    'workspace_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES workspaces (id)',
+    ),
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _priorityMeta = const VerificationMeta(
+    'priority',
+  );
+  @override
+  late final GeneratedColumn<int> priority = GeneratedColumn<int>(
+    'priority',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(100),
+  );
+  static const VerificationMeta _isEnabledMeta = const VerificationMeta(
+    'isEnabled',
+  );
+  @override
+  late final GeneratedColumn<int> isEnabled = GeneratedColumn<int>(
+    'is_enabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _conditionsJsonMeta = const VerificationMeta(
+    'conditionsJson',
+  );
+  @override
+  late final GeneratedColumn<String> conditionsJson = GeneratedColumn<String>(
+    'conditions_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _targetFolderIdMeta = const VerificationMeta(
+    'targetFolderId',
+  );
+  @override
+  late final GeneratedColumn<String> targetFolderId = GeneratedColumn<String>(
+    'target_folder_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES archive_folders (id)',
+    ),
+  );
+  static const VerificationMeta _targetPathTemplateMeta =
+      const VerificationMeta('targetPathTemplate');
+  @override
+  late final GeneratedColumn<String> targetPathTemplate =
+      GeneratedColumn<String>(
+        'target_path_template',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _actionsJsonMeta = const VerificationMeta(
+    'actionsJson',
+  );
+  @override
+  late final GeneratedColumn<String> actionsJson = GeneratedColumn<String>(
+    'actions_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _minConfidenceMeta = const VerificationMeta(
+    'minConfidence',
+  );
+  @override
+  late final GeneratedColumn<double> minConfidence = GeneratedColumn<double>(
+    'min_confidence',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0.8),
+  );
+  static const VerificationMeta _isDeletedMeta = const VerificationMeta(
+    'isDeleted',
+  );
+  @override
+  late final GeneratedColumn<int> isDeleted = GeneratedColumn<int>(
+    'is_deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _hlcUpdatedAtMeta = const VerificationMeta(
+    'hlcUpdatedAt',
+  );
+  @override
+  late final GeneratedColumn<String> hlcUpdatedAt = GeneratedColumn<String>(
+    'hlc_updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _originDeviceIdMeta = const VerificationMeta(
+    'originDeviceId',
+  );
+  @override
+  late final GeneratedColumn<String> originDeviceId = GeneratedColumn<String>(
+    'origin_device_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    workspaceId,
+    name,
+    priority,
+    isEnabled,
+    conditionsJson,
+    targetFolderId,
+    targetPathTemplate,
+    actionsJson,
+    minConfidence,
+    isDeleted,
+    hlcUpdatedAt,
+    originDeviceId,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'routing_rules';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<RoutingRule> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('workspace_id')) {
+      context.handle(
+        _workspaceIdMeta,
+        workspaceId.isAcceptableOrUnknown(
+          data['workspace_id']!,
+          _workspaceIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_workspaceIdMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('priority')) {
+      context.handle(
+        _priorityMeta,
+        priority.isAcceptableOrUnknown(data['priority']!, _priorityMeta),
+      );
+    }
+    if (data.containsKey('is_enabled')) {
+      context.handle(
+        _isEnabledMeta,
+        isEnabled.isAcceptableOrUnknown(data['is_enabled']!, _isEnabledMeta),
+      );
+    }
+    if (data.containsKey('conditions_json')) {
+      context.handle(
+        _conditionsJsonMeta,
+        conditionsJson.isAcceptableOrUnknown(
+          data['conditions_json']!,
+          _conditionsJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conditionsJsonMeta);
+    }
+    if (data.containsKey('target_folder_id')) {
+      context.handle(
+        _targetFolderIdMeta,
+        targetFolderId.isAcceptableOrUnknown(
+          data['target_folder_id']!,
+          _targetFolderIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('target_path_template')) {
+      context.handle(
+        _targetPathTemplateMeta,
+        targetPathTemplate.isAcceptableOrUnknown(
+          data['target_path_template']!,
+          _targetPathTemplateMeta,
+        ),
+      );
+    }
+    if (data.containsKey('actions_json')) {
+      context.handle(
+        _actionsJsonMeta,
+        actionsJson.isAcceptableOrUnknown(
+          data['actions_json']!,
+          _actionsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('min_confidence')) {
+      context.handle(
+        _minConfidenceMeta,
+        minConfidence.isAcceptableOrUnknown(
+          data['min_confidence']!,
+          _minConfidenceMeta,
+        ),
+      );
+    }
+    if (data.containsKey('is_deleted')) {
+      context.handle(
+        _isDeletedMeta,
+        isDeleted.isAcceptableOrUnknown(data['is_deleted']!, _isDeletedMeta),
+      );
+    }
+    if (data.containsKey('hlc_updated_at')) {
+      context.handle(
+        _hlcUpdatedAtMeta,
+        hlcUpdatedAt.isAcceptableOrUnknown(
+          data['hlc_updated_at']!,
+          _hlcUpdatedAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_hlcUpdatedAtMeta);
+    }
+    if (data.containsKey('origin_device_id')) {
+      context.handle(
+        _originDeviceIdMeta,
+        originDeviceId.isAcceptableOrUnknown(
+          data['origin_device_id']!,
+          _originDeviceIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_originDeviceIdMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  RoutingRule map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return RoutingRule(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      workspaceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}workspace_id'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      priority: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}priority'],
+      )!,
+      isEnabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_enabled'],
+      )!,
+      conditionsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conditions_json'],
+      )!,
+      targetFolderId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_folder_id'],
+      ),
+      targetPathTemplate: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_path_template'],
+      ),
+      actionsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}actions_json'],
+      ),
+      minConfidence: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}min_confidence'],
+      )!,
+      isDeleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_deleted'],
+      )!,
+      hlcUpdatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}hlc_updated_at'],
+      )!,
+      originDeviceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin_device_id'],
+      )!,
+    );
+  }
+
+  @override
+  $RoutingRulesTable createAlias(String alias) {
+    return $RoutingRulesTable(attachedDatabase, alias);
+  }
+}
+
+class RoutingRule extends DataClass implements Insertable<RoutingRule> {
+  final String id;
+  final String workspaceId;
+  final String name;
+  final int priority;
+  final int isEnabled;
+  final String conditionsJson;
+  final String? targetFolderId;
+  final String? targetPathTemplate;
+  final String? actionsJson;
+  final double minConfidence;
+  final int isDeleted;
+  final String hlcUpdatedAt;
+  final String originDeviceId;
+  const RoutingRule({
+    required this.id,
+    required this.workspaceId,
+    required this.name,
+    required this.priority,
+    required this.isEnabled,
+    required this.conditionsJson,
+    this.targetFolderId,
+    this.targetPathTemplate,
+    this.actionsJson,
+    required this.minConfidence,
+    required this.isDeleted,
+    required this.hlcUpdatedAt,
+    required this.originDeviceId,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['workspace_id'] = Variable<String>(workspaceId);
+    map['name'] = Variable<String>(name);
+    map['priority'] = Variable<int>(priority);
+    map['is_enabled'] = Variable<int>(isEnabled);
+    map['conditions_json'] = Variable<String>(conditionsJson);
+    if (!nullToAbsent || targetFolderId != null) {
+      map['target_folder_id'] = Variable<String>(targetFolderId);
+    }
+    if (!nullToAbsent || targetPathTemplate != null) {
+      map['target_path_template'] = Variable<String>(targetPathTemplate);
+    }
+    if (!nullToAbsent || actionsJson != null) {
+      map['actions_json'] = Variable<String>(actionsJson);
+    }
+    map['min_confidence'] = Variable<double>(minConfidence);
+    map['is_deleted'] = Variable<int>(isDeleted);
+    map['hlc_updated_at'] = Variable<String>(hlcUpdatedAt);
+    map['origin_device_id'] = Variable<String>(originDeviceId);
+    return map;
+  }
+
+  RoutingRulesCompanion toCompanion(bool nullToAbsent) {
+    return RoutingRulesCompanion(
+      id: Value(id),
+      workspaceId: Value(workspaceId),
+      name: Value(name),
+      priority: Value(priority),
+      isEnabled: Value(isEnabled),
+      conditionsJson: Value(conditionsJson),
+      targetFolderId: targetFolderId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(targetFolderId),
+      targetPathTemplate: targetPathTemplate == null && nullToAbsent
+          ? const Value.absent()
+          : Value(targetPathTemplate),
+      actionsJson: actionsJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(actionsJson),
+      minConfidence: Value(minConfidence),
+      isDeleted: Value(isDeleted),
+      hlcUpdatedAt: Value(hlcUpdatedAt),
+      originDeviceId: Value(originDeviceId),
+    );
+  }
+
+  factory RoutingRule.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return RoutingRule(
+      id: serializer.fromJson<String>(json['id']),
+      workspaceId: serializer.fromJson<String>(json['workspaceId']),
+      name: serializer.fromJson<String>(json['name']),
+      priority: serializer.fromJson<int>(json['priority']),
+      isEnabled: serializer.fromJson<int>(json['isEnabled']),
+      conditionsJson: serializer.fromJson<String>(json['conditionsJson']),
+      targetFolderId: serializer.fromJson<String?>(json['targetFolderId']),
+      targetPathTemplate: serializer.fromJson<String?>(
+        json['targetPathTemplate'],
+      ),
+      actionsJson: serializer.fromJson<String?>(json['actionsJson']),
+      minConfidence: serializer.fromJson<double>(json['minConfidence']),
+      isDeleted: serializer.fromJson<int>(json['isDeleted']),
+      hlcUpdatedAt: serializer.fromJson<String>(json['hlcUpdatedAt']),
+      originDeviceId: serializer.fromJson<String>(json['originDeviceId']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'workspaceId': serializer.toJson<String>(workspaceId),
+      'name': serializer.toJson<String>(name),
+      'priority': serializer.toJson<int>(priority),
+      'isEnabled': serializer.toJson<int>(isEnabled),
+      'conditionsJson': serializer.toJson<String>(conditionsJson),
+      'targetFolderId': serializer.toJson<String?>(targetFolderId),
+      'targetPathTemplate': serializer.toJson<String?>(targetPathTemplate),
+      'actionsJson': serializer.toJson<String?>(actionsJson),
+      'minConfidence': serializer.toJson<double>(minConfidence),
+      'isDeleted': serializer.toJson<int>(isDeleted),
+      'hlcUpdatedAt': serializer.toJson<String>(hlcUpdatedAt),
+      'originDeviceId': serializer.toJson<String>(originDeviceId),
+    };
+  }
+
+  RoutingRule copyWith({
+    String? id,
+    String? workspaceId,
+    String? name,
+    int? priority,
+    int? isEnabled,
+    String? conditionsJson,
+    Value<String?> targetFolderId = const Value.absent(),
+    Value<String?> targetPathTemplate = const Value.absent(),
+    Value<String?> actionsJson = const Value.absent(),
+    double? minConfidence,
+    int? isDeleted,
+    String? hlcUpdatedAt,
+    String? originDeviceId,
+  }) => RoutingRule(
+    id: id ?? this.id,
+    workspaceId: workspaceId ?? this.workspaceId,
+    name: name ?? this.name,
+    priority: priority ?? this.priority,
+    isEnabled: isEnabled ?? this.isEnabled,
+    conditionsJson: conditionsJson ?? this.conditionsJson,
+    targetFolderId: targetFolderId.present
+        ? targetFolderId.value
+        : this.targetFolderId,
+    targetPathTemplate: targetPathTemplate.present
+        ? targetPathTemplate.value
+        : this.targetPathTemplate,
+    actionsJson: actionsJson.present ? actionsJson.value : this.actionsJson,
+    minConfidence: minConfidence ?? this.minConfidence,
+    isDeleted: isDeleted ?? this.isDeleted,
+    hlcUpdatedAt: hlcUpdatedAt ?? this.hlcUpdatedAt,
+    originDeviceId: originDeviceId ?? this.originDeviceId,
+  );
+  RoutingRule copyWithCompanion(RoutingRulesCompanion data) {
+    return RoutingRule(
+      id: data.id.present ? data.id.value : this.id,
+      workspaceId: data.workspaceId.present
+          ? data.workspaceId.value
+          : this.workspaceId,
+      name: data.name.present ? data.name.value : this.name,
+      priority: data.priority.present ? data.priority.value : this.priority,
+      isEnabled: data.isEnabled.present ? data.isEnabled.value : this.isEnabled,
+      conditionsJson: data.conditionsJson.present
+          ? data.conditionsJson.value
+          : this.conditionsJson,
+      targetFolderId: data.targetFolderId.present
+          ? data.targetFolderId.value
+          : this.targetFolderId,
+      targetPathTemplate: data.targetPathTemplate.present
+          ? data.targetPathTemplate.value
+          : this.targetPathTemplate,
+      actionsJson: data.actionsJson.present
+          ? data.actionsJson.value
+          : this.actionsJson,
+      minConfidence: data.minConfidence.present
+          ? data.minConfidence.value
+          : this.minConfidence,
+      isDeleted: data.isDeleted.present ? data.isDeleted.value : this.isDeleted,
+      hlcUpdatedAt: data.hlcUpdatedAt.present
+          ? data.hlcUpdatedAt.value
+          : this.hlcUpdatedAt,
+      originDeviceId: data.originDeviceId.present
+          ? data.originDeviceId.value
+          : this.originDeviceId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('RoutingRule(')
+          ..write('id: $id, ')
+          ..write('workspaceId: $workspaceId, ')
+          ..write('name: $name, ')
+          ..write('priority: $priority, ')
+          ..write('isEnabled: $isEnabled, ')
+          ..write('conditionsJson: $conditionsJson, ')
+          ..write('targetFolderId: $targetFolderId, ')
+          ..write('targetPathTemplate: $targetPathTemplate, ')
+          ..write('actionsJson: $actionsJson, ')
+          ..write('minConfidence: $minConfidence, ')
+          ..write('isDeleted: $isDeleted, ')
+          ..write('hlcUpdatedAt: $hlcUpdatedAt, ')
+          ..write('originDeviceId: $originDeviceId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    workspaceId,
+    name,
+    priority,
+    isEnabled,
+    conditionsJson,
+    targetFolderId,
+    targetPathTemplate,
+    actionsJson,
+    minConfidence,
+    isDeleted,
+    hlcUpdatedAt,
+    originDeviceId,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is RoutingRule &&
+          other.id == this.id &&
+          other.workspaceId == this.workspaceId &&
+          other.name == this.name &&
+          other.priority == this.priority &&
+          other.isEnabled == this.isEnabled &&
+          other.conditionsJson == this.conditionsJson &&
+          other.targetFolderId == this.targetFolderId &&
+          other.targetPathTemplate == this.targetPathTemplate &&
+          other.actionsJson == this.actionsJson &&
+          other.minConfidence == this.minConfidence &&
+          other.isDeleted == this.isDeleted &&
+          other.hlcUpdatedAt == this.hlcUpdatedAt &&
+          other.originDeviceId == this.originDeviceId);
+}
+
+class RoutingRulesCompanion extends UpdateCompanion<RoutingRule> {
+  final Value<String> id;
+  final Value<String> workspaceId;
+  final Value<String> name;
+  final Value<int> priority;
+  final Value<int> isEnabled;
+  final Value<String> conditionsJson;
+  final Value<String?> targetFolderId;
+  final Value<String?> targetPathTemplate;
+  final Value<String?> actionsJson;
+  final Value<double> minConfidence;
+  final Value<int> isDeleted;
+  final Value<String> hlcUpdatedAt;
+  final Value<String> originDeviceId;
+  final Value<int> rowid;
+  const RoutingRulesCompanion({
+    this.id = const Value.absent(),
+    this.workspaceId = const Value.absent(),
+    this.name = const Value.absent(),
+    this.priority = const Value.absent(),
+    this.isEnabled = const Value.absent(),
+    this.conditionsJson = const Value.absent(),
+    this.targetFolderId = const Value.absent(),
+    this.targetPathTemplate = const Value.absent(),
+    this.actionsJson = const Value.absent(),
+    this.minConfidence = const Value.absent(),
+    this.isDeleted = const Value.absent(),
+    this.hlcUpdatedAt = const Value.absent(),
+    this.originDeviceId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  RoutingRulesCompanion.insert({
+    required String id,
+    required String workspaceId,
+    required String name,
+    this.priority = const Value.absent(),
+    this.isEnabled = const Value.absent(),
+    required String conditionsJson,
+    this.targetFolderId = const Value.absent(),
+    this.targetPathTemplate = const Value.absent(),
+    this.actionsJson = const Value.absent(),
+    this.minConfidence = const Value.absent(),
+    this.isDeleted = const Value.absent(),
+    required String hlcUpdatedAt,
+    required String originDeviceId,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       workspaceId = Value(workspaceId),
+       name = Value(name),
+       conditionsJson = Value(conditionsJson),
+       hlcUpdatedAt = Value(hlcUpdatedAt),
+       originDeviceId = Value(originDeviceId);
+  static Insertable<RoutingRule> custom({
+    Expression<String>? id,
+    Expression<String>? workspaceId,
+    Expression<String>? name,
+    Expression<int>? priority,
+    Expression<int>? isEnabled,
+    Expression<String>? conditionsJson,
+    Expression<String>? targetFolderId,
+    Expression<String>? targetPathTemplate,
+    Expression<String>? actionsJson,
+    Expression<double>? minConfidence,
+    Expression<int>? isDeleted,
+    Expression<String>? hlcUpdatedAt,
+    Expression<String>? originDeviceId,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (workspaceId != null) 'workspace_id': workspaceId,
+      if (name != null) 'name': name,
+      if (priority != null) 'priority': priority,
+      if (isEnabled != null) 'is_enabled': isEnabled,
+      if (conditionsJson != null) 'conditions_json': conditionsJson,
+      if (targetFolderId != null) 'target_folder_id': targetFolderId,
+      if (targetPathTemplate != null)
+        'target_path_template': targetPathTemplate,
+      if (actionsJson != null) 'actions_json': actionsJson,
+      if (minConfidence != null) 'min_confidence': minConfidence,
+      if (isDeleted != null) 'is_deleted': isDeleted,
+      if (hlcUpdatedAt != null) 'hlc_updated_at': hlcUpdatedAt,
+      if (originDeviceId != null) 'origin_device_id': originDeviceId,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  RoutingRulesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? workspaceId,
+    Value<String>? name,
+    Value<int>? priority,
+    Value<int>? isEnabled,
+    Value<String>? conditionsJson,
+    Value<String?>? targetFolderId,
+    Value<String?>? targetPathTemplate,
+    Value<String?>? actionsJson,
+    Value<double>? minConfidence,
+    Value<int>? isDeleted,
+    Value<String>? hlcUpdatedAt,
+    Value<String>? originDeviceId,
+    Value<int>? rowid,
+  }) {
+    return RoutingRulesCompanion(
+      id: id ?? this.id,
+      workspaceId: workspaceId ?? this.workspaceId,
+      name: name ?? this.name,
+      priority: priority ?? this.priority,
+      isEnabled: isEnabled ?? this.isEnabled,
+      conditionsJson: conditionsJson ?? this.conditionsJson,
+      targetFolderId: targetFolderId ?? this.targetFolderId,
+      targetPathTemplate: targetPathTemplate ?? this.targetPathTemplate,
+      actionsJson: actionsJson ?? this.actionsJson,
+      minConfidence: minConfidence ?? this.minConfidence,
+      isDeleted: isDeleted ?? this.isDeleted,
+      hlcUpdatedAt: hlcUpdatedAt ?? this.hlcUpdatedAt,
+      originDeviceId: originDeviceId ?? this.originDeviceId,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (workspaceId.present) {
+      map['workspace_id'] = Variable<String>(workspaceId.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (priority.present) {
+      map['priority'] = Variable<int>(priority.value);
+    }
+    if (isEnabled.present) {
+      map['is_enabled'] = Variable<int>(isEnabled.value);
+    }
+    if (conditionsJson.present) {
+      map['conditions_json'] = Variable<String>(conditionsJson.value);
+    }
+    if (targetFolderId.present) {
+      map['target_folder_id'] = Variable<String>(targetFolderId.value);
+    }
+    if (targetPathTemplate.present) {
+      map['target_path_template'] = Variable<String>(targetPathTemplate.value);
+    }
+    if (actionsJson.present) {
+      map['actions_json'] = Variable<String>(actionsJson.value);
+    }
+    if (minConfidence.present) {
+      map['min_confidence'] = Variable<double>(minConfidence.value);
+    }
+    if (isDeleted.present) {
+      map['is_deleted'] = Variable<int>(isDeleted.value);
+    }
+    if (hlcUpdatedAt.present) {
+      map['hlc_updated_at'] = Variable<String>(hlcUpdatedAt.value);
+    }
+    if (originDeviceId.present) {
+      map['origin_device_id'] = Variable<String>(originDeviceId.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('RoutingRulesCompanion(')
+          ..write('id: $id, ')
+          ..write('workspaceId: $workspaceId, ')
+          ..write('name: $name, ')
+          ..write('priority: $priority, ')
+          ..write('isEnabled: $isEnabled, ')
+          ..write('conditionsJson: $conditionsJson, ')
+          ..write('targetFolderId: $targetFolderId, ')
+          ..write('targetPathTemplate: $targetPathTemplate, ')
+          ..write('actionsJson: $actionsJson, ')
+          ..write('minConfidence: $minConfidence, ')
+          ..write('isDeleted: $isDeleted, ')
+          ..write('hlcUpdatedAt: $hlcUpdatedAt, ')
+          ..write('originDeviceId: $originDeviceId, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $FolderClassifierTermsTable extends FolderClassifierTerms
+    with TableInfo<$FolderClassifierTermsTable, FolderClassifierTerm> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $FolderClassifierTermsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _folderIdMeta = const VerificationMeta(
+    'folderId',
+  );
+  @override
+  late final GeneratedColumn<String> folderId = GeneratedColumn<String>(
+    'folder_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES archive_folders (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _termMeta = const VerificationMeta('term');
+  @override
+  late final GeneratedColumn<String> term = GeneratedColumn<String>(
+    'term',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _manualWeightMeta = const VerificationMeta(
+    'manualWeight',
+  );
+  @override
+  late final GeneratedColumn<double> manualWeight = GeneratedColumn<double>(
+    'manual_weight',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _learnedCountMeta = const VerificationMeta(
+    'learnedCount',
+  );
+  @override
+  late final GeneratedColumn<int> learnedCount = GeneratedColumn<int>(
+    'learned_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _isDeletedMeta = const VerificationMeta(
+    'isDeleted',
+  );
+  @override
+  late final GeneratedColumn<int> isDeleted = GeneratedColumn<int>(
+    'is_deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _hlcUpdatedAtMeta = const VerificationMeta(
+    'hlcUpdatedAt',
+  );
+  @override
+  late final GeneratedColumn<String> hlcUpdatedAt = GeneratedColumn<String>(
+    'hlc_updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _originDeviceIdMeta = const VerificationMeta(
+    'originDeviceId',
+  );
+  @override
+  late final GeneratedColumn<String> originDeviceId = GeneratedColumn<String>(
+    'origin_device_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    folderId,
+    term,
+    manualWeight,
+    learnedCount,
+    updatedAt,
+    isDeleted,
+    hlcUpdatedAt,
+    originDeviceId,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'folder_classifier_terms';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<FolderClassifierTerm> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('folder_id')) {
+      context.handle(
+        _folderIdMeta,
+        folderId.isAcceptableOrUnknown(data['folder_id']!, _folderIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_folderIdMeta);
+    }
+    if (data.containsKey('term')) {
+      context.handle(
+        _termMeta,
+        term.isAcceptableOrUnknown(data['term']!, _termMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_termMeta);
+    }
+    if (data.containsKey('manual_weight')) {
+      context.handle(
+        _manualWeightMeta,
+        manualWeight.isAcceptableOrUnknown(
+          data['manual_weight']!,
+          _manualWeightMeta,
+        ),
+      );
+    }
+    if (data.containsKey('learned_count')) {
+      context.handle(
+        _learnedCountMeta,
+        learnedCount.isAcceptableOrUnknown(
+          data['learned_count']!,
+          _learnedCountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('is_deleted')) {
+      context.handle(
+        _isDeletedMeta,
+        isDeleted.isAcceptableOrUnknown(data['is_deleted']!, _isDeletedMeta),
+      );
+    }
+    if (data.containsKey('hlc_updated_at')) {
+      context.handle(
+        _hlcUpdatedAtMeta,
+        hlcUpdatedAt.isAcceptableOrUnknown(
+          data['hlc_updated_at']!,
+          _hlcUpdatedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('origin_device_id')) {
+      context.handle(
+        _originDeviceIdMeta,
+        originDeviceId.isAcceptableOrUnknown(
+          data['origin_device_id']!,
+          _originDeviceIdMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {folderId, term};
+  @override
+  FolderClassifierTerm map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return FolderClassifierTerm(
+      folderId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}folder_id'],
+      )!,
+      term: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}term'],
+      )!,
+      manualWeight: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}manual_weight'],
+      )!,
+      learnedCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}learned_count'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      isDeleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_deleted'],
+      )!,
+      hlcUpdatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}hlc_updated_at'],
+      )!,
+      originDeviceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin_device_id'],
+      )!,
+    );
+  }
+
+  @override
+  $FolderClassifierTermsTable createAlias(String alias) {
+    return $FolderClassifierTermsTable(attachedDatabase, alias);
+  }
+}
+
+class FolderClassifierTerm extends DataClass
+    implements Insertable<FolderClassifierTerm> {
+  final String folderId;
+  final String term;
+  final double manualWeight;
+  final int learnedCount;
+  final int updatedAt;
+  final int isDeleted;
+  final String hlcUpdatedAt;
+  final String originDeviceId;
+  const FolderClassifierTerm({
+    required this.folderId,
+    required this.term,
+    required this.manualWeight,
+    required this.learnedCount,
+    required this.updatedAt,
+    required this.isDeleted,
+    required this.hlcUpdatedAt,
+    required this.originDeviceId,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['folder_id'] = Variable<String>(folderId);
+    map['term'] = Variable<String>(term);
+    map['manual_weight'] = Variable<double>(manualWeight);
+    map['learned_count'] = Variable<int>(learnedCount);
+    map['updated_at'] = Variable<int>(updatedAt);
+    map['is_deleted'] = Variable<int>(isDeleted);
+    map['hlc_updated_at'] = Variable<String>(hlcUpdatedAt);
+    map['origin_device_id'] = Variable<String>(originDeviceId);
+    return map;
+  }
+
+  FolderClassifierTermsCompanion toCompanion(bool nullToAbsent) {
+    return FolderClassifierTermsCompanion(
+      folderId: Value(folderId),
+      term: Value(term),
+      manualWeight: Value(manualWeight),
+      learnedCount: Value(learnedCount),
+      updatedAt: Value(updatedAt),
+      isDeleted: Value(isDeleted),
+      hlcUpdatedAt: Value(hlcUpdatedAt),
+      originDeviceId: Value(originDeviceId),
+    );
+  }
+
+  factory FolderClassifierTerm.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return FolderClassifierTerm(
+      folderId: serializer.fromJson<String>(json['folderId']),
+      term: serializer.fromJson<String>(json['term']),
+      manualWeight: serializer.fromJson<double>(json['manualWeight']),
+      learnedCount: serializer.fromJson<int>(json['learnedCount']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      isDeleted: serializer.fromJson<int>(json['isDeleted']),
+      hlcUpdatedAt: serializer.fromJson<String>(json['hlcUpdatedAt']),
+      originDeviceId: serializer.fromJson<String>(json['originDeviceId']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'folderId': serializer.toJson<String>(folderId),
+      'term': serializer.toJson<String>(term),
+      'manualWeight': serializer.toJson<double>(manualWeight),
+      'learnedCount': serializer.toJson<int>(learnedCount),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+      'isDeleted': serializer.toJson<int>(isDeleted),
+      'hlcUpdatedAt': serializer.toJson<String>(hlcUpdatedAt),
+      'originDeviceId': serializer.toJson<String>(originDeviceId),
+    };
+  }
+
+  FolderClassifierTerm copyWith({
+    String? folderId,
+    String? term,
+    double? manualWeight,
+    int? learnedCount,
+    int? updatedAt,
+    int? isDeleted,
+    String? hlcUpdatedAt,
+    String? originDeviceId,
+  }) => FolderClassifierTerm(
+    folderId: folderId ?? this.folderId,
+    term: term ?? this.term,
+    manualWeight: manualWeight ?? this.manualWeight,
+    learnedCount: learnedCount ?? this.learnedCount,
+    updatedAt: updatedAt ?? this.updatedAt,
+    isDeleted: isDeleted ?? this.isDeleted,
+    hlcUpdatedAt: hlcUpdatedAt ?? this.hlcUpdatedAt,
+    originDeviceId: originDeviceId ?? this.originDeviceId,
+  );
+  FolderClassifierTerm copyWithCompanion(FolderClassifierTermsCompanion data) {
+    return FolderClassifierTerm(
+      folderId: data.folderId.present ? data.folderId.value : this.folderId,
+      term: data.term.present ? data.term.value : this.term,
+      manualWeight: data.manualWeight.present
+          ? data.manualWeight.value
+          : this.manualWeight,
+      learnedCount: data.learnedCount.present
+          ? data.learnedCount.value
+          : this.learnedCount,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      isDeleted: data.isDeleted.present ? data.isDeleted.value : this.isDeleted,
+      hlcUpdatedAt: data.hlcUpdatedAt.present
+          ? data.hlcUpdatedAt.value
+          : this.hlcUpdatedAt,
+      originDeviceId: data.originDeviceId.present
+          ? data.originDeviceId.value
+          : this.originDeviceId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FolderClassifierTerm(')
+          ..write('folderId: $folderId, ')
+          ..write('term: $term, ')
+          ..write('manualWeight: $manualWeight, ')
+          ..write('learnedCount: $learnedCount, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('isDeleted: $isDeleted, ')
+          ..write('hlcUpdatedAt: $hlcUpdatedAt, ')
+          ..write('originDeviceId: $originDeviceId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    folderId,
+    term,
+    manualWeight,
+    learnedCount,
+    updatedAt,
+    isDeleted,
+    hlcUpdatedAt,
+    originDeviceId,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is FolderClassifierTerm &&
+          other.folderId == this.folderId &&
+          other.term == this.term &&
+          other.manualWeight == this.manualWeight &&
+          other.learnedCount == this.learnedCount &&
+          other.updatedAt == this.updatedAt &&
+          other.isDeleted == this.isDeleted &&
+          other.hlcUpdatedAt == this.hlcUpdatedAt &&
+          other.originDeviceId == this.originDeviceId);
+}
+
+class FolderClassifierTermsCompanion
+    extends UpdateCompanion<FolderClassifierTerm> {
+  final Value<String> folderId;
+  final Value<String> term;
+  final Value<double> manualWeight;
+  final Value<int> learnedCount;
+  final Value<int> updatedAt;
+  final Value<int> isDeleted;
+  final Value<String> hlcUpdatedAt;
+  final Value<String> originDeviceId;
+  final Value<int> rowid;
+  const FolderClassifierTermsCompanion({
+    this.folderId = const Value.absent(),
+    this.term = const Value.absent(),
+    this.manualWeight = const Value.absent(),
+    this.learnedCount = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.isDeleted = const Value.absent(),
+    this.hlcUpdatedAt = const Value.absent(),
+    this.originDeviceId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  FolderClassifierTermsCompanion.insert({
+    required String folderId,
+    required String term,
+    this.manualWeight = const Value.absent(),
+    this.learnedCount = const Value.absent(),
+    required int updatedAt,
+    this.isDeleted = const Value.absent(),
+    this.hlcUpdatedAt = const Value.absent(),
+    this.originDeviceId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : folderId = Value(folderId),
+       term = Value(term),
+       updatedAt = Value(updatedAt);
+  static Insertable<FolderClassifierTerm> custom({
+    Expression<String>? folderId,
+    Expression<String>? term,
+    Expression<double>? manualWeight,
+    Expression<int>? learnedCount,
+    Expression<int>? updatedAt,
+    Expression<int>? isDeleted,
+    Expression<String>? hlcUpdatedAt,
+    Expression<String>? originDeviceId,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (folderId != null) 'folder_id': folderId,
+      if (term != null) 'term': term,
+      if (manualWeight != null) 'manual_weight': manualWeight,
+      if (learnedCount != null) 'learned_count': learnedCount,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (isDeleted != null) 'is_deleted': isDeleted,
+      if (hlcUpdatedAt != null) 'hlc_updated_at': hlcUpdatedAt,
+      if (originDeviceId != null) 'origin_device_id': originDeviceId,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  FolderClassifierTermsCompanion copyWith({
+    Value<String>? folderId,
+    Value<String>? term,
+    Value<double>? manualWeight,
+    Value<int>? learnedCount,
+    Value<int>? updatedAt,
+    Value<int>? isDeleted,
+    Value<String>? hlcUpdatedAt,
+    Value<String>? originDeviceId,
+    Value<int>? rowid,
+  }) {
+    return FolderClassifierTermsCompanion(
+      folderId: folderId ?? this.folderId,
+      term: term ?? this.term,
+      manualWeight: manualWeight ?? this.manualWeight,
+      learnedCount: learnedCount ?? this.learnedCount,
+      updatedAt: updatedAt ?? this.updatedAt,
+      isDeleted: isDeleted ?? this.isDeleted,
+      hlcUpdatedAt: hlcUpdatedAt ?? this.hlcUpdatedAt,
+      originDeviceId: originDeviceId ?? this.originDeviceId,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (folderId.present) {
+      map['folder_id'] = Variable<String>(folderId.value);
+    }
+    if (term.present) {
+      map['term'] = Variable<String>(term.value);
+    }
+    if (manualWeight.present) {
+      map['manual_weight'] = Variable<double>(manualWeight.value);
+    }
+    if (learnedCount.present) {
+      map['learned_count'] = Variable<int>(learnedCount.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (isDeleted.present) {
+      map['is_deleted'] = Variable<int>(isDeleted.value);
+    }
+    if (hlcUpdatedAt.present) {
+      map['hlc_updated_at'] = Variable<String>(hlcUpdatedAt.value);
+    }
+    if (originDeviceId.present) {
+      map['origin_device_id'] = Variable<String>(originDeviceId.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FolderClassifierTermsCompanion(')
+          ..write('folderId: $folderId, ')
+          ..write('term: $term, ')
+          ..write('manualWeight: $manualWeight, ')
+          ..write('learnedCount: $learnedCount, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('isDeleted: $isDeleted, ')
+          ..write('hlcUpdatedAt: $hlcUpdatedAt, ')
+          ..write('originDeviceId: $originDeviceId, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $RoutingBatchesTable extends RoutingBatches
+    with TableInfo<$RoutingBatchesTable, RoutingBatch> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $RoutingBatchesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _descriptionMeta = const VerificationMeta(
+    'description',
+  );
+  @override
+  late final GeneratedColumn<String> description = GeneratedColumn<String>(
+    'description',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _movesJsonMeta = const VerificationMeta(
+    'movesJson',
+  );
+  @override
+  late final GeneratedColumn<String> movesJson = GeneratedColumn<String>(
+    'moves_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _isRevertedMeta = const VerificationMeta(
+    'isReverted',
+  );
+  @override
+  late final GeneratedColumn<int> isReverted = GeneratedColumn<int>(
+    'is_reverted',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _isDeletedMeta = const VerificationMeta(
+    'isDeleted',
+  );
+  @override
+  late final GeneratedColumn<int> isDeleted = GeneratedColumn<int>(
+    'is_deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _hlcUpdatedAtMeta = const VerificationMeta(
+    'hlcUpdatedAt',
+  );
+  @override
+  late final GeneratedColumn<String> hlcUpdatedAt = GeneratedColumn<String>(
+    'hlc_updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _originDeviceIdMeta = const VerificationMeta(
+    'originDeviceId',
+  );
+  @override
+  late final GeneratedColumn<String> originDeviceId = GeneratedColumn<String>(
+    'origin_device_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    description,
+    movesJson,
+    isReverted,
+    isDeleted,
+    createdAt,
+    hlcUpdatedAt,
+    originDeviceId,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'routing_batches';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<RoutingBatch> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('description')) {
+      context.handle(
+        _descriptionMeta,
+        description.isAcceptableOrUnknown(
+          data['description']!,
+          _descriptionMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_descriptionMeta);
+    }
+    if (data.containsKey('moves_json')) {
+      context.handle(
+        _movesJsonMeta,
+        movesJson.isAcceptableOrUnknown(data['moves_json']!, _movesJsonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_movesJsonMeta);
+    }
+    if (data.containsKey('is_reverted')) {
+      context.handle(
+        _isRevertedMeta,
+        isReverted.isAcceptableOrUnknown(data['is_reverted']!, _isRevertedMeta),
+      );
+    }
+    if (data.containsKey('is_deleted')) {
+      context.handle(
+        _isDeletedMeta,
+        isDeleted.isAcceptableOrUnknown(data['is_deleted']!, _isDeletedMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('hlc_updated_at')) {
+      context.handle(
+        _hlcUpdatedAtMeta,
+        hlcUpdatedAt.isAcceptableOrUnknown(
+          data['hlc_updated_at']!,
+          _hlcUpdatedAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_hlcUpdatedAtMeta);
+    }
+    if (data.containsKey('origin_device_id')) {
+      context.handle(
+        _originDeviceIdMeta,
+        originDeviceId.isAcceptableOrUnknown(
+          data['origin_device_id']!,
+          _originDeviceIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_originDeviceIdMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  RoutingBatch map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return RoutingBatch(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      description: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}description'],
+      )!,
+      movesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}moves_json'],
+      )!,
+      isReverted: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_reverted'],
+      )!,
+      isDeleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_deleted'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+      hlcUpdatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}hlc_updated_at'],
+      )!,
+      originDeviceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin_device_id'],
+      )!,
+    );
+  }
+
+  @override
+  $RoutingBatchesTable createAlias(String alias) {
+    return $RoutingBatchesTable(attachedDatabase, alias);
+  }
+}
+
+class RoutingBatch extends DataClass implements Insertable<RoutingBatch> {
+  final String id;
+  final String description;
+  final String movesJson;
+  final int isReverted;
+  final int isDeleted;
+  final int createdAt;
+  final String hlcUpdatedAt;
+  final String originDeviceId;
+  const RoutingBatch({
+    required this.id,
+    required this.description,
+    required this.movesJson,
+    required this.isReverted,
+    required this.isDeleted,
+    required this.createdAt,
+    required this.hlcUpdatedAt,
+    required this.originDeviceId,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['description'] = Variable<String>(description);
+    map['moves_json'] = Variable<String>(movesJson);
+    map['is_reverted'] = Variable<int>(isReverted);
+    map['is_deleted'] = Variable<int>(isDeleted);
+    map['created_at'] = Variable<int>(createdAt);
+    map['hlc_updated_at'] = Variable<String>(hlcUpdatedAt);
+    map['origin_device_id'] = Variable<String>(originDeviceId);
+    return map;
+  }
+
+  RoutingBatchesCompanion toCompanion(bool nullToAbsent) {
+    return RoutingBatchesCompanion(
+      id: Value(id),
+      description: Value(description),
+      movesJson: Value(movesJson),
+      isReverted: Value(isReverted),
+      isDeleted: Value(isDeleted),
+      createdAt: Value(createdAt),
+      hlcUpdatedAt: Value(hlcUpdatedAt),
+      originDeviceId: Value(originDeviceId),
+    );
+  }
+
+  factory RoutingBatch.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return RoutingBatch(
+      id: serializer.fromJson<String>(json['id']),
+      description: serializer.fromJson<String>(json['description']),
+      movesJson: serializer.fromJson<String>(json['movesJson']),
+      isReverted: serializer.fromJson<int>(json['isReverted']),
+      isDeleted: serializer.fromJson<int>(json['isDeleted']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+      hlcUpdatedAt: serializer.fromJson<String>(json['hlcUpdatedAt']),
+      originDeviceId: serializer.fromJson<String>(json['originDeviceId']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'description': serializer.toJson<String>(description),
+      'movesJson': serializer.toJson<String>(movesJson),
+      'isReverted': serializer.toJson<int>(isReverted),
+      'isDeleted': serializer.toJson<int>(isDeleted),
+      'createdAt': serializer.toJson<int>(createdAt),
+      'hlcUpdatedAt': serializer.toJson<String>(hlcUpdatedAt),
+      'originDeviceId': serializer.toJson<String>(originDeviceId),
+    };
+  }
+
+  RoutingBatch copyWith({
+    String? id,
+    String? description,
+    String? movesJson,
+    int? isReverted,
+    int? isDeleted,
+    int? createdAt,
+    String? hlcUpdatedAt,
+    String? originDeviceId,
+  }) => RoutingBatch(
+    id: id ?? this.id,
+    description: description ?? this.description,
+    movesJson: movesJson ?? this.movesJson,
+    isReverted: isReverted ?? this.isReverted,
+    isDeleted: isDeleted ?? this.isDeleted,
+    createdAt: createdAt ?? this.createdAt,
+    hlcUpdatedAt: hlcUpdatedAt ?? this.hlcUpdatedAt,
+    originDeviceId: originDeviceId ?? this.originDeviceId,
+  );
+  RoutingBatch copyWithCompanion(RoutingBatchesCompanion data) {
+    return RoutingBatch(
+      id: data.id.present ? data.id.value : this.id,
+      description: data.description.present
+          ? data.description.value
+          : this.description,
+      movesJson: data.movesJson.present ? data.movesJson.value : this.movesJson,
+      isReverted: data.isReverted.present
+          ? data.isReverted.value
+          : this.isReverted,
+      isDeleted: data.isDeleted.present ? data.isDeleted.value : this.isDeleted,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      hlcUpdatedAt: data.hlcUpdatedAt.present
+          ? data.hlcUpdatedAt.value
+          : this.hlcUpdatedAt,
+      originDeviceId: data.originDeviceId.present
+          ? data.originDeviceId.value
+          : this.originDeviceId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('RoutingBatch(')
+          ..write('id: $id, ')
+          ..write('description: $description, ')
+          ..write('movesJson: $movesJson, ')
+          ..write('isReverted: $isReverted, ')
+          ..write('isDeleted: $isDeleted, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('hlcUpdatedAt: $hlcUpdatedAt, ')
+          ..write('originDeviceId: $originDeviceId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    description,
+    movesJson,
+    isReverted,
+    isDeleted,
+    createdAt,
+    hlcUpdatedAt,
+    originDeviceId,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is RoutingBatch &&
+          other.id == this.id &&
+          other.description == this.description &&
+          other.movesJson == this.movesJson &&
+          other.isReverted == this.isReverted &&
+          other.isDeleted == this.isDeleted &&
+          other.createdAt == this.createdAt &&
+          other.hlcUpdatedAt == this.hlcUpdatedAt &&
+          other.originDeviceId == this.originDeviceId);
+}
+
+class RoutingBatchesCompanion extends UpdateCompanion<RoutingBatch> {
+  final Value<String> id;
+  final Value<String> description;
+  final Value<String> movesJson;
+  final Value<int> isReverted;
+  final Value<int> isDeleted;
+  final Value<int> createdAt;
+  final Value<String> hlcUpdatedAt;
+  final Value<String> originDeviceId;
+  final Value<int> rowid;
+  const RoutingBatchesCompanion({
+    this.id = const Value.absent(),
+    this.description = const Value.absent(),
+    this.movesJson = const Value.absent(),
+    this.isReverted = const Value.absent(),
+    this.isDeleted = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.hlcUpdatedAt = const Value.absent(),
+    this.originDeviceId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  RoutingBatchesCompanion.insert({
+    required String id,
+    required String description,
+    required String movesJson,
+    this.isReverted = const Value.absent(),
+    this.isDeleted = const Value.absent(),
+    required int createdAt,
+    required String hlcUpdatedAt,
+    required String originDeviceId,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       description = Value(description),
+       movesJson = Value(movesJson),
+       createdAt = Value(createdAt),
+       hlcUpdatedAt = Value(hlcUpdatedAt),
+       originDeviceId = Value(originDeviceId);
+  static Insertable<RoutingBatch> custom({
+    Expression<String>? id,
+    Expression<String>? description,
+    Expression<String>? movesJson,
+    Expression<int>? isReverted,
+    Expression<int>? isDeleted,
+    Expression<int>? createdAt,
+    Expression<String>? hlcUpdatedAt,
+    Expression<String>? originDeviceId,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (description != null) 'description': description,
+      if (movesJson != null) 'moves_json': movesJson,
+      if (isReverted != null) 'is_reverted': isReverted,
+      if (isDeleted != null) 'is_deleted': isDeleted,
+      if (createdAt != null) 'created_at': createdAt,
+      if (hlcUpdatedAt != null) 'hlc_updated_at': hlcUpdatedAt,
+      if (originDeviceId != null) 'origin_device_id': originDeviceId,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  RoutingBatchesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? description,
+    Value<String>? movesJson,
+    Value<int>? isReverted,
+    Value<int>? isDeleted,
+    Value<int>? createdAt,
+    Value<String>? hlcUpdatedAt,
+    Value<String>? originDeviceId,
+    Value<int>? rowid,
+  }) {
+    return RoutingBatchesCompanion(
+      id: id ?? this.id,
+      description: description ?? this.description,
+      movesJson: movesJson ?? this.movesJson,
+      isReverted: isReverted ?? this.isReverted,
+      isDeleted: isDeleted ?? this.isDeleted,
+      createdAt: createdAt ?? this.createdAt,
+      hlcUpdatedAt: hlcUpdatedAt ?? this.hlcUpdatedAt,
+      originDeviceId: originDeviceId ?? this.originDeviceId,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (description.present) {
+      map['description'] = Variable<String>(description.value);
+    }
+    if (movesJson.present) {
+      map['moves_json'] = Variable<String>(movesJson.value);
+    }
+    if (isReverted.present) {
+      map['is_reverted'] = Variable<int>(isReverted.value);
+    }
+    if (isDeleted.present) {
+      map['is_deleted'] = Variable<int>(isDeleted.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (hlcUpdatedAt.present) {
+      map['hlc_updated_at'] = Variable<String>(hlcUpdatedAt.value);
+    }
+    if (originDeviceId.present) {
+      map['origin_device_id'] = Variable<String>(originDeviceId.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('RoutingBatchesCompanion(')
+          ..write('id: $id, ')
+          ..write('description: $description, ')
+          ..write('movesJson: $movesJson, ')
+          ..write('isReverted: $isReverted, ')
+          ..write('isDeleted: $isDeleted, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('hlcUpdatedAt: $hlcUpdatedAt, ')
+          ..write('originDeviceId: $originDeviceId, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
   late final $WorkspacesTable workspaces = $WorkspacesTable(this);
+  late final $ArchiveFoldersTable archiveFolders = $ArchiveFoldersTable(this);
   late final $DocumentsTable documents = $DocumentsTable(this);
   late final $ActionItemsTable actionItems = $ActionItemsTable(this);
   late final $AttachmentsTable attachments = $AttachmentsTable(this);
@@ -11040,12 +15330,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $SyncChangelogsTable syncChangelogs = $SyncChangelogsTable(this);
   late final $SyncBlobQueuesTable syncBlobQueues = $SyncBlobQueuesTable(this);
   late final $SyncConflictsTable syncConflicts = $SyncConflictsTable(this);
+  late final $SmartFoldersTable smartFolders = $SmartFoldersTable(this);
+  late final $RoutingRulesTable routingRules = $RoutingRulesTable(this);
+  late final $FolderClassifierTermsTable folderClassifierTerms =
+      $FolderClassifierTermsTable(this);
+  late final $RoutingBatchesTable routingBatches = $RoutingBatchesTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities => [
     workspaces,
+    archiveFolders,
     documents,
     actionItems,
     attachments,
@@ -11060,7 +15356,21 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     syncChangelogs,
     syncBlobQueues,
     syncConflicts,
+    smartFolders,
+    routingRules,
+    folderClassifierTerms,
+    routingBatches,
   ];
+  @override
+  StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'archive_folders',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('folder_classifier_terms', kind: UpdateKind.delete)],
+    ),
+  ]);
 }
 
 typedef $$WorkspacesTableCreateCompanionBuilder = WorkspacesCompanion Function({
@@ -11098,6 +15408,24 @@ final class $$WorkspacesTableReferences
     extends BaseReferences<_$AppDatabase, $WorkspacesTable, Workspace> {
   $$WorkspacesTableReferences(super.$_db, super.$_table, super.$_typedResult);
 
+  static MultiTypedResultKey<$ArchiveFoldersTable, List<ArchiveFolder>>
+  _archiveFoldersRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.archiveFolders,
+    aliasName: 'workspaces__id__archive_folders__workspace_id',
+  );
+
+  $$ArchiveFoldersTableProcessedTableManager get archiveFoldersRefs {
+    final manager = $$ArchiveFoldersTableTableManager(
+      $_db,
+      $_db.archiveFolders,
+    ).filter((f) => f.workspaceId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_archiveFoldersRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
   static MultiTypedResultKey<$DocumentsTable, List<Document>>
   _documentsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
     db.documents,
@@ -11130,6 +15458,42 @@ final class $$WorkspacesTableReferences
     ).filter((f) => f.workspaceId.id.sqlEquals($_itemColumn<String>('id')!));
 
     final cache = $_typedResult.readTableOrNull(_dossiersRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<$SmartFoldersTable, List<SmartFolder>>
+  _smartFoldersRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.smartFolders,
+    aliasName: 'workspaces__id__smart_folders__workspace_id',
+  );
+
+  $$SmartFoldersTableProcessedTableManager get smartFoldersRefs {
+    final manager = $$SmartFoldersTableTableManager(
+      $_db,
+      $_db.smartFolders,
+    ).filter((f) => f.workspaceId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_smartFoldersRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<$RoutingRulesTable, List<RoutingRule>>
+  _routingRulesRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.routingRules,
+    aliasName: 'workspaces__id__routing_rules__workspace_id',
+  );
+
+  $$RoutingRulesTableProcessedTableManager get routingRulesRefs {
+    final manager = $$RoutingRulesTableTableManager(
+      $_db,
+      $_db.routingRules,
+    ).filter((f) => f.workspaceId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_routingRulesRefsTable($_db));
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: cache),
     );
@@ -11205,6 +15569,31 @@ class $$WorkspacesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  Expression<bool> archiveFoldersRefs(
+    Expression<bool> Function($$ArchiveFoldersTableFilterComposer f) f,
+  ) {
+    final $$ArchiveFoldersTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.archiveFolders,
+      getReferencedColumn: (t) => t.workspaceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ArchiveFoldersTableFilterComposer(
+            $db: $db,
+            $table: $db.archiveFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
   Expression<bool> documentsRefs(
     Expression<bool> Function($$DocumentsTableFilterComposer f) f,
   ) {
@@ -11246,6 +15635,56 @@ class $$WorkspacesTableFilterComposer
           }) => $$DossiersTableFilterComposer(
             $db: $db,
             $table: $db.dossiers,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> smartFoldersRefs(
+    Expression<bool> Function($$SmartFoldersTableFilterComposer f) f,
+  ) {
+    final $$SmartFoldersTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.smartFolders,
+      getReferencedColumn: (t) => t.workspaceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SmartFoldersTableFilterComposer(
+            $db: $db,
+            $table: $db.smartFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> routingRulesRefs(
+    Expression<bool> Function($$RoutingRulesTableFilterComposer f) f,
+  ) {
+    final $$RoutingRulesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.routingRules,
+      getReferencedColumn: (t) => t.workspaceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$RoutingRulesTableFilterComposer(
+            $db: $db,
+            $table: $db.routingRules,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -11377,6 +15816,31 @@ class $$WorkspacesTableAnnotationComposer
   GeneratedColumn<int> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
 
+  Expression<T> archiveFoldersRefs<T extends Object>(
+    Expression<T> Function($$ArchiveFoldersTableAnnotationComposer a) f,
+  ) {
+    final $$ArchiveFoldersTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.archiveFolders,
+      getReferencedColumn: (t) => t.workspaceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ArchiveFoldersTableAnnotationComposer(
+            $db: $db,
+            $table: $db.archiveFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
   Expression<T> documentsRefs<T extends Object>(
     Expression<T> Function($$DocumentsTableAnnotationComposer a) f,
   ) {
@@ -11426,6 +15890,56 @@ class $$WorkspacesTableAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> smartFoldersRefs<T extends Object>(
+    Expression<T> Function($$SmartFoldersTableAnnotationComposer a) f,
+  ) {
+    final $$SmartFoldersTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.smartFolders,
+      getReferencedColumn: (t) => t.workspaceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SmartFoldersTableAnnotationComposer(
+            $db: $db,
+            $table: $db.smartFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<T> routingRulesRefs<T extends Object>(
+    Expression<T> Function($$RoutingRulesTableAnnotationComposer a) f,
+  ) {
+    final $$RoutingRulesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.routingRules,
+      getReferencedColumn: (t) => t.workspaceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$RoutingRulesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.routingRules,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$WorkspacesTableTableManager
@@ -11441,7 +15955,13 @@ class $$WorkspacesTableTableManager
           $$WorkspacesTableUpdateCompanionBuilder,
           (Workspace, $$WorkspacesTableReferences),
           Workspace,
-          PrefetchHooks Function({bool documentsRefs, bool dossiersRefs})
+          PrefetchHooks Function({
+            bool archiveFoldersRefs,
+            bool documentsRefs,
+            bool dossiersRefs,
+            bool smartFoldersRefs,
+            bool routingRulesRefs,
+          })
         > {
   $$WorkspacesTableTableManager(_$AppDatabase db, $WorkspacesTable table)
     : super(
@@ -11523,16 +16043,45 @@ class $$WorkspacesTableTableManager
               )
               .toList(),
           prefetchHooksCallback:
-              ({documentsRefs = false, dossiersRefs = false}) {
+              ({
+                archiveFoldersRefs = false,
+                documentsRefs = false,
+                dossiersRefs = false,
+                smartFoldersRefs = false,
+                routingRulesRefs = false,
+              }) {
                 return PrefetchHooks(
                   db: db,
                   explicitlyWatchedTables: [
+                    if (archiveFoldersRefs) db.archiveFolders,
                     if (documentsRefs) db.documents,
                     if (dossiersRefs) db.dossiers,
+                    if (smartFoldersRefs) db.smartFolders,
+                    if (routingRulesRefs) db.routingRules,
                   ],
                   addJoins: null,
                   getPrefetchedDataCallback: (items) async {
                     return [
+                      if (archiveFoldersRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Workspace,
+                          $WorkspacesTable,
+                          ArchiveFolder,
+                          $ArchiveFoldersTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$WorkspacesTableReferences
+                              ._archiveFoldersRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$WorkspacesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).archiveFoldersRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'workspace_id',
+                          typedResults: items,
+                        ),
                       if (documentsRefs)
                         await $_getPrefetchedDataByColumns<
                           Workspace,
@@ -11573,6 +16122,46 @@ class $$WorkspacesTableTableManager
                           referencedColumn: 'workspace_id',
                           typedResults: items,
                         ),
+                      if (smartFoldersRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Workspace,
+                          $WorkspacesTable,
+                          SmartFolder,
+                          $SmartFoldersTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$WorkspacesTableReferences
+                              ._smartFoldersRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$WorkspacesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).smartFoldersRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'workspace_id',
+                          typedResults: items,
+                        ),
+                      if (routingRulesRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Workspace,
+                          $WorkspacesTable,
+                          RoutingRule,
+                          $RoutingRulesTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$WorkspacesTableReferences
+                              ._routingRulesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$WorkspacesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).routingRulesRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'workspace_id',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -11593,7 +16182,876 @@ typedef $$WorkspacesTableProcessedTableManager =
       $$WorkspacesTableUpdateCompanionBuilder,
       (Workspace, $$WorkspacesTableReferences),
       Workspace,
-      PrefetchHooks Function({bool documentsRefs, bool dossiersRefs})
+      PrefetchHooks Function({
+        bool archiveFoldersRefs,
+        bool documentsRefs,
+        bool dossiersRefs,
+        bool smartFoldersRefs,
+        bool routingRulesRefs,
+      })
+    >;
+typedef $$ArchiveFoldersTableCreateCompanionBuilder =
+    ArchiveFoldersCompanion Function({
+      required String id,
+      required String workspaceId,
+      Value<String?> parentId,
+      required String name,
+      Value<String?> description,
+      Value<String?> icon,
+      Value<String?> colorHex,
+      Value<int> isPinnedOffline,
+      Value<int> sortOrder,
+      Value<int> isDeleted,
+      required String hlcUpdatedAt,
+      required String originDeviceId,
+      required int createdAt,
+      Value<int> rowid,
+    });
+typedef $$ArchiveFoldersTableUpdateCompanionBuilder =
+    ArchiveFoldersCompanion Function({
+      Value<String> id,
+      Value<String> workspaceId,
+      Value<String?> parentId,
+      Value<String> name,
+      Value<String?> description,
+      Value<String?> icon,
+      Value<String?> colorHex,
+      Value<int> isPinnedOffline,
+      Value<int> sortOrder,
+      Value<int> isDeleted,
+      Value<String> hlcUpdatedAt,
+      Value<String> originDeviceId,
+      Value<int> createdAt,
+      Value<int> rowid,
+    });
+
+final class $$ArchiveFoldersTableReferences
+    extends BaseReferences<_$AppDatabase, $ArchiveFoldersTable, ArchiveFolder> {
+  $$ArchiveFoldersTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $WorkspacesTable _workspaceIdTable(_$AppDatabase db) => db.workspaces
+      .createAlias('archive_folders__workspace_id__workspaces__id');
+
+  $$WorkspacesTableProcessedTableManager get workspaceId {
+    final $_column = $_itemColumn<String>('workspace_id')!;
+
+    final manager = $$WorkspacesTableTableManager(
+      $_db,
+      $_db.workspaces,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_workspaceIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $ArchiveFoldersTable _parentIdTable(_$AppDatabase db) => db
+      .archiveFolders
+      .createAlias('archive_folders__parent_id__archive_folders__id');
+
+  $$ArchiveFoldersTableProcessedTableManager? get parentId {
+    final $_column = $_itemColumn<String>('parent_id');
+    if ($_column == null) return null;
+    final manager = $$ArchiveFoldersTableTableManager(
+      $_db,
+      $_db.archiveFolders,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_parentIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static MultiTypedResultKey<$DocumentsTable, List<Document>>
+  _documentsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.documents,
+    aliasName: 'archive_folders__id__documents__folder_id',
+  );
+
+  $$DocumentsTableProcessedTableManager get documentsRefs {
+    final manager = $$DocumentsTableTableManager(
+      $_db,
+      $_db.documents,
+    ).filter((f) => f.folderId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_documentsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<$RoutingRulesTable, List<RoutingRule>>
+  _routingRulesRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.routingRules,
+    aliasName: 'archive_folders__id__routing_rules__target_folder_id',
+  );
+
+  $$RoutingRulesTableProcessedTableManager get routingRulesRefs {
+    final manager = $$RoutingRulesTableTableManager(
+      $_db,
+      $_db.routingRules,
+    ).filter((f) => f.targetFolderId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_routingRulesRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<
+    $FolderClassifierTermsTable,
+    List<FolderClassifierTerm>
+  >
+  _folderClassifierTermsRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.folderClassifierTerms,
+        aliasName: 'archive_folders__id__folder_classifier_terms__folder_id',
+      );
+
+  $$FolderClassifierTermsTableProcessedTableManager
+  get folderClassifierTermsRefs {
+    final manager = $$FolderClassifierTermsTableTableManager(
+      $_db,
+      $_db.folderClassifierTerms,
+    ).filter((f) => f.folderId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _folderClassifierTermsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$ArchiveFoldersTableFilterComposer
+    extends Composer<_$AppDatabase, $ArchiveFoldersTable> {
+  $$ArchiveFoldersTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get icon => $composableBuilder(
+    column: $table.icon,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get colorHex => $composableBuilder(
+    column: $table.colorHex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get isPinnedOffline => $composableBuilder(
+    column: $table.isPinnedOffline,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get isDeleted => $composableBuilder(
+    column: $table.isDeleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$WorkspacesTableFilterComposer get workspaceId {
+    final $$WorkspacesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.workspaceId,
+      referencedTable: $db.workspaces,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$WorkspacesTableFilterComposer(
+            $db: $db,
+            $table: $db.workspaces,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$ArchiveFoldersTableFilterComposer get parentId {
+    final $$ArchiveFoldersTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.parentId,
+      referencedTable: $db.archiveFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ArchiveFoldersTableFilterComposer(
+            $db: $db,
+            $table: $db.archiveFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<bool> documentsRefs(
+    Expression<bool> Function($$DocumentsTableFilterComposer f) f,
+  ) {
+    final $$DocumentsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.documents,
+      getReferencedColumn: (t) => t.folderId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$DocumentsTableFilterComposer(
+            $db: $db,
+            $table: $db.documents,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> routingRulesRefs(
+    Expression<bool> Function($$RoutingRulesTableFilterComposer f) f,
+  ) {
+    final $$RoutingRulesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.routingRules,
+      getReferencedColumn: (t) => t.targetFolderId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$RoutingRulesTableFilterComposer(
+            $db: $db,
+            $table: $db.routingRules,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> folderClassifierTermsRefs(
+    Expression<bool> Function($$FolderClassifierTermsTableFilterComposer f) f,
+  ) {
+    final $$FolderClassifierTermsTableFilterComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.folderClassifierTerms,
+          getReferencedColumn: (t) => t.folderId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$FolderClassifierTermsTableFilterComposer(
+                $db: $db,
+                $table: $db.folderClassifierTerms,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$ArchiveFoldersTableOrderingComposer
+    extends Composer<_$AppDatabase, $ArchiveFoldersTable> {
+  $$ArchiveFoldersTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get icon => $composableBuilder(
+    column: $table.icon,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get colorHex => $composableBuilder(
+    column: $table.colorHex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get isPinnedOffline => $composableBuilder(
+    column: $table.isPinnedOffline,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get isDeleted => $composableBuilder(
+    column: $table.isDeleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$WorkspacesTableOrderingComposer get workspaceId {
+    final $$WorkspacesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.workspaceId,
+      referencedTable: $db.workspaces,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$WorkspacesTableOrderingComposer(
+            $db: $db,
+            $table: $db.workspaces,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$ArchiveFoldersTableOrderingComposer get parentId {
+    final $$ArchiveFoldersTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.parentId,
+      referencedTable: $db.archiveFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ArchiveFoldersTableOrderingComposer(
+            $db: $db,
+            $table: $db.archiveFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ArchiveFoldersTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ArchiveFoldersTable> {
+  $$ArchiveFoldersTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get icon =>
+      $composableBuilder(column: $table.icon, builder: (column) => column);
+
+  GeneratedColumn<String> get colorHex =>
+      $composableBuilder(column: $table.colorHex, builder: (column) => column);
+
+  GeneratedColumn<int> get isPinnedOffline => $composableBuilder(
+    column: $table.isPinnedOffline,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
+
+  GeneratedColumn<int> get isDeleted =>
+      $composableBuilder(column: $table.isDeleted, builder: (column) => column);
+
+  GeneratedColumn<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  $$WorkspacesTableAnnotationComposer get workspaceId {
+    final $$WorkspacesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.workspaceId,
+      referencedTable: $db.workspaces,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$WorkspacesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.workspaces,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$ArchiveFoldersTableAnnotationComposer get parentId {
+    final $$ArchiveFoldersTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.parentId,
+      referencedTable: $db.archiveFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ArchiveFoldersTableAnnotationComposer(
+            $db: $db,
+            $table: $db.archiveFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<T> documentsRefs<T extends Object>(
+    Expression<T> Function($$DocumentsTableAnnotationComposer a) f,
+  ) {
+    final $$DocumentsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.documents,
+      getReferencedColumn: (t) => t.folderId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$DocumentsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.documents,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<T> routingRulesRefs<T extends Object>(
+    Expression<T> Function($$RoutingRulesTableAnnotationComposer a) f,
+  ) {
+    final $$RoutingRulesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.routingRules,
+      getReferencedColumn: (t) => t.targetFolderId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$RoutingRulesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.routingRules,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<T> folderClassifierTermsRefs<T extends Object>(
+    Expression<T> Function($$FolderClassifierTermsTableAnnotationComposer a) f,
+  ) {
+    final $$FolderClassifierTermsTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.folderClassifierTerms,
+          getReferencedColumn: (t) => t.folderId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$FolderClassifierTermsTableAnnotationComposer(
+                $db: $db,
+                $table: $db.folderClassifierTerms,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$ArchiveFoldersTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ArchiveFoldersTable,
+          ArchiveFolder,
+          $$ArchiveFoldersTableFilterComposer,
+          $$ArchiveFoldersTableOrderingComposer,
+          $$ArchiveFoldersTableAnnotationComposer,
+          $$ArchiveFoldersTableCreateCompanionBuilder,
+          $$ArchiveFoldersTableUpdateCompanionBuilder,
+          (ArchiveFolder, $$ArchiveFoldersTableReferences),
+          ArchiveFolder,
+          PrefetchHooks Function({
+            bool workspaceId,
+            bool parentId,
+            bool documentsRefs,
+            bool routingRulesRefs,
+            bool folderClassifierTermsRefs,
+          })
+        > {
+  $$ArchiveFoldersTableTableManager(
+    _$AppDatabase db,
+    $ArchiveFoldersTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ArchiveFoldersTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ArchiveFoldersTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ArchiveFoldersTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> workspaceId = const Value.absent(),
+                Value<String?> parentId = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<String?> description = const Value.absent(),
+                Value<String?> icon = const Value.absent(),
+                Value<String?> colorHex = const Value.absent(),
+                Value<int> isPinnedOffline = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<int> isDeleted = const Value.absent(),
+                Value<String> hlcUpdatedAt = const Value.absent(),
+                Value<String> originDeviceId = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ArchiveFoldersCompanion(
+                id: id,
+                workspaceId: workspaceId,
+                parentId: parentId,
+                name: name,
+                description: description,
+                icon: icon,
+                colorHex: colorHex,
+                isPinnedOffline: isPinnedOffline,
+                sortOrder: sortOrder,
+                isDeleted: isDeleted,
+                hlcUpdatedAt: hlcUpdatedAt,
+                originDeviceId: originDeviceId,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String workspaceId,
+                Value<String?> parentId = const Value.absent(),
+                required String name,
+                Value<String?> description = const Value.absent(),
+                Value<String?> icon = const Value.absent(),
+                Value<String?> colorHex = const Value.absent(),
+                Value<int> isPinnedOffline = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<int> isDeleted = const Value.absent(),
+                required String hlcUpdatedAt,
+                required String originDeviceId,
+                required int createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ArchiveFoldersCompanion.insert(
+                id: id,
+                workspaceId: workspaceId,
+                parentId: parentId,
+                name: name,
+                description: description,
+                icon: icon,
+                colorHex: colorHex,
+                isPinnedOffline: isPinnedOffline,
+                sortOrder: sortOrder,
+                isDeleted: isDeleted,
+                hlcUpdatedAt: hlcUpdatedAt,
+                originDeviceId: originDeviceId,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ArchiveFoldersTable, ArchiveFolder>(table),
+                  $$ArchiveFoldersTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback:
+              ({
+                workspaceId = false,
+                parentId = false,
+                documentsRefs = false,
+                routingRulesRefs = false,
+                folderClassifierTermsRefs = false,
+              }) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (documentsRefs) db.documents,
+                    if (routingRulesRefs) db.routingRules,
+                    if (folderClassifierTermsRefs) db.folderClassifierTerms,
+                  ],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (workspaceId) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.workspaceId,
+                            referencedTable: $$ArchiveFoldersTableReferences
+                                ._workspaceIdTable(db),
+                            referencedColumn: $$ArchiveFoldersTableReferences
+                                ._workspaceIdTable(db)
+                                .id,
+                          ) as T;
+                        }
+                        if (parentId) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.parentId,
+                            referencedTable: $$ArchiveFoldersTableReferences
+                                ._parentIdTable(db),
+                            referencedColumn: $$ArchiveFoldersTableReferences
+                                ._parentIdTable(db)
+                                .id,
+                          ) as T;
+                        }
+
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (documentsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          ArchiveFolder,
+                          $ArchiveFoldersTable,
+                          Document,
+                          $DocumentsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ArchiveFoldersTableReferences
+                              ._documentsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ArchiveFoldersTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).documentsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'folder_id',
+                          typedResults: items,
+                        ),
+                      if (routingRulesRefs)
+                        await $_getPrefetchedDataByColumns<
+                          ArchiveFolder,
+                          $ArchiveFoldersTable,
+                          RoutingRule,
+                          $RoutingRulesTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ArchiveFoldersTableReferences
+                              ._routingRulesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ArchiveFoldersTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).routingRulesRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'target_folder_id',
+                          typedResults: items,
+                        ),
+                      if (folderClassifierTermsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          ArchiveFolder,
+                          $ArchiveFoldersTable,
+                          FolderClassifierTerm,
+                          $FolderClassifierTermsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ArchiveFoldersTableReferences
+                              ._folderClassifierTermsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ArchiveFoldersTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).folderClassifierTermsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'folder_id',
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $$ArchiveFoldersTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ArchiveFoldersTable,
+      ArchiveFolder,
+      $$ArchiveFoldersTableFilterComposer,
+      $$ArchiveFoldersTableOrderingComposer,
+      $$ArchiveFoldersTableAnnotationComposer,
+      $$ArchiveFoldersTableCreateCompanionBuilder,
+      $$ArchiveFoldersTableUpdateCompanionBuilder,
+      (ArchiveFolder, $$ArchiveFoldersTableReferences),
+      ArchiveFolder,
+      PrefetchHooks Function({
+        bool workspaceId,
+        bool parentId,
+        bool documentsRefs,
+        bool routingRulesRefs,
+        bool folderClassifierTermsRefs,
+      })
     >;
 typedef $$DocumentsTableCreateCompanionBuilder = DocumentsCompanion Function({
   required String id,
@@ -11625,6 +17083,17 @@ typedef $$DocumentsTableCreateCompanionBuilder = DocumentsCompanion Function({
   Value<String> customFieldsJson,
   Value<String?> notes,
   Value<int> isInbox,
+  Value<String?> folderId,
+  Value<int> isArchived,
+  Value<int?> archivedAt,
+  Value<String> physicalStatus,
+  Value<String?> inventoryCode,
+  Value<int?> retentionUntil,
+  Value<int> isLocked,
+  Value<int> isPinnedOffline,
+  Value<String?> autoRoutedRuleId,
+  Value<double?> routingConfidence,
+  Value<int> routingConfirmed,
   Value<int> isDeleted,
   Value<int?> deletedAt,
   required String hlcUpdatedAt,
@@ -11664,6 +17133,17 @@ typedef $$DocumentsTableUpdateCompanionBuilder = DocumentsCompanion Function({
   Value<String> customFieldsJson,
   Value<String?> notes,
   Value<int> isInbox,
+  Value<String?> folderId,
+  Value<int> isArchived,
+  Value<int?> archivedAt,
+  Value<String> physicalStatus,
+  Value<String?> inventoryCode,
+  Value<int?> retentionUntil,
+  Value<int> isLocked,
+  Value<int> isPinnedOffline,
+  Value<String?> autoRoutedRuleId,
+  Value<double?> routingConfidence,
+  Value<int> routingConfirmed,
   Value<int> isDeleted,
   Value<int?> deletedAt,
   Value<String> hlcUpdatedAt,
@@ -11689,6 +17169,24 @@ final class $$DocumentsTableReferences
       $_db.workspaces,
     ).filter((f) => f.id.sqlEquals($_column));
     final item = $_typedResult.readTableOrNull(_workspaceIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $ArchiveFoldersTable _folderIdTable(_$AppDatabase db) => db
+      .archiveFolders
+      .createAlias('documents__folder_id__archive_folders__id');
+
+  $$ArchiveFoldersTableProcessedTableManager? get folderId {
+    final $_column = $_itemColumn<String>('folder_id');
+    if ($_column == null) return null;
+    final manager = $$ArchiveFoldersTableTableManager(
+      $_db,
+      $_db.archiveFolders,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_folderIdTable($_db));
     if (item == null) return manager;
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: [item]),
@@ -11944,6 +17442,56 @@ class $$DocumentsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get isArchived => $composableBuilder(
+    column: $table.isArchived,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get archivedAt => $composableBuilder(
+    column: $table.archivedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get physicalStatus => $composableBuilder(
+    column: $table.physicalStatus,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get inventoryCode => $composableBuilder(
+    column: $table.inventoryCode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get retentionUntil => $composableBuilder(
+    column: $table.retentionUntil,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get isLocked => $composableBuilder(
+    column: $table.isLocked,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get isPinnedOffline => $composableBuilder(
+    column: $table.isPinnedOffline,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get autoRoutedRuleId => $composableBuilder(
+    column: $table.autoRoutedRuleId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get routingConfidence => $composableBuilder(
+    column: $table.routingConfidence,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get routingConfirmed => $composableBuilder(
+    column: $table.routingConfirmed,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<int> get isDeleted => $composableBuilder(
     column: $table.isDeleted,
     builder: (column) => ColumnFilters(column),
@@ -11993,6 +17541,29 @@ class $$DocumentsTableFilterComposer
           }) => $$WorkspacesTableFilterComposer(
             $db: $db,
             $table: $db.workspaces,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$ArchiveFoldersTableFilterComposer get folderId {
+    final $$ArchiveFoldersTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.folderId,
+      referencedTable: $db.archiveFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ArchiveFoldersTableFilterComposer(
+            $db: $db,
+            $table: $db.archiveFolders,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -12277,6 +17848,56 @@ class $$DocumentsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get isArchived => $composableBuilder(
+    column: $table.isArchived,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get archivedAt => $composableBuilder(
+    column: $table.archivedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get physicalStatus => $composableBuilder(
+    column: $table.physicalStatus,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get inventoryCode => $composableBuilder(
+    column: $table.inventoryCode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get retentionUntil => $composableBuilder(
+    column: $table.retentionUntil,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get isLocked => $composableBuilder(
+    column: $table.isLocked,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get isPinnedOffline => $composableBuilder(
+    column: $table.isPinnedOffline,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get autoRoutedRuleId => $composableBuilder(
+    column: $table.autoRoutedRuleId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get routingConfidence => $composableBuilder(
+    column: $table.routingConfidence,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get routingConfirmed => $composableBuilder(
+    column: $table.routingConfirmed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get isDeleted => $composableBuilder(
     column: $table.isDeleted,
     builder: (column) => ColumnOrderings(column),
@@ -12326,6 +17947,29 @@ class $$DocumentsTableOrderingComposer
           }) => $$WorkspacesTableOrderingComposer(
             $db: $db,
             $table: $db.workspaces,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$ArchiveFoldersTableOrderingComposer get folderId {
+    final $$ArchiveFoldersTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.folderId,
+      referencedTable: $db.archiveFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ArchiveFoldersTableOrderingComposer(
+            $db: $db,
+            $table: $db.archiveFolders,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -12461,6 +18105,54 @@ class $$DocumentsTableAnnotationComposer
   GeneratedColumn<int> get isInbox =>
       $composableBuilder(column: $table.isInbox, builder: (column) => column);
 
+  GeneratedColumn<int> get isArchived => $composableBuilder(
+    column: $table.isArchived,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get archivedAt => $composableBuilder(
+    column: $table.archivedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get physicalStatus => $composableBuilder(
+    column: $table.physicalStatus,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get inventoryCode => $composableBuilder(
+    column: $table.inventoryCode,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get retentionUntil => $composableBuilder(
+    column: $table.retentionUntil,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get isLocked =>
+      $composableBuilder(column: $table.isLocked, builder: (column) => column);
+
+  GeneratedColumn<int> get isPinnedOffline => $composableBuilder(
+    column: $table.isPinnedOffline,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get autoRoutedRuleId => $composableBuilder(
+    column: $table.autoRoutedRuleId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get routingConfidence => $composableBuilder(
+    column: $table.routingConfidence,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get routingConfirmed => $composableBuilder(
+    column: $table.routingConfirmed,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<int> get isDeleted =>
       $composableBuilder(column: $table.isDeleted, builder: (column) => column);
 
@@ -12502,6 +18194,29 @@ class $$DocumentsTableAnnotationComposer
           }) => $$WorkspacesTableAnnotationComposer(
             $db: $db,
             $table: $db.workspaces,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$ArchiveFoldersTableAnnotationComposer get folderId {
+    final $$ArchiveFoldersTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.folderId,
+      referencedTable: $db.archiveFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ArchiveFoldersTableAnnotationComposer(
+            $db: $db,
+            $table: $db.archiveFolders,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -12653,6 +18368,7 @@ class $$DocumentsTableTableManager
           Document,
           PrefetchHooks Function({
             bool workspaceId,
+            bool folderId,
             bool actionItemsRefs,
             bool attachmentsRefs,
             bool documentTagsRefs,
@@ -12702,6 +18418,17 @@ class $$DocumentsTableTableManager
                 Value<String> customFieldsJson = const Value.absent(),
                 Value<String?> notes = const Value.absent(),
                 Value<int> isInbox = const Value.absent(),
+                Value<String?> folderId = const Value.absent(),
+                Value<int> isArchived = const Value.absent(),
+                Value<int?> archivedAt = const Value.absent(),
+                Value<String> physicalStatus = const Value.absent(),
+                Value<String?> inventoryCode = const Value.absent(),
+                Value<int?> retentionUntil = const Value.absent(),
+                Value<int> isLocked = const Value.absent(),
+                Value<int> isPinnedOffline = const Value.absent(),
+                Value<String?> autoRoutedRuleId = const Value.absent(),
+                Value<double?> routingConfidence = const Value.absent(),
+                Value<int> routingConfirmed = const Value.absent(),
                 Value<int> isDeleted = const Value.absent(),
                 Value<int?> deletedAt = const Value.absent(),
                 Value<String> hlcUpdatedAt = const Value.absent(),
@@ -12740,6 +18467,17 @@ class $$DocumentsTableTableManager
                 customFieldsJson: customFieldsJson,
                 notes: notes,
                 isInbox: isInbox,
+                folderId: folderId,
+                isArchived: isArchived,
+                archivedAt: archivedAt,
+                physicalStatus: physicalStatus,
+                inventoryCode: inventoryCode,
+                retentionUntil: retentionUntil,
+                isLocked: isLocked,
+                isPinnedOffline: isPinnedOffline,
+                autoRoutedRuleId: autoRoutedRuleId,
+                routingConfidence: routingConfidence,
+                routingConfirmed: routingConfirmed,
                 isDeleted: isDeleted,
                 deletedAt: deletedAt,
                 hlcUpdatedAt: hlcUpdatedAt,
@@ -12780,6 +18518,17 @@ class $$DocumentsTableTableManager
                 Value<String> customFieldsJson = const Value.absent(),
                 Value<String?> notes = const Value.absent(),
                 Value<int> isInbox = const Value.absent(),
+                Value<String?> folderId = const Value.absent(),
+                Value<int> isArchived = const Value.absent(),
+                Value<int?> archivedAt = const Value.absent(),
+                Value<String> physicalStatus = const Value.absent(),
+                Value<String?> inventoryCode = const Value.absent(),
+                Value<int?> retentionUntil = const Value.absent(),
+                Value<int> isLocked = const Value.absent(),
+                Value<int> isPinnedOffline = const Value.absent(),
+                Value<String?> autoRoutedRuleId = const Value.absent(),
+                Value<double?> routingConfidence = const Value.absent(),
+                Value<int> routingConfirmed = const Value.absent(),
                 Value<int> isDeleted = const Value.absent(),
                 Value<int?> deletedAt = const Value.absent(),
                 required String hlcUpdatedAt,
@@ -12818,6 +18567,17 @@ class $$DocumentsTableTableManager
                 customFieldsJson: customFieldsJson,
                 notes: notes,
                 isInbox: isInbox,
+                folderId: folderId,
+                isArchived: isArchived,
+                archivedAt: archivedAt,
+                physicalStatus: physicalStatus,
+                inventoryCode: inventoryCode,
+                retentionUntil: retentionUntil,
+                isLocked: isLocked,
+                isPinnedOffline: isPinnedOffline,
+                autoRoutedRuleId: autoRoutedRuleId,
+                routingConfidence: routingConfidence,
+                routingConfirmed: routingConfirmed,
                 isDeleted: isDeleted,
                 deletedAt: deletedAt,
                 hlcUpdatedAt: hlcUpdatedAt,
@@ -12838,6 +18598,7 @@ class $$DocumentsTableTableManager
           prefetchHooksCallback:
               ({
                 workspaceId = false,
+                folderId = false,
                 actionItemsRefs = false,
                 attachmentsRefs = false,
                 documentTagsRefs = false,
@@ -12877,6 +18638,17 @@ class $$DocumentsTableTableManager
                                 ._workspaceIdTable(db),
                             referencedColumn: $$DocumentsTableReferences
                                 ._workspaceIdTable(db)
+                                .id,
+                          ) as T;
+                        }
+                        if (folderId) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.folderId,
+                            referencedTable: $$DocumentsTableReferences
+                                ._folderIdTable(db),
+                            referencedColumn: $$DocumentsTableReferences
+                                ._folderIdTable(db)
                                 .id,
                           ) as T;
                         }
@@ -13007,6 +18779,7 @@ typedef $$DocumentsTableProcessedTableManager =
       Document,
       PrefetchHooks Function({
         bool workspaceId,
+        bool folderId,
         bool actionItemsRefs,
         bool attachmentsRefs,
         bool documentTagsRefs,
@@ -13675,9 +19448,13 @@ typedef $$AttachmentsTableCreateCompanionBuilder =
       Value<int> pageCount,
       required String blobUuid,
       Value<String?> thumbBlobUuid,
+      Value<String?> thumbNonceB64,
       required String nonceB64,
       required String sha256Hash,
       Value<String> localState,
+      Value<int> isCachedLocally,
+      Value<int> syncedToPrimary,
+      Value<int?> lastAccessedAt,
       Value<String> ocrStatus,
       Value<int?> ocrQualityScore,
       Value<Uint8List?> ocrTextGz,
@@ -13701,9 +19478,13 @@ typedef $$AttachmentsTableUpdateCompanionBuilder =
       Value<int> pageCount,
       Value<String> blobUuid,
       Value<String?> thumbBlobUuid,
+      Value<String?> thumbNonceB64,
       Value<String> nonceB64,
       Value<String> sha256Hash,
       Value<String> localState,
+      Value<int> isCachedLocally,
+      Value<int> syncedToPrimary,
+      Value<int?> lastAccessedAt,
       Value<String> ocrStatus,
       Value<int?> ocrQualityScore,
       Value<Uint8List?> ocrTextGz,
@@ -13805,6 +19586,11 @@ class $$AttachmentsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get thumbNonceB64 => $composableBuilder(
+    column: $table.thumbNonceB64,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<String> get nonceB64 => $composableBuilder(
     column: $table.nonceB64,
     builder: (column) => ColumnFilters(column),
@@ -13817,6 +19603,21 @@ class $$AttachmentsTableFilterComposer
 
   ColumnFilters<String> get localState => $composableBuilder(
     column: $table.localState,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get isCachedLocally => $composableBuilder(
+    column: $table.isCachedLocally,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncedToPrimary => $composableBuilder(
+    column: $table.syncedToPrimary,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastAccessedAt => $composableBuilder(
+    column: $table.lastAccessedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -13961,6 +19762,11 @@ class $$AttachmentsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get thumbNonceB64 => $composableBuilder(
+    column: $table.thumbNonceB64,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get nonceB64 => $composableBuilder(
     column: $table.nonceB64,
     builder: (column) => ColumnOrderings(column),
@@ -13973,6 +19779,21 @@ class $$AttachmentsTableOrderingComposer
 
   ColumnOrderings<String> get localState => $composableBuilder(
     column: $table.localState,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get isCachedLocally => $composableBuilder(
+    column: $table.isCachedLocally,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncedToPrimary => $composableBuilder(
+    column: $table.syncedToPrimary,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastAccessedAt => $composableBuilder(
+    column: $table.lastAccessedAt,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -14105,6 +19926,11 @@ class $$AttachmentsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get thumbNonceB64 => $composableBuilder(
+    column: $table.thumbNonceB64,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get nonceB64 =>
       $composableBuilder(column: $table.nonceB64, builder: (column) => column);
 
@@ -14115,6 +19941,21 @@ class $$AttachmentsTableAnnotationComposer
 
   GeneratedColumn<String> get localState => $composableBuilder(
     column: $table.localState,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get isCachedLocally => $composableBuilder(
+    column: $table.isCachedLocally,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get syncedToPrimary => $composableBuilder(
+    column: $table.syncedToPrimary,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lastAccessedAt => $composableBuilder(
+    column: $table.lastAccessedAt,
     builder: (column) => column,
   );
 
@@ -14236,9 +20077,13 @@ class $$AttachmentsTableTableManager
                 Value<int> pageCount = const Value.absent(),
                 Value<String> blobUuid = const Value.absent(),
                 Value<String?> thumbBlobUuid = const Value.absent(),
+                Value<String?> thumbNonceB64 = const Value.absent(),
                 Value<String> nonceB64 = const Value.absent(),
                 Value<String> sha256Hash = const Value.absent(),
                 Value<String> localState = const Value.absent(),
+                Value<int> isCachedLocally = const Value.absent(),
+                Value<int> syncedToPrimary = const Value.absent(),
+                Value<int?> lastAccessedAt = const Value.absent(),
                 Value<String> ocrStatus = const Value.absent(),
                 Value<int?> ocrQualityScore = const Value.absent(),
                 Value<Uint8List?> ocrTextGz = const Value.absent(),
@@ -14260,9 +20105,13 @@ class $$AttachmentsTableTableManager
                 pageCount: pageCount,
                 blobUuid: blobUuid,
                 thumbBlobUuid: thumbBlobUuid,
+                thumbNonceB64: thumbNonceB64,
                 nonceB64: nonceB64,
                 sha256Hash: sha256Hash,
                 localState: localState,
+                isCachedLocally: isCachedLocally,
+                syncedToPrimary: syncedToPrimary,
+                lastAccessedAt: lastAccessedAt,
                 ocrStatus: ocrStatus,
                 ocrQualityScore: ocrQualityScore,
                 ocrTextGz: ocrTextGz,
@@ -14286,9 +20135,13 @@ class $$AttachmentsTableTableManager
                 Value<int> pageCount = const Value.absent(),
                 required String blobUuid,
                 Value<String?> thumbBlobUuid = const Value.absent(),
+                Value<String?> thumbNonceB64 = const Value.absent(),
                 required String nonceB64,
                 required String sha256Hash,
                 Value<String> localState = const Value.absent(),
+                Value<int> isCachedLocally = const Value.absent(),
+                Value<int> syncedToPrimary = const Value.absent(),
+                Value<int?> lastAccessedAt = const Value.absent(),
                 Value<String> ocrStatus = const Value.absent(),
                 Value<int?> ocrQualityScore = const Value.absent(),
                 Value<Uint8List?> ocrTextGz = const Value.absent(),
@@ -14310,9 +20163,13 @@ class $$AttachmentsTableTableManager
                 pageCount: pageCount,
                 blobUuid: blobUuid,
                 thumbBlobUuid: thumbBlobUuid,
+                thumbNonceB64: thumbNonceB64,
                 nonceB64: nonceB64,
                 sha256Hash: sha256Hash,
                 localState: localState,
+                isCachedLocally: isCachedLocally,
+                syncedToPrimary: syncedToPrimary,
+                lastAccessedAt: lastAccessedAt,
                 ocrStatus: ocrStatus,
                 ocrQualityScore: ocrQualityScore,
                 ocrTextGz: ocrTextGz,
@@ -17333,6 +23190,10 @@ typedef $$PairedDevicesTableCreateCompanionBuilder =
       Value<String?> lastPushedHlc,
       Value<int?> lastSyncAt,
       Value<int> isRevoked,
+      Value<String> deviceRole,
+      Value<String?> vpnHost,
+      Value<int> vpnPort,
+      Value<int> fallbackMirrorEnabled,
       required int createdAt,
       Value<int> rowid,
     });
@@ -17348,6 +23209,10 @@ typedef $$PairedDevicesTableUpdateCompanionBuilder =
       Value<String?> lastPushedHlc,
       Value<int?> lastSyncAt,
       Value<int> isRevoked,
+      Value<String> deviceRole,
+      Value<String?> vpnHost,
+      Value<int> vpnPort,
+      Value<int> fallbackMirrorEnabled,
       Value<int> createdAt,
       Value<int> rowid,
     });
@@ -17408,6 +23273,26 @@ class $$PairedDevicesTableFilterComposer
 
   ColumnFilters<int> get isRevoked => $composableBuilder(
     column: $table.isRevoked,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get deviceRole => $composableBuilder(
+    column: $table.deviceRole,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get vpnHost => $composableBuilder(
+    column: $table.vpnHost,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get vpnPort => $composableBuilder(
+    column: $table.vpnPort,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get fallbackMirrorEnabled => $composableBuilder(
+    column: $table.fallbackMirrorEnabled,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -17476,6 +23361,26 @@ class $$PairedDevicesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get deviceRole => $composableBuilder(
+    column: $table.deviceRole,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get vpnHost => $composableBuilder(
+    column: $table.vpnHost,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get vpnPort => $composableBuilder(
+    column: $table.vpnPort,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fallbackMirrorEnabled => $composableBuilder(
+    column: $table.fallbackMirrorEnabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -17535,6 +23440,22 @@ class $$PairedDevicesTableAnnotationComposer
   GeneratedColumn<int> get isRevoked =>
       $composableBuilder(column: $table.isRevoked, builder: (column) => column);
 
+  GeneratedColumn<String> get deviceRole => $composableBuilder(
+    column: $table.deviceRole,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get vpnHost =>
+      $composableBuilder(column: $table.vpnHost, builder: (column) => column);
+
+  GeneratedColumn<int> get vpnPort =>
+      $composableBuilder(column: $table.vpnPort, builder: (column) => column);
+
+  GeneratedColumn<int> get fallbackMirrorEnabled => $composableBuilder(
+    column: $table.fallbackMirrorEnabled,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<int> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
 }
@@ -17580,6 +23501,10 @@ class $$PairedDevicesTableTableManager
                 Value<String?> lastPushedHlc = const Value.absent(),
                 Value<int?> lastSyncAt = const Value.absent(),
                 Value<int> isRevoked = const Value.absent(),
+                Value<String> deviceRole = const Value.absent(),
+                Value<String?> vpnHost = const Value.absent(),
+                Value<int> vpnPort = const Value.absent(),
+                Value<int> fallbackMirrorEnabled = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PairedDevicesCompanion(
@@ -17593,6 +23518,10 @@ class $$PairedDevicesTableTableManager
                 lastPushedHlc: lastPushedHlc,
                 lastSyncAt: lastSyncAt,
                 isRevoked: isRevoked,
+                deviceRole: deviceRole,
+                vpnHost: vpnHost,
+                vpnPort: vpnPort,
+                fallbackMirrorEnabled: fallbackMirrorEnabled,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -17608,6 +23537,10 @@ class $$PairedDevicesTableTableManager
                 Value<String?> lastPushedHlc = const Value.absent(),
                 Value<int?> lastSyncAt = const Value.absent(),
                 Value<int> isRevoked = const Value.absent(),
+                Value<String> deviceRole = const Value.absent(),
+                Value<String?> vpnHost = const Value.absent(),
+                Value<int> vpnPort = const Value.absent(),
+                Value<int> fallbackMirrorEnabled = const Value.absent(),
                 required int createdAt,
                 Value<int> rowid = const Value.absent(),
               }) => PairedDevicesCompanion.insert(
@@ -17621,6 +23554,10 @@ class $$PairedDevicesTableTableManager
                 lastPushedHlc: lastPushedHlc,
                 lastSyncAt: lastSyncAt,
                 isRevoked: isRevoked,
+                deviceRole: deviceRole,
+                vpnHost: vpnHost,
+                vpnPort: vpnPort,
+                fallbackMirrorEnabled: fallbackMirrorEnabled,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -18514,12 +24451,1694 @@ typedef $$SyncConflictsTableProcessedTableManager =
       SyncConflict,
       PrefetchHooks Function()
     >;
+typedef $$SmartFoldersTableCreateCompanionBuilder =
+    SmartFoldersCompanion Function({
+      required String id,
+      required String workspaceId,
+      required String name,
+      Value<String?> icon,
+      Value<String?> colorHex,
+      required String filterQueryJson,
+      Value<int> sortOrder,
+      Value<int> isDeleted,
+      required String hlcUpdatedAt,
+      required String originDeviceId,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$SmartFoldersTableUpdateCompanionBuilder =
+    SmartFoldersCompanion Function({
+      Value<String> id,
+      Value<String> workspaceId,
+      Value<String> name,
+      Value<String?> icon,
+      Value<String?> colorHex,
+      Value<String> filterQueryJson,
+      Value<int> sortOrder,
+      Value<int> isDeleted,
+      Value<String> hlcUpdatedAt,
+      Value<String> originDeviceId,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+final class $$SmartFoldersTableReferences
+    extends BaseReferences<_$AppDatabase, $SmartFoldersTable, SmartFolder> {
+  $$SmartFoldersTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static $WorkspacesTable _workspaceIdTable(_$AppDatabase db) =>
+      db.workspaces.createAlias('smart_folders__workspace_id__workspaces__id');
+
+  $$WorkspacesTableProcessedTableManager get workspaceId {
+    final $_column = $_itemColumn<String>('workspace_id')!;
+
+    final manager = $$WorkspacesTableTableManager(
+      $_db,
+      $_db.workspaces,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_workspaceIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$SmartFoldersTableFilterComposer
+    extends Composer<_$AppDatabase, $SmartFoldersTable> {
+  $$SmartFoldersTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get icon => $composableBuilder(
+    column: $table.icon,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get colorHex => $composableBuilder(
+    column: $table.colorHex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get filterQueryJson => $composableBuilder(
+    column: $table.filterQueryJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get isDeleted => $composableBuilder(
+    column: $table.isDeleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$WorkspacesTableFilterComposer get workspaceId {
+    final $$WorkspacesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.workspaceId,
+      referencedTable: $db.workspaces,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$WorkspacesTableFilterComposer(
+            $db: $db,
+            $table: $db.workspaces,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$SmartFoldersTableOrderingComposer
+    extends Composer<_$AppDatabase, $SmartFoldersTable> {
+  $$SmartFoldersTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get icon => $composableBuilder(
+    column: $table.icon,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get colorHex => $composableBuilder(
+    column: $table.colorHex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get filterQueryJson => $composableBuilder(
+    column: $table.filterQueryJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get isDeleted => $composableBuilder(
+    column: $table.isDeleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$WorkspacesTableOrderingComposer get workspaceId {
+    final $$WorkspacesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.workspaceId,
+      referencedTable: $db.workspaces,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$WorkspacesTableOrderingComposer(
+            $db: $db,
+            $table: $db.workspaces,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$SmartFoldersTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SmartFoldersTable> {
+  $$SmartFoldersTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get icon =>
+      $composableBuilder(column: $table.icon, builder: (column) => column);
+
+  GeneratedColumn<String> get colorHex =>
+      $composableBuilder(column: $table.colorHex, builder: (column) => column);
+
+  GeneratedColumn<String> get filterQueryJson => $composableBuilder(
+    column: $table.filterQueryJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
+
+  GeneratedColumn<int> get isDeleted =>
+      $composableBuilder(column: $table.isDeleted, builder: (column) => column);
+
+  GeneratedColumn<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  $$WorkspacesTableAnnotationComposer get workspaceId {
+    final $$WorkspacesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.workspaceId,
+      referencedTable: $db.workspaces,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$WorkspacesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.workspaces,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$SmartFoldersTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SmartFoldersTable,
+          SmartFolder,
+          $$SmartFoldersTableFilterComposer,
+          $$SmartFoldersTableOrderingComposer,
+          $$SmartFoldersTableAnnotationComposer,
+          $$SmartFoldersTableCreateCompanionBuilder,
+          $$SmartFoldersTableUpdateCompanionBuilder,
+          (SmartFolder, $$SmartFoldersTableReferences),
+          SmartFolder,
+          PrefetchHooks Function({bool workspaceId})
+        > {
+  $$SmartFoldersTableTableManager(_$AppDatabase db, $SmartFoldersTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SmartFoldersTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SmartFoldersTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SmartFoldersTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> workspaceId = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<String?> icon = const Value.absent(),
+                Value<String?> colorHex = const Value.absent(),
+                Value<String> filterQueryJson = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<int> isDeleted = const Value.absent(),
+                Value<String> hlcUpdatedAt = const Value.absent(),
+                Value<String> originDeviceId = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SmartFoldersCompanion(
+                id: id,
+                workspaceId: workspaceId,
+                name: name,
+                icon: icon,
+                colorHex: colorHex,
+                filterQueryJson: filterQueryJson,
+                sortOrder: sortOrder,
+                isDeleted: isDeleted,
+                hlcUpdatedAt: hlcUpdatedAt,
+                originDeviceId: originDeviceId,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String workspaceId,
+                required String name,
+                Value<String?> icon = const Value.absent(),
+                Value<String?> colorHex = const Value.absent(),
+                required String filterQueryJson,
+                Value<int> sortOrder = const Value.absent(),
+                Value<int> isDeleted = const Value.absent(),
+                required String hlcUpdatedAt,
+                required String originDeviceId,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => SmartFoldersCompanion.insert(
+                id: id,
+                workspaceId: workspaceId,
+                name: name,
+                icon: icon,
+                colorHex: colorHex,
+                filterQueryJson: filterQueryJson,
+                sortOrder: sortOrder,
+                isDeleted: isDeleted,
+                hlcUpdatedAt: hlcUpdatedAt,
+                originDeviceId: originDeviceId,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SmartFoldersTable, SmartFolder>(table),
+                  $$SmartFoldersTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({workspaceId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (workspaceId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.workspaceId,
+                        referencedTable: $$SmartFoldersTableReferences
+                            ._workspaceIdTable(db),
+                        referencedColumn: $$SmartFoldersTableReferences
+                            ._workspaceIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$SmartFoldersTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SmartFoldersTable,
+      SmartFolder,
+      $$SmartFoldersTableFilterComposer,
+      $$SmartFoldersTableOrderingComposer,
+      $$SmartFoldersTableAnnotationComposer,
+      $$SmartFoldersTableCreateCompanionBuilder,
+      $$SmartFoldersTableUpdateCompanionBuilder,
+      (SmartFolder, $$SmartFoldersTableReferences),
+      SmartFolder,
+      PrefetchHooks Function({bool workspaceId})
+    >;
+typedef $$RoutingRulesTableCreateCompanionBuilder =
+    RoutingRulesCompanion Function({
+      required String id,
+      required String workspaceId,
+      required String name,
+      Value<int> priority,
+      Value<int> isEnabled,
+      required String conditionsJson,
+      Value<String?> targetFolderId,
+      Value<String?> targetPathTemplate,
+      Value<String?> actionsJson,
+      Value<double> minConfidence,
+      Value<int> isDeleted,
+      required String hlcUpdatedAt,
+      required String originDeviceId,
+      Value<int> rowid,
+    });
+typedef $$RoutingRulesTableUpdateCompanionBuilder =
+    RoutingRulesCompanion Function({
+      Value<String> id,
+      Value<String> workspaceId,
+      Value<String> name,
+      Value<int> priority,
+      Value<int> isEnabled,
+      Value<String> conditionsJson,
+      Value<String?> targetFolderId,
+      Value<String?> targetPathTemplate,
+      Value<String?> actionsJson,
+      Value<double> minConfidence,
+      Value<int> isDeleted,
+      Value<String> hlcUpdatedAt,
+      Value<String> originDeviceId,
+      Value<int> rowid,
+    });
+
+final class $$RoutingRulesTableReferences
+    extends BaseReferences<_$AppDatabase, $RoutingRulesTable, RoutingRule> {
+  $$RoutingRulesTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static $WorkspacesTable _workspaceIdTable(_$AppDatabase db) =>
+      db.workspaces.createAlias('routing_rules__workspace_id__workspaces__id');
+
+  $$WorkspacesTableProcessedTableManager get workspaceId {
+    final $_column = $_itemColumn<String>('workspace_id')!;
+
+    final manager = $$WorkspacesTableTableManager(
+      $_db,
+      $_db.workspaces,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_workspaceIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $ArchiveFoldersTable _targetFolderIdTable(_$AppDatabase db) => db
+      .archiveFolders
+      .createAlias('routing_rules__target_folder_id__archive_folders__id');
+
+  $$ArchiveFoldersTableProcessedTableManager? get targetFolderId {
+    final $_column = $_itemColumn<String>('target_folder_id');
+    if ($_column == null) return null;
+    final manager = $$ArchiveFoldersTableTableManager(
+      $_db,
+      $_db.archiveFolders,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_targetFolderIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$RoutingRulesTableFilterComposer
+    extends Composer<_$AppDatabase, $RoutingRulesTable> {
+  $$RoutingRulesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get priority => $composableBuilder(
+    column: $table.priority,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get isEnabled => $composableBuilder(
+    column: $table.isEnabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get conditionsJson => $composableBuilder(
+    column: $table.conditionsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get targetPathTemplate => $composableBuilder(
+    column: $table.targetPathTemplate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get actionsJson => $composableBuilder(
+    column: $table.actionsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get minConfidence => $composableBuilder(
+    column: $table.minConfidence,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get isDeleted => $composableBuilder(
+    column: $table.isDeleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$WorkspacesTableFilterComposer get workspaceId {
+    final $$WorkspacesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.workspaceId,
+      referencedTable: $db.workspaces,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$WorkspacesTableFilterComposer(
+            $db: $db,
+            $table: $db.workspaces,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$ArchiveFoldersTableFilterComposer get targetFolderId {
+    final $$ArchiveFoldersTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.targetFolderId,
+      referencedTable: $db.archiveFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ArchiveFoldersTableFilterComposer(
+            $db: $db,
+            $table: $db.archiveFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$RoutingRulesTableOrderingComposer
+    extends Composer<_$AppDatabase, $RoutingRulesTable> {
+  $$RoutingRulesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get priority => $composableBuilder(
+    column: $table.priority,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get isEnabled => $composableBuilder(
+    column: $table.isEnabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get conditionsJson => $composableBuilder(
+    column: $table.conditionsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get targetPathTemplate => $composableBuilder(
+    column: $table.targetPathTemplate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get actionsJson => $composableBuilder(
+    column: $table.actionsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get minConfidence => $composableBuilder(
+    column: $table.minConfidence,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get isDeleted => $composableBuilder(
+    column: $table.isDeleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$WorkspacesTableOrderingComposer get workspaceId {
+    final $$WorkspacesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.workspaceId,
+      referencedTable: $db.workspaces,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$WorkspacesTableOrderingComposer(
+            $db: $db,
+            $table: $db.workspaces,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$ArchiveFoldersTableOrderingComposer get targetFolderId {
+    final $$ArchiveFoldersTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.targetFolderId,
+      referencedTable: $db.archiveFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ArchiveFoldersTableOrderingComposer(
+            $db: $db,
+            $table: $db.archiveFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$RoutingRulesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $RoutingRulesTable> {
+  $$RoutingRulesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<int> get priority =>
+      $composableBuilder(column: $table.priority, builder: (column) => column);
+
+  GeneratedColumn<int> get isEnabled =>
+      $composableBuilder(column: $table.isEnabled, builder: (column) => column);
+
+  GeneratedColumn<String> get conditionsJson => $composableBuilder(
+    column: $table.conditionsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get targetPathTemplate => $composableBuilder(
+    column: $table.targetPathTemplate,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get actionsJson => $composableBuilder(
+    column: $table.actionsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get minConfidence => $composableBuilder(
+    column: $table.minConfidence,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get isDeleted =>
+      $composableBuilder(column: $table.isDeleted, builder: (column) => column);
+
+  GeneratedColumn<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => column,
+  );
+
+  $$WorkspacesTableAnnotationComposer get workspaceId {
+    final $$WorkspacesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.workspaceId,
+      referencedTable: $db.workspaces,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$WorkspacesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.workspaces,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$ArchiveFoldersTableAnnotationComposer get targetFolderId {
+    final $$ArchiveFoldersTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.targetFolderId,
+      referencedTable: $db.archiveFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ArchiveFoldersTableAnnotationComposer(
+            $db: $db,
+            $table: $db.archiveFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$RoutingRulesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $RoutingRulesTable,
+          RoutingRule,
+          $$RoutingRulesTableFilterComposer,
+          $$RoutingRulesTableOrderingComposer,
+          $$RoutingRulesTableAnnotationComposer,
+          $$RoutingRulesTableCreateCompanionBuilder,
+          $$RoutingRulesTableUpdateCompanionBuilder,
+          (RoutingRule, $$RoutingRulesTableReferences),
+          RoutingRule,
+          PrefetchHooks Function({bool workspaceId, bool targetFolderId})
+        > {
+  $$RoutingRulesTableTableManager(_$AppDatabase db, $RoutingRulesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$RoutingRulesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$RoutingRulesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$RoutingRulesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> workspaceId = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<int> priority = const Value.absent(),
+                Value<int> isEnabled = const Value.absent(),
+                Value<String> conditionsJson = const Value.absent(),
+                Value<String?> targetFolderId = const Value.absent(),
+                Value<String?> targetPathTemplate = const Value.absent(),
+                Value<String?> actionsJson = const Value.absent(),
+                Value<double> minConfidence = const Value.absent(),
+                Value<int> isDeleted = const Value.absent(),
+                Value<String> hlcUpdatedAt = const Value.absent(),
+                Value<String> originDeviceId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => RoutingRulesCompanion(
+                id: id,
+                workspaceId: workspaceId,
+                name: name,
+                priority: priority,
+                isEnabled: isEnabled,
+                conditionsJson: conditionsJson,
+                targetFolderId: targetFolderId,
+                targetPathTemplate: targetPathTemplate,
+                actionsJson: actionsJson,
+                minConfidence: minConfidence,
+                isDeleted: isDeleted,
+                hlcUpdatedAt: hlcUpdatedAt,
+                originDeviceId: originDeviceId,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String workspaceId,
+                required String name,
+                Value<int> priority = const Value.absent(),
+                Value<int> isEnabled = const Value.absent(),
+                required String conditionsJson,
+                Value<String?> targetFolderId = const Value.absent(),
+                Value<String?> targetPathTemplate = const Value.absent(),
+                Value<String?> actionsJson = const Value.absent(),
+                Value<double> minConfidence = const Value.absent(),
+                Value<int> isDeleted = const Value.absent(),
+                required String hlcUpdatedAt,
+                required String originDeviceId,
+                Value<int> rowid = const Value.absent(),
+              }) => RoutingRulesCompanion.insert(
+                id: id,
+                workspaceId: workspaceId,
+                name: name,
+                priority: priority,
+                isEnabled: isEnabled,
+                conditionsJson: conditionsJson,
+                targetFolderId: targetFolderId,
+                targetPathTemplate: targetPathTemplate,
+                actionsJson: actionsJson,
+                minConfidence: minConfidence,
+                isDeleted: isDeleted,
+                hlcUpdatedAt: hlcUpdatedAt,
+                originDeviceId: originDeviceId,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$RoutingRulesTable, RoutingRule>(table),
+                  $$RoutingRulesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback:
+              ({workspaceId = false, targetFolderId = false}) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (workspaceId) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.workspaceId,
+                            referencedTable: $$RoutingRulesTableReferences
+                                ._workspaceIdTable(db),
+                            referencedColumn: $$RoutingRulesTableReferences
+                                ._workspaceIdTable(db)
+                                .id,
+                          ) as T;
+                        }
+                        if (targetFolderId) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.targetFolderId,
+                            referencedTable: $$RoutingRulesTableReferences
+                                ._targetFolderIdTable(db),
+                            referencedColumn: $$RoutingRulesTableReferences
+                                ._targetFolderIdTable(db)
+                                .id,
+                          ) as T;
+                        }
+
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $$RoutingRulesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $RoutingRulesTable,
+      RoutingRule,
+      $$RoutingRulesTableFilterComposer,
+      $$RoutingRulesTableOrderingComposer,
+      $$RoutingRulesTableAnnotationComposer,
+      $$RoutingRulesTableCreateCompanionBuilder,
+      $$RoutingRulesTableUpdateCompanionBuilder,
+      (RoutingRule, $$RoutingRulesTableReferences),
+      RoutingRule,
+      PrefetchHooks Function({bool workspaceId, bool targetFolderId})
+    >;
+typedef $$FolderClassifierTermsTableCreateCompanionBuilder =
+    FolderClassifierTermsCompanion Function({
+      required String folderId,
+      required String term,
+      Value<double> manualWeight,
+      Value<int> learnedCount,
+      required int updatedAt,
+      Value<int> isDeleted,
+      Value<String> hlcUpdatedAt,
+      Value<String> originDeviceId,
+      Value<int> rowid,
+    });
+typedef $$FolderClassifierTermsTableUpdateCompanionBuilder =
+    FolderClassifierTermsCompanion Function({
+      Value<String> folderId,
+      Value<String> term,
+      Value<double> manualWeight,
+      Value<int> learnedCount,
+      Value<int> updatedAt,
+      Value<int> isDeleted,
+      Value<String> hlcUpdatedAt,
+      Value<String> originDeviceId,
+      Value<int> rowid,
+    });
+
+final class $$FolderClassifierTermsTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $FolderClassifierTermsTable,
+          FolderClassifierTerm
+        > {
+  $$FolderClassifierTermsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $ArchiveFoldersTable _folderIdTable(_$AppDatabase db) => db
+      .archiveFolders
+      .createAlias('folder_classifier_terms__folder_id__archive_folders__id');
+
+  $$ArchiveFoldersTableProcessedTableManager get folderId {
+    final $_column = $_itemColumn<String>('folder_id')!;
+
+    final manager = $$ArchiveFoldersTableTableManager(
+      $_db,
+      $_db.archiveFolders,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_folderIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$FolderClassifierTermsTableFilterComposer
+    extends Composer<_$AppDatabase, $FolderClassifierTermsTable> {
+  $$FolderClassifierTermsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get term => $composableBuilder(
+    column: $table.term,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get manualWeight => $composableBuilder(
+    column: $table.manualWeight,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get learnedCount => $composableBuilder(
+    column: $table.learnedCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get isDeleted => $composableBuilder(
+    column: $table.isDeleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ArchiveFoldersTableFilterComposer get folderId {
+    final $$ArchiveFoldersTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.folderId,
+      referencedTable: $db.archiveFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ArchiveFoldersTableFilterComposer(
+            $db: $db,
+            $table: $db.archiveFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$FolderClassifierTermsTableOrderingComposer
+    extends Composer<_$AppDatabase, $FolderClassifierTermsTable> {
+  $$FolderClassifierTermsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get term => $composableBuilder(
+    column: $table.term,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get manualWeight => $composableBuilder(
+    column: $table.manualWeight,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get learnedCount => $composableBuilder(
+    column: $table.learnedCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get isDeleted => $composableBuilder(
+    column: $table.isDeleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ArchiveFoldersTableOrderingComposer get folderId {
+    final $$ArchiveFoldersTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.folderId,
+      referencedTable: $db.archiveFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ArchiveFoldersTableOrderingComposer(
+            $db: $db,
+            $table: $db.archiveFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$FolderClassifierTermsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $FolderClassifierTermsTable> {
+  $$FolderClassifierTermsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get term =>
+      $composableBuilder(column: $table.term, builder: (column) => column);
+
+  GeneratedColumn<double> get manualWeight => $composableBuilder(
+    column: $table.manualWeight,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get learnedCount => $composableBuilder(
+    column: $table.learnedCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get isDeleted =>
+      $composableBuilder(column: $table.isDeleted, builder: (column) => column);
+
+  GeneratedColumn<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => column,
+  );
+
+  $$ArchiveFoldersTableAnnotationComposer get folderId {
+    final $$ArchiveFoldersTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.folderId,
+      referencedTable: $db.archiveFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ArchiveFoldersTableAnnotationComposer(
+            $db: $db,
+            $table: $db.archiveFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$FolderClassifierTermsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $FolderClassifierTermsTable,
+          FolderClassifierTerm,
+          $$FolderClassifierTermsTableFilterComposer,
+          $$FolderClassifierTermsTableOrderingComposer,
+          $$FolderClassifierTermsTableAnnotationComposer,
+          $$FolderClassifierTermsTableCreateCompanionBuilder,
+          $$FolderClassifierTermsTableUpdateCompanionBuilder,
+          (FolderClassifierTerm, $$FolderClassifierTermsTableReferences),
+          FolderClassifierTerm,
+          PrefetchHooks Function({bool folderId})
+        > {
+  $$FolderClassifierTermsTableTableManager(
+    _$AppDatabase db,
+    $FolderClassifierTermsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$FolderClassifierTermsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$FolderClassifierTermsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$FolderClassifierTermsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> folderId = const Value.absent(),
+                Value<String> term = const Value.absent(),
+                Value<double> manualWeight = const Value.absent(),
+                Value<int> learnedCount = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> isDeleted = const Value.absent(),
+                Value<String> hlcUpdatedAt = const Value.absent(),
+                Value<String> originDeviceId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => FolderClassifierTermsCompanion(
+                folderId: folderId,
+                term: term,
+                manualWeight: manualWeight,
+                learnedCount: learnedCount,
+                updatedAt: updatedAt,
+                isDeleted: isDeleted,
+                hlcUpdatedAt: hlcUpdatedAt,
+                originDeviceId: originDeviceId,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String folderId,
+                required String term,
+                Value<double> manualWeight = const Value.absent(),
+                Value<int> learnedCount = const Value.absent(),
+                required int updatedAt,
+                Value<int> isDeleted = const Value.absent(),
+                Value<String> hlcUpdatedAt = const Value.absent(),
+                Value<String> originDeviceId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => FolderClassifierTermsCompanion.insert(
+                folderId: folderId,
+                term: term,
+                manualWeight: manualWeight,
+                learnedCount: learnedCount,
+                updatedAt: updatedAt,
+                isDeleted: isDeleted,
+                hlcUpdatedAt: hlcUpdatedAt,
+                originDeviceId: originDeviceId,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $FolderClassifierTermsTable,
+                    FolderClassifierTerm
+                  >(table),
+                  $$FolderClassifierTermsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({folderId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (folderId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.folderId,
+                        referencedTable: $$FolderClassifierTermsTableReferences
+                            ._folderIdTable(db),
+                        referencedColumn: $$FolderClassifierTermsTableReferences
+                            ._folderIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$FolderClassifierTermsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $FolderClassifierTermsTable,
+      FolderClassifierTerm,
+      $$FolderClassifierTermsTableFilterComposer,
+      $$FolderClassifierTermsTableOrderingComposer,
+      $$FolderClassifierTermsTableAnnotationComposer,
+      $$FolderClassifierTermsTableCreateCompanionBuilder,
+      $$FolderClassifierTermsTableUpdateCompanionBuilder,
+      (FolderClassifierTerm, $$FolderClassifierTermsTableReferences),
+      FolderClassifierTerm,
+      PrefetchHooks Function({bool folderId})
+    >;
+typedef $$RoutingBatchesTableCreateCompanionBuilder =
+    RoutingBatchesCompanion Function({
+      required String id,
+      required String description,
+      required String movesJson,
+      Value<int> isReverted,
+      Value<int> isDeleted,
+      required int createdAt,
+      required String hlcUpdatedAt,
+      required String originDeviceId,
+      Value<int> rowid,
+    });
+typedef $$RoutingBatchesTableUpdateCompanionBuilder =
+    RoutingBatchesCompanion Function({
+      Value<String> id,
+      Value<String> description,
+      Value<String> movesJson,
+      Value<int> isReverted,
+      Value<int> isDeleted,
+      Value<int> createdAt,
+      Value<String> hlcUpdatedAt,
+      Value<String> originDeviceId,
+      Value<int> rowid,
+    });
+
+class $$RoutingBatchesTableFilterComposer
+    extends Composer<_$AppDatabase, $RoutingBatchesTable> {
+  $$RoutingBatchesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get movesJson => $composableBuilder(
+    column: $table.movesJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get isReverted => $composableBuilder(
+    column: $table.isReverted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get isDeleted => $composableBuilder(
+    column: $table.isDeleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$RoutingBatchesTableOrderingComposer
+    extends Composer<_$AppDatabase, $RoutingBatchesTable> {
+  $$RoutingBatchesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get movesJson => $composableBuilder(
+    column: $table.movesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get isReverted => $composableBuilder(
+    column: $table.isReverted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get isDeleted => $composableBuilder(
+    column: $table.isDeleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$RoutingBatchesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $RoutingBatchesTable> {
+  $$RoutingBatchesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get movesJson =>
+      $composableBuilder(column: $table.movesJson, builder: (column) => column);
+
+  GeneratedColumn<int> get isReverted => $composableBuilder(
+    column: $table.isReverted,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get isDeleted =>
+      $composableBuilder(column: $table.isDeleted, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<String> get hlcUpdatedAt => $composableBuilder(
+    column: $table.hlcUpdatedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get originDeviceId => $composableBuilder(
+    column: $table.originDeviceId,
+    builder: (column) => column,
+  );
+}
+
+class $$RoutingBatchesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $RoutingBatchesTable,
+          RoutingBatch,
+          $$RoutingBatchesTableFilterComposer,
+          $$RoutingBatchesTableOrderingComposer,
+          $$RoutingBatchesTableAnnotationComposer,
+          $$RoutingBatchesTableCreateCompanionBuilder,
+          $$RoutingBatchesTableUpdateCompanionBuilder,
+          (
+            RoutingBatch,
+            BaseReferences<_$AppDatabase, $RoutingBatchesTable, RoutingBatch>,
+          ),
+          RoutingBatch,
+          PrefetchHooks Function()
+        > {
+  $$RoutingBatchesTableTableManager(
+    _$AppDatabase db,
+    $RoutingBatchesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$RoutingBatchesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$RoutingBatchesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$RoutingBatchesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> description = const Value.absent(),
+                Value<String> movesJson = const Value.absent(),
+                Value<int> isReverted = const Value.absent(),
+                Value<int> isDeleted = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<String> hlcUpdatedAt = const Value.absent(),
+                Value<String> originDeviceId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => RoutingBatchesCompanion(
+                id: id,
+                description: description,
+                movesJson: movesJson,
+                isReverted: isReverted,
+                isDeleted: isDeleted,
+                createdAt: createdAt,
+                hlcUpdatedAt: hlcUpdatedAt,
+                originDeviceId: originDeviceId,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String description,
+                required String movesJson,
+                Value<int> isReverted = const Value.absent(),
+                Value<int> isDeleted = const Value.absent(),
+                required int createdAt,
+                required String hlcUpdatedAt,
+                required String originDeviceId,
+                Value<int> rowid = const Value.absent(),
+              }) => RoutingBatchesCompanion.insert(
+                id: id,
+                description: description,
+                movesJson: movesJson,
+                isReverted: isReverted,
+                isDeleted: isDeleted,
+                createdAt: createdAt,
+                hlcUpdatedAt: hlcUpdatedAt,
+                originDeviceId: originDeviceId,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$RoutingBatchesTable, RoutingBatch>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $RoutingBatchesTable,
+                    RoutingBatch
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$RoutingBatchesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $RoutingBatchesTable,
+      RoutingBatch,
+      $$RoutingBatchesTableFilterComposer,
+      $$RoutingBatchesTableOrderingComposer,
+      $$RoutingBatchesTableAnnotationComposer,
+      $$RoutingBatchesTableCreateCompanionBuilder,
+      $$RoutingBatchesTableUpdateCompanionBuilder,
+      (
+        RoutingBatch,
+        BaseReferences<_$AppDatabase, $RoutingBatchesTable, RoutingBatch>,
+      ),
+      RoutingBatch,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
   $AppDatabaseManager(this._db);
   $$WorkspacesTableTableManager get workspaces =>
       $$WorkspacesTableTableManager(_db, _db.workspaces);
+  $$ArchiveFoldersTableTableManager get archiveFolders =>
+      $$ArchiveFoldersTableTableManager(_db, _db.archiveFolders);
   $$DocumentsTableTableManager get documents =>
       $$DocumentsTableTableManager(_db, _db.documents);
   $$ActionItemsTableTableManager get actionItems =>
@@ -18547,4 +26166,12 @@ class $AppDatabaseManager {
       $$SyncBlobQueuesTableTableManager(_db, _db.syncBlobQueues);
   $$SyncConflictsTableTableManager get syncConflicts =>
       $$SyncConflictsTableTableManager(_db, _db.syncConflicts);
+  $$SmartFoldersTableTableManager get smartFolders =>
+      $$SmartFoldersTableTableManager(_db, _db.smartFolders);
+  $$RoutingRulesTableTableManager get routingRules =>
+      $$RoutingRulesTableTableManager(_db, _db.routingRules);
+  $$FolderClassifierTermsTableTableManager get folderClassifierTerms =>
+      $$FolderClassifierTermsTableTableManager(_db, _db.folderClassifierTerms);
+  $$RoutingBatchesTableTableManager get routingBatches =>
+      $$RoutingBatchesTableTableManager(_db, _db.routingBatches);
 }

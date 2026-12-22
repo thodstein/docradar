@@ -2028,6 +2028,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                           SwitchListTile(
+                            key: const ValueKey('archive-auto-route'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            value: s.archiveAutoRouteEnabled,
+                            onChanged: (v) => controller.updateSettings(
+                              (s) => s.archiveAutoRouteEnabled = v,
+                            ),
+                            title: const Text('Автосортировка после OCR'),
+                            subtitle: const Text(
+                              'Раскладывать документы по правилам, ключевым словам и локальному обучению',
+                            ),
+                          ),
+                          SwitchListTile(
+                            key: const ValueKey('archive-auto-archive'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            value: s.autoArchiveAfterDays > 0,
+                            onChanged: (v) => controller.updateSettings(
+                              (s) => s.autoArchiveAfterDays = v ? 14 : 0,
+                            ),
+                            title: const Text(
+                              'Автоархивация закрытых документов',
+                            ),
+                            subtitle: Text(
+                              s.autoArchiveAfterDays > 0
+                                  ? 'Через ${s.autoArchiveAfterDays} дн. после статуса «Исполнено»'
+                                  : 'Выключено',
+                            ),
+                          ),
+                          SwitchListTile(
                             key: const ValueKey('ocr-auto-import'),
                             contentPadding: EdgeInsets.zero,
                             dense: true,

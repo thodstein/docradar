@@ -16,7 +16,7 @@ void main() {
     test('schema version is 2 and all spec indexes + FTS table exist', () async {
       final t = await openTestRepo();
       addTearDown(t.dispose);
-      expect(t.db.schemaVersion, 2);
+      expect(t.db.schemaVersion, 3);
       final rows = await t.db.customSelect("SELECT name FROM sqlite_master WHERE type IN ('table','index')").get();
       final names = rows.map((r) => r.data['name'].toString()).toSet();
       for (final idx in const [

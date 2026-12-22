@@ -183,10 +183,14 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
     }
 
     if (seg.length >= 2 && seg[0] == 'doc') return route('/doc/${seg[1]}');
+    if (seg.length >= 2 && seg[0] == 'archive' && seg[1] == 'routing') {
+      return route('/archive/routing');
+    }
     if (seg.length >= 2 && seg[0] == 'dossier')
       return route('/dossiers', {'open': seg[1]});
     if (seg.isNotEmpty) {
       return switch (seg[0]) {
+        'archive' => route('/archive'),
         'inbox' => route('/inbox'),
         'registry' => route('/registry'),
         'dossiers' => route('/dossiers'),

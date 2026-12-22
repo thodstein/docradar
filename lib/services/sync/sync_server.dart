@@ -12,6 +12,7 @@ import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_web_socket/shelf_web_socket.dart' as sws;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../../core/archive/on_demand/page_preview_server.dart';
 import '../../core/database/app_database.dart';
 import '../../core/sync/sync_auth.dart';
 import '../../core/sync/sync_merge_engine.dart';
@@ -236,6 +237,10 @@ class SyncServer {
       }
       if (method == 'POST' && path == '/api/v1/changes') {
         return await _postChanges(body, device);
+      }
+      final pageRoute = PagePreviewServer.parsePath(path);
+      if (method == 'GET' && pageRoute != null) {
+        return await _getPagePreview(pageRoute.blobUuid, pageRoute.pageIndex, query);
       }
       if (path.startsWith('/api/v1/blobs/')) {
         final uuid = path.substring('/api/v1/blobs/'.length);
@@ -525,6 +530,36 @@ class SyncServer {
   /// Serves an encrypted blob. Supports `Range: bytes=N-` for resumable
   /// downloads after a Wi-Fi drop and reports the whole-file `SHA-256` in
   /// `X-Content-SHA256` (section 9.5 of the specification).
+  /// `GET /api/v1/blobs/{uuid}/page/{n}?dpi=120&format=webp`
+  /// Renders one page offline in an isolate and returns compressed bytes.
+  Future<Response> _getPagePreview(
+    String uuid,
+    int pageIndex,
+    Map<String, String> query,
+  ) async {
+    if (!_uuidPattern.hasMatch(uuid)) return _json({'error': 'bad_uuid'}, status: 400);
+    final dpi = int.tryParse(query['dpi'] ?? '') ?? 120;
+    final format = (query['format'] ?? 'webp').toLowerCase();
+    final result = await PagePreviewServer.render(
+      repo: repo,
+      blobUuid: uuid,
+      pageIndex: pageIndex,
+      dpi: dpi,
+      format: format,
+    );
+    if (result == null) {
+      return _json({'error': 'page_not_available'}, status: 404);
+    }
+    return Response.ok(
+      result.bytes,
+      headers: {
+        'content-type': result.mimeType,
+        'content-length': '',
+        'cache-control': 'private, max-age=300',
+      },
+    );
+  }
+
   Future<Response> _getBlob(String uuid, {String? rangeHeader}) async {
     if (!_uuidPattern.hasMatch(uuid)) return _json({'error': 'bad_uuid'}, status: 400);
     final file = repo.blobs.blobFile(uuid);
