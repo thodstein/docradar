@@ -115,17 +115,23 @@ the app.
 
 - **Windows desktop build (`flutter build windows`)**: not produced on the
   local build machine (Visual Studio C++ workload / MSVC is absent), but
-  **GitHub Actions run 50941677963 successfully built `flutter build windows
---release`** on `windows-latest` (VS 2026 / MSVC 14.52) and published
-  `DocRadar-windows-x64-release.zip` (27.3 MB). Required fix:
+  **GitHub Actions run 50968634077 (commit `cb957d6`, release 1.2.0) successfully
+  built `flutter build windows --release`** on `windows-latest` (VS 2026 /
+  MSVC 14.52) and published `DocRadar-windows-x64-release.zip` (27,386,056 bytes,
+  SHA-256 `59a58d1166c4967b1e2821999eda41bb0f344eedff94442aa93c19128ccf8137`);
+  the same pipeline was previously verified in run 50941677963. Required fix:
   `_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS` in
   `windows/CMakeLists.txt` because MSVC 14.52 rejects C++/WinRT's
   `<experimental/coroutine>` used by `local_auth_windows` (STL1011).
 - **Android APK**: not compiled on the local machine (JDK 21 installed at
-  `D:\tools\jdk-21`, Android SDK 36 present; local build not run this pass), but **GitHub Actions run 50941677963 successfully built** the debug APK, universal release APK, split-per-ABI release APKs
-  (arm64-v8a / armeabi-v7a / x86_64) and `.aab` on `ubuntu-latest` with
-  Temurin JDK 21. Required fixes: app `compileSdk = 37` +
-  `coreLibraryDesugaring` (`desugar_jdk_libs:2.1.4`) for
+  `D:\tools\jdk-21`, Android SDK 36 present; local build not run this pass), but
+  **GitHub Actions run 50968634077 (commit `cb957d6`, release 1.2.0) successfully
+  built** the debug APK (267,764,036 bytes), universal release APK (159,480,990
+  bytes, SHA-256 `6bc24f85f1010c5abb4dfadcecf23796d3b4be38bf310d60fbdb383d57040767`),
+  split-per-ABI release APKs (arm64-v8a / armeabi-v7a / x86_64) and `.aab`
+  (124,607,279 bytes) on `ubuntu-latest` with Temurin JDK 21. The same pipeline
+  was previously verified in run 50941677963. Required fixes: app
+  `compileSdk = 37` + `coreLibraryDesugaring` (`desugar_jdk_libs:2.1.4`) for
   `flutter_local_notifications 23` / `receive_sharing_intent` /
   `androidx.core`; root Groovy `android/build.gradle` forces `compileSdk 37`
   on every plugin module after evaluation (old plugins declare 33/34) and
@@ -135,12 +141,17 @@ the app.
   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` are set (see
   `android/app/build.gradle.kts`); otherwise release builds fall back to debug
   signing so the artifacts remain installable.
-- **Auto-update release verified**: the same run built
-  `DocRadar-update-package` with `docradar_update.json` (version `1.1.0`,
-  build `2`, SHA-256 for Windows zip and universal APK) and created/updated the
-  rolling prerelease
+- **CI**: GitHub Actions run 50968634086 (commit `cb957d6`) passed on Linux:
+  `flutter analyze --no-fatal-infos` reported 0 errors/0 warnings (201 info) and
+  tests finished **194 passed, 1 skipped** (PDFium thumbnail on headless Ubuntu).
+- **Auto-update release verified**: run 50968634077 built
+  `DocRadar-update-package` with `docradar_update.json` (version `1.2.0`,
+  build `3`, manifest released_at `2026-12-22T04:18:04Z`, SHA-256 for the
+  Windows zip and universal APK above) and created/updated the rolling
+  prerelease
   [`auto-latest`](https://github.com/thodstein/docradar/releases/tag/auto-latest)
-  containing all artifacts, the manifest and the `.aab`.
+  containing all 8 assets (Windows zip, Android debug/universal/split APKs,
+  `.aab` and `docradar_update.json`).
 - **Offline auto-update**: the app never checks the network. `UpdateService`
   reads `docradar_update.json` + package from a local folder (default
   `<appDir>/updates`, configurable in Settings → Автообновление, e.g. a
