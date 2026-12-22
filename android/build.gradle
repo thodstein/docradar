@@ -36,6 +36,16 @@ subprojects { project ->
         if (!applied) {
             project.logger.warn("DocRadar: could not force compileSdk 37 for ${project.name}")
         }
+        // Release lintVital crashes on some third-party plugin sources under
+        // JDK 17 + AGP 9 (NoSuchMethodError in lib lint); lint is not part of
+        // our CI gate (flutter analyze/test are), so skip it for release builds.
+        try {
+            androidExt.lint {
+                checkReleaseBuilds = false
+                abortOnError = false
+                checkDependencies = false
+            }
+        } catch (Throwable ignored) {}
     }
     if (project.state.executed) {
         applyCompileSdkOverride()
