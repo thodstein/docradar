@@ -15,10 +15,13 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "ru.docradar.docradar"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications 23 / receive_sharing_intent / androidx.core
+    // require compileSdk 37; targetSdk stays at the Flutter default.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -61,6 +64,8 @@ android {
 dependencies {
     // FileProvider for the offline APK auto-update installer.
     implementation("androidx.core:core:1.13.1")
+    // Required by flutter_local_notifications (java.time on older Android APIs).
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
 
 kotlin {
