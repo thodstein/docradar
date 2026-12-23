@@ -9,6 +9,7 @@ import 'package:pasteboard/pasteboard.dart';
 import 'package:path/path.dart' as p;
 
 import '../app/scope.dart';
+import '../features/archive/presentation/widgets/bulk_import_dialog.dart';
 import '../features/archive/presentation/widgets/bundle_tray_bar.dart';
 import 'widgets/command_palette.dart';
 import 'widgets/common.dart';
@@ -627,15 +628,22 @@ class _ShellEnhancementsState extends State<_ShellEnhancements> {
     final controller = AppScope.read(context);
     if (!controller.isUnlocked || controller.importing) return;
     final files = <File>[];
+    final dirs = <String>[];
     final temp = <File>[];
     Future<void> collect(DropItem item) async {
+      final path = item.path;
+      // On Windows desktop_drop delivers directories as DropItemFile with the
+      // folder path (no DropItemDirectory); detect the directory first.
+      if (path.isNotEmpty && Directory(path).existsSync()) {
+        dirs.add(path);
+        return;
+      }
       if (item is DropItemDirectory) {
         for (final child in item.children) {
           await collect(child);
         }
         return;
       }
-      final path = item.path;
       if (path.isNotEmpty && File(path).existsSync()) {
         files.add(File(path));
       } else {
@@ -653,6 +661,18 @@ class _ShellEnhancementsState extends State<_ShellEnhancements> {
     try {
       for (final f in details.files) {
         await collect(f);
+      }
+      if (!mounted) return;
+      if (dirs.isNotEmpty) {
+        // Dragging a folder opens the bulk-import wizard seeded with that
+        // folder (preview count/structure, preserve tree, OCR, AutoRouter).
+        await showBulkImportDialog(context, initialPath: dirs.first);
+        if (dirs.length > 1 && mounted) {
+          showSnack(
+            context,
+            'Открыт импорт первой папки; остальные папки перетащите по очереди.',
+          );
+        }
       }
       if (files.isEmpty) return;
       final res = await controller.importFiles(files, toInbox: true);
@@ -727,8 +747,10 @@ class _ShellEnhancementsState extends State<_ShellEnhancements> {
                           color: theme.colorScheme.primary,
                         ),
                         const SizedBox(width: 10),
-                        const Text(
-                          'Отпустите файлы — они попадут во «Входящие» и будут зашифрованы',
+                        const Flexible(
+                          child: Text(
+                            'Отпустите файлы — во «Входящие», папку — в мастер импорта Архива',
+                          ),
                         ),
                       ],
                     ),

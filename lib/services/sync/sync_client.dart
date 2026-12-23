@@ -307,6 +307,7 @@ class SyncClient {
     required this.deviceName,
     required this.vaultId,
     required this.vaultKcv,
+    this.isPaused,
   });
 
   final VaultRepository repo;
@@ -314,6 +315,18 @@ class SyncClient {
   final String deviceName;
   final String vaultId;
   final String vaultKcv;
+
+  /// Optional cooperative pause (e.g. while a priority-0 on-demand
+  /// original transfer is in flight). Checked between chunks and files.
+  final bool Function()? isPaused;
+
+  Future<void> _waitIfPaused() async {
+    final cb = isPaused;
+    if (cb == null) return;
+    while (cb()) {
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+    }
+  }
 
   Dio _dio(String host, int port, String pinnedCertSha256) => createPinnedDio(
         host: host,
@@ -414,6 +427,7 @@ class SyncClient {
     // 2) Push local-origin entries newer than the push cursor.
     var pushCursor = device.lastPushedHlc ?? '';
     while (true) {
+      await _waitIfPaused();
       final rows = await repo.db.customSelect(
         'SELECT * FROM sync_changelog WHERE hlc_ts > ? AND origin_device_id = ? ORDER BY hlc_ts ASC LIMIT 300',
         variables: [d.Variable(pushCursor), d.Variable(repo.deviceId)],
@@ -437,6 +451,7 @@ class SyncClient {
     var pullCursor = device.lastPulledHlc ?? '';
     final engine = SyncMergeEngine();
     while (true) {
+      await _waitIfPaused();
       onProgress?.call(SyncProgress(0.25 + 0.05, 'Получение изменений: уже получено $pulled'));
       final resp = await _signed(dio, 'GET', '/api/v1/changes', query: {'since': pullCursor, 'limit': '300'});
       if (resp.statusCode != 200) {
@@ -475,6 +490,7 @@ class SyncClient {
     }
 
     // 4) Blob queue: upload new local blobs, download missing ones.
+    await _waitIfPaused();
     onProgress?.call(const SyncProgress(0.55, 'Синхронизация файлов'));
     final blobResult = await _syncBlobs(dio, device, onProgress: onProgress, downloadPolicy: downloadPolicy);
     if (blobResult.failed > 0) {
@@ -575,6 +591,7 @@ class SyncClient {
       variables: [d.Variable(deviceId)],
     ).get();
     for (var i = 0; i < uploads.length; i++) {
+      await _waitIfPaused();
       final row = uploads[i].data;
       final uuid = row['blob_uuid'].toString();
       onProgress?.call(SyncProgress(0.55 + 0.2 * (i + 1) / uploads.length, 'Отправка файлов: ${i + 1} из ${uploads.length}'));
@@ -593,6 +610,7 @@ class SyncClient {
         var offset = 0;
         var resetAttempts = 0;
         while (offset < bytes.length) {
+          await _waitIfPaused();
           final end = (offset + chunkSize < bytes.length ? offset + chunkSize : bytes.length) - 1;
           final chunk = Uint8List.sublistView(bytes, offset, end + 1);
           final resp = await _signed(
@@ -681,6 +699,7 @@ class SyncClient {
     var downloaded = 0;
     var failed = 0;
     for (var i = 0; i < downloads.length; i++) {
+      await _waitIfPaused();
       final row = downloads[i].data;
       final uuid = row['blob_uuid'].toString();
       onProgress?.call((i + 1) / downloads.length, 'Получение файлов: ${i + 1} из ${downloads.length}');

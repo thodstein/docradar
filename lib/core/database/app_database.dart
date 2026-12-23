@@ -75,7 +75,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -87,12 +87,13 @@ class AppDatabase extends _$AppDatabase {
     onUpgrade: (m, from, to) async {
       // Versioned, data-preserving migrations. Never drop user tables.
       if (from < 1) {
+        // Pre-versioned vaults: create the full current schema and stop.
+        // (Archive tables already exist, so the v3 additive steps must not
+        // run again; indexes are created once all tables are present.)
         await m.createAll();
         await _createFts();
-      }
-      if (from < 2) {
-        // v2: performance indexes from section 10 of the specification.
         await _createIndexes();
+        return;
       }
       if (from < 3) {
         // v3: Archive module. Additive tables/columns only; FTS5 is a derived
@@ -140,6 +141,14 @@ class AppDatabase extends _$AppDatabase {
         );
         await _createIndexes();
         await rebuildFts();
+      }
+      if (from < 4) {
+        // v4: existing paired primary vaults keep the previously working
+        // fallback-mirror behaviour after the explicit opt-out flag appeared.
+        await customStatement(
+          "UPDATE paired_devices SET fallback_mirror_enabled = 1 "
+          "WHERE device_role = 'primary_vault'",
+        );
       }
     },
     beforeOpen: (details) async {

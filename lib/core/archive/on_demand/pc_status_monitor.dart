@@ -7,12 +7,15 @@ import 'endpoint_resolver.dart';
 /// for the Archive header badge. Pure offline; emits only local state.
 class PcStatusMonitor {
   PcStatusMonitor({
-    required this.resolver,
+    EndpointResolver? resolver,
+    Future<EndpointResolver> Function()? resolverProvider,
     this.interval = const Duration(seconds: 20),
     void Function(ResolvedEndpoint endpoint)? onChanged,
-  }) : _onChanged = onChanged;
+  }) : assert(resolver != null || resolverProvider != null),
+       _resolverProvider = resolverProvider ?? (() async => resolver!),
+       _onChanged = onChanged;
 
-  final EndpointResolver resolver;
+  final Future<EndpointResolver> Function() _resolverProvider;
   final Duration interval;
   final void Function(ResolvedEndpoint endpoint)? _onChanged;
 
@@ -37,10 +40,20 @@ class PcStatusMonitor {
     if (_checking) return endpoint;
     _checking = true;
     try {
+      final resolver = await _resolverProvider();
+      if (_disposed) return endpoint;
       final resolved = await resolver.resolvePrimaryVault();
+      if (_disposed) return endpoint;
       endpoint = resolved;
       _onChanged?.call(resolved);
       return resolved;
+    } catch (_) {
+      if (_disposed) return endpoint;
+      if (endpoint.transport != EndpointTransport.offline) {
+        endpoint = const ResolvedEndpoint(transport: EndpointTransport.offline);
+        _onChanged?.call(endpoint);
+      }
+      return endpoint;
     } finally {
       _checking = false;
     }

@@ -2240,6 +2240,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           const SizedBox(height: 10),
                           SwitchListTile(
+                            key: const ValueKey('archive-auto-pin-hot'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            value: s.archiveAutoPinHot,
+                            onChanged: (v) => controller.updateSettings(
+                              (x) => x.archiveAutoPinHot = v,
+                            ),
+                            title: const Text(
+                              'Автозакреплять срочные документы на Android',
+                            ),
+                            subtitle: const Text(
+                              'Красные/оранжевые/жёлтые статусы и открытые предписания всегда остаются офлайн',
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          SwitchListTile(
                             key: const ValueKey('ocr-auto-import'),
                             contentPadding: EdgeInsets.zero,
                             dense: true,

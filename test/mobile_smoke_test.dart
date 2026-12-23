@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/widget_harness.dart';
 
+final _pendingClose = <AppController>[];
+
 void main() {
   late Directory tmpRoot;
 
@@ -16,8 +18,17 @@ void main() {
     tmpRoot = Directory.systemTemp.createTempSync('docradar_mobile_');
   });
 
-  tearDown(() {
+  tearDown(() async {
     EditableText.debugDeterministicCursor = false;
+    for (final c in _pendingClose) {
+      try {
+        await c.db?.close().timeout(const Duration(seconds: 5));
+      } catch (_) {}
+      try {
+        c.vault.lock();
+      } catch (_) {}
+    }
+    _pendingClose.clear();
     try {
       if (tmpRoot.existsSync()) tmpRoot.deleteSync(recursive: true);
     } catch (_) {}
@@ -32,6 +43,9 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       final controller = newTestController(tmpRoot);
+      addTearDown(() {
+        _pendingClose.add(controller);
+      });
       await tester.pumpWidget(DocRadarApp(controller: controller));
       await waitUntil(tester, () => controller.stage != VaultStage.loading);
       await idle(tester, rounds: 8);
@@ -234,6 +248,12 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('Тема оформления'), findsOneWidget);
       expect(find.text('Акцентный цвет'), findsOneWidget);
+      await tester.runAsync(() async {
+        try {
+          await controller.db?.close();
+        } catch (_) {}
+        controller.vault.lock();
+      });
     },
   );
 }

@@ -16,6 +16,7 @@ import 'package:docradar/features/archive/data/routing_repository.dart';
 import 'package:docradar/features/archive/domain/bulk_import_state.dart';
 import 'package:docradar/features/archive/domain/smart_folder_query.dart';
 import 'package:drift/drift.dart' as d;
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
@@ -52,11 +53,11 @@ void main() {
 
   group('A1 schema, folders, lifecycle and Legal Hold', () {
     test(
-      'schema v3 exposes archive tables, columns and FTS inventory fields',
+      'schema v4 exposes archive tables, columns and FTS inventory fields',
       () async {
         final t = await openTestRepo(name: 'archive_schema');
         addTearDown(t.dispose);
-        expect(t.db.schemaVersion, 3);
+        expect(t.db.schemaVersion, 4);
 
         final tables =
             (await t.db
@@ -128,6 +129,212 @@ void main() {
           ftsCols,
           containsAll(['inventory_code', 'physical_location', 'ocr_text']),
         );
+      },
+    );
+
+    test(
+      'v3→v4 migration keeps fallback mirror enabled for existing PCs',
+      () async {
+        final dir = Directory.systemTemp.createTempSync('docradar_migrate_v4_');
+        addTearDown(() {
+          try {
+            if (dir.existsSync()) dir.deleteSync(recursive: true);
+          } catch (_) {}
+        });
+        final file = File(p.join(dir.path, 'legacy.db'));
+        var db = AppDatabase(NativeDatabase(file));
+        await db.customSelect('SELECT 1').get();
+        await db
+            .into(db.pairedDevices)
+            .insert(
+              PairedDevicesCompanion.insert(
+                deviceId: 'pc-legacy',
+                deviceName: 'PC',
+                platform: 'windows',
+                certFingerprintSha256: 'aa' * 32,
+                deviceRole: const d.Value('primary_vault'),
+                fallbackMirrorEnabled: const d.Value(0),
+                createdAt: 1,
+              ),
+            );
+        await db
+            .into(db.pairedDevices)
+            .insert(
+              PairedDevicesCompanion.insert(
+                deviceId: 'phone-legacy',
+                deviceName: 'Phone',
+                platform: 'android',
+                certFingerprintSha256: 'bb' * 32,
+                deviceRole: const d.Value('on_demand_client'),
+                fallbackMirrorEnabled: const d.Value(0),
+                createdAt: 1,
+              ),
+            );
+        await db.customStatement('PRAGMA user_version = 3');
+        await db.close();
+        db = AppDatabase(NativeDatabase(file));
+        final rows = await (db.select(
+          db.pairedDevices,
+        )..orderBy([(t) => d.OrderingTerm.asc(t.deviceId)])).get();
+        expect(rows.length, 2);
+        expect(
+          rows
+              .firstWhere((r) => r.deviceId == 'pc-legacy')
+              .fallbackMirrorEnabled,
+          1,
+        );
+        expect(
+          rows
+              .firstWhere((r) => r.deviceId == 'phone-legacy')
+              .fallbackMirrorEnabled,
+          0,
+        );
+        await db.close();
+      },
+    );
+
+    test(
+      'upgrade from v1/v2 rebuilds archive tables, columns and indexes',
+      () async {
+        for (final legacyVersion in const [1, 2]) {
+          final dir = Directory.systemTemp.createTempSync(
+            'docradar_migrate_v${legacyVersion}_',
+          );
+          addTearDown(() {
+            try {
+              if (dir.existsSync()) dir.deleteSync(recursive: true);
+            } catch (_) {}
+          });
+          final file = File(p.join(dir.path, 'legacy_$legacyVersion.db'));
+          var db = AppDatabase(NativeDatabase(file));
+          await db.customSelect('SELECT 1').get();
+          await db
+              .into(db.pairedDevices)
+              .insert(
+                PairedDevicesCompanion.insert(
+                  deviceId: 'pc-old',
+                  deviceName: 'Old PC',
+                  platform: 'windows',
+                  certFingerprintSha256: 'cc' * 32,
+                  createdAt: 1,
+                ),
+              );
+          await db.customStatement('PRAGMA foreign_keys = OFF');
+          await db.customStatement('DROP INDEX IF EXISTS idx_docs_folder');
+          for (final table in const [
+            'routing_batches',
+            'folder_classifier_terms',
+            'routing_rules',
+            'smart_folders',
+            'archive_folders',
+          ]) {
+            await db.customStatement('DROP TABLE IF EXISTS $table');
+          }
+          for (final col in const [
+            'folder_id',
+            'is_archived',
+            'archived_at',
+            'physical_status',
+            'inventory_code',
+            'retention_until',
+            'is_locked',
+            'is_pinned_offline',
+            'auto_routed_rule_id',
+            'routing_confidence',
+            'routing_confirmed',
+          ]) {
+            await db.customStatement('ALTER TABLE documents DROP COLUMN $col');
+          }
+          for (final col in const [
+            'thumb_nonce_b64',
+            'is_cached_locally',
+            'synced_to_primary',
+            'last_accessed_at',
+          ]) {
+            await db.customStatement(
+              'ALTER TABLE attachments DROP COLUMN $col',
+            );
+          }
+          for (final col in const [
+            'device_role',
+            'vpn_host',
+            'vpn_port',
+            'fallback_mirror_enabled',
+          ]) {
+            await db.customStatement(
+              'ALTER TABLE paired_devices DROP COLUMN $col',
+            );
+          }
+          if (legacyVersion == 1) {
+            for (final idx in const [
+              'idx_docs_workspace_due',
+              'idx_docs_inbox',
+              'idx_docs_number_issue',
+              'idx_docs_custody',
+              'idx_items_doc',
+              'idx_att_doc',
+              'idx_att_ocr',
+              'idx_att_sha256',
+              'idx_dossier_req',
+              'idx_changelog_hlc',
+            ]) {
+              await db.customStatement('DROP INDEX IF EXISTS $idx');
+            }
+          }
+          await db.customStatement('DROP TABLE IF EXISTS search_fts');
+          await db.customStatement('PRAGMA user_version = $legacyVersion');
+          await db.close();
+
+          db = AppDatabase(NativeDatabase(file));
+          final tables =
+              (await db
+                      .customSelect(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'",
+                      )
+                      .get())
+                  .map((r) => r.data['name'].toString())
+                  .toSet();
+          for (final table in const [
+            'archive_folders',
+            'smart_folders',
+            'routing_rules',
+            'folder_classifier_terms',
+            'routing_batches',
+            'search_fts',
+          ]) {
+            expect(
+              tables,
+              contains(table),
+              reason: 'v$legacyVersion -> v4 missing $table',
+            );
+          }
+          final docCols =
+              (await db.customSelect('PRAGMA table_info(documents)').get())
+                  .map((r) => r.data['name'].toString())
+                  .toSet();
+          expect(
+            docCols,
+            containsAll(['folder_id', 'is_archived', 'is_locked']),
+          );
+          final indexes =
+              (await db
+                      .customSelect(
+                        "SELECT name FROM sqlite_master WHERE type = 'index'",
+                      )
+                      .get())
+                  .map((r) => r.data['name'].toString())
+                  .toSet();
+          expect(indexes, contains('idx_docs_folder'));
+          expect(indexes, contains('idx_archive_folders_parent'));
+          final pc = await db.select(db.pairedDevices).getSingle();
+          expect(pc.deviceRole, 'primary_vault');
+          expect(pc.fallbackMirrorEnabled, 1);
+          final ftsCount = await db
+              .customSelect('SELECT count(*) AS c FROM search_fts')
+              .getSingle();
+          expect(ftsCount.data['c'], 0);
+          await db.close();
+        }
       },
     );
 
@@ -1079,6 +1286,81 @@ void main() {
           .fold<int>(0, (s, x) => s + x.learnedCount);
       expect(medAfter, lessThan(medBefore));
       expect((await t.repo.loadView(d4.id))!.doc.folderId, auto.id);
+    });
+
+    test('rule min_confidence below global threshold suggests instead of auto-moving', () async {
+      final t = await openTestRepo(name: 'archive_rule_threshold');
+      addTearDown(t.dispose);
+      final arch = ArchiveRepository(repo: t.repo);
+      final routing = await _routing(t, arch);
+      final engine = AutoRouterEngine(archive: arch, routing: routing);
+      final folder = await arch.createFolder(name: 'Ручная проверка');
+      await routing.saveRule(
+        name: 'Осторожное правило',
+        priority: 10,
+        conditions: {
+          'op': 'OR',
+          'rules': [
+            {'field': 'issuer', 'operator': 'contains', 'value': 'ФСБ'},
+          ],
+        },
+        targetFolderId: folder.id,
+        minConfidence: 0.6,
+      );
+      final doc = await t.repo.createDocument(
+        const DocumentDraft(title: 'Письмо', issuer: 'УФСБ России'),
+      );
+      final decided = await engine.classifyDocument(doc.id);
+      expect(decided, isNotNull);
+      expect(decided!.source, 'rule');
+      expect(decided.confidence, 0.6);
+      await engine.autoRouteDocument(doc.id);
+      final view = await t.repo.loadView(doc.id);
+      expect(view!.doc.folderId, isNull);
+      expect(view.doc.routingConfirmed, 0);
+      expect(
+        (jsonDecode(view.doc.customFieldsJson)
+            as Map)['routing_suggestion_folder_id'],
+        folder.id,
+      );
+    });
+
+    test('rule suggestion survives raised global medium threshold', () async {
+      final t = await openTestRepo(name: 'archive_rule_medium');
+      addTearDown(t.dispose);
+      final arch = ArchiveRepository(repo: t.repo);
+      final routing = await _routing(t, arch);
+      final engine = AutoRouterEngine(
+        archive: arch,
+        routing: routing,
+        mediumThreshold: 0.65,
+      );
+      final folder = await arch.createFolder(name: 'Осторожно');
+      await routing.saveRule(
+        name: 'Низкий порог',
+        priority: 10,
+        conditions: {
+          'op': 'OR',
+          'rules': [
+            {'field': 'issuer', 'operator': 'contains', 'value': 'ФСБ'},
+          ],
+        },
+        targetFolderId: folder.id,
+        minConfidence: 0.5,
+      );
+      final doc = await t.repo.createDocument(
+        const DocumentDraft(title: 'Письмо 2', issuer: 'УФСБ России'),
+      );
+      final decided = await engine.classifyDocument(doc.id);
+      expect(decided!.confidence, 0.5);
+      await engine.autoRouteDocument(doc.id);
+      final view = await t.repo.loadView(doc.id);
+      expect(view!.doc.folderId, isNull);
+      expect(
+        (jsonDecode(view.doc.customFieldsJson)
+            as Map)['routing_suggestion_folder_id'],
+        folder.id,
+      );
     });
 
     test('tokenizer stems Russian/English text and filters stop words', () {

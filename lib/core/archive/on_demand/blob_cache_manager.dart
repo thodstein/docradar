@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'dart:async';
+
 import 'package:drift/drift.dart' as d;
 
 import '../../../data/document_repository.dart';
@@ -32,12 +34,17 @@ class BlobCacheManager {
     required this.repo,
     this.pageDownloader,
     this.encryptedDownloader,
+    this.isHotDocument,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
   final VaultRepository repo;
   final PagePreviewDownloader? pageDownloader;
   final EncryptedBlobDownloader? encryptedDownloader;
+
+  /// Android auto-pin option: returns true for urgent docs that must stay
+  /// pinned offline (red/orange/yellow traffic lights, open prescriptions).
+  final FutureOr<bool> Function(String documentId)? isHotDocument;
   final DateTime Function() _now;
 
   AppDatabase get db => repo.db;
@@ -55,6 +62,8 @@ class BlobCacheManager {
     final doc = await _doc(att.documentId);
     if (doc == null) return true;
     if (doc.isPinnedOffline == 1 || doc.isLocked == 1) return true;
+    final hotCheck = isHotDocument;
+    if (hotCheck != null && await hotCheck(att.documentId)) return true;
     if (doc.folderId == null) return false;
     final folder = await (db.select(
       db.archiveFolders,

@@ -9,6 +9,7 @@ import 'package:docradar/core/archive/incremental_backup_service.dart';
 import 'package:docradar/core/archive/on_demand/blob_cache_manager.dart';
 import 'package:docradar/core/archive/on_demand/endpoint_resolver.dart';
 import 'package:docradar/core/archive/on_demand/page_preview_server.dart';
+import 'package:docradar/core/archive/on_demand/pc_status_monitor.dart';
 import 'package:docradar/core/archive/on_demand/page_preview_service.dart';
 import 'package:docradar/core/archive/thumbnail_generator.dart';
 import 'package:docradar/core/crypto/blob_store.dart';
@@ -17,6 +18,7 @@ import 'package:docradar/core/database/app_database.dart';
 import 'package:docradar/core/sync/sync_auth.dart';
 import 'package:docradar/core/sync/sync_tls.dart';
 import 'package:docradar/core/archive/auto_router/text_tokenizer.dart';
+import 'package:docradar/core/archive/bulk_import_service.dart';
 import 'package:docradar/data/models.dart';
 import 'package:docradar/features/archive/data/archive_repository.dart';
 import 'package:docradar/services/sync/sync_server.dart';
@@ -104,6 +106,48 @@ void main() {
       expect(res.pinnedCertSha256, 'bb' * 32);
       expect(res.isOnline, isTrue);
       expect(sw.elapsedMilliseconds, lessThan(1000));
+    });
+
+    test('PcStatusMonitor periodically transitions LAN/VPN/offline', () async {
+      var vpnUp = true;
+      final resolver = EndpointResolver(
+        lanCandidates: [
+          EndpointCandidate(
+            uri: Uri.parse('https://192.168.1.5:47821'),
+            transport: EndpointTransport.lan,
+          ),
+        ],
+        vpnCandidates: [
+          EndpointCandidate(
+            uri: Uri.parse('https://100.64.0.5:47821'),
+            transport: EndpointTransport.vpn,
+          ),
+        ],
+        mirrorCandidates: const [],
+        probe: (uri, _) async => vpnUp && uri.host == '100.64.0.5',
+      );
+      final changes = <EndpointTransport>[];
+      final monitor = PcStatusMonitor(
+        resolver: resolver,
+        interval: const Duration(milliseconds: 15),
+        onChanged: (e) => changes.add(e.transport),
+      );
+      addTearDown(monitor.dispose);
+      expect(monitor.labelRu, 'ПК офлайн');
+      monitor.start();
+      final sw = Stopwatch()..start();
+      while (monitor.endpoint.transport != EndpointTransport.vpn &&
+          sw.elapsedMilliseconds < 1500) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      monitor.stop();
+      expect(monitor.endpoint.transport, EndpointTransport.vpn);
+      expect(monitor.endpoint.baseUri?.host, '100.64.0.5');
+      expect(monitor.labelRu, 'ПК в сети (VPN)');
+      expect(changes, contains(EndpointTransport.vpn));
+      vpnUp = false;
+      final offline = await monitor.checkNow();
+      expect(offline.transport, EndpointTransport.offline);
     });
 
     test('falls back to mirror and reports offline when all fail', () async {
@@ -339,7 +383,20 @@ void main() {
           ),
         );
 
-        final manager = BlobCacheManager(repo: t.repo);
+        final hot = await make('Hot', 'hot payload');
+        await (t.db.update(
+          t.db.attachments,
+        )..where((a) => a.id.equals(hot.attId))).write(
+          const AttachmentsCompanion(
+            syncedToPrimary: d.Value(1),
+            lastAccessedAt: d.Value(2),
+          ),
+        );
+
+        final manager = BlobCacheManager(
+          repo: t.repo,
+          isHotDocument: (id) => id == hot.docId,
+        );
         // Pin the whole folder offline (also updates folder doc flags).
         final pinnedCount = await manager.markFolderPinnedOffline(
           folder.id,
@@ -369,6 +426,8 @@ void main() {
         expect(t.blobs.blobFile(pinned.blobUuid).existsSync(), isTrue);
         expect((await readAtt(folderDoc.attId)).isCachedLocally, 1);
         expect(t.blobs.blobFile(folderDoc.blobUuid).existsSync(), isTrue);
+        expect((await readAtt(hot.attId)).isCachedLocally, 1);
+        expect(t.blobs.blobFile(hot.blobUuid).existsSync(), isTrue);
 
         // Auto-Offload frees only synced scans past the retention window.
         await arch.moveFolderToOffline(folder.id, false);
@@ -380,6 +439,9 @@ void main() {
         expect((await readAtt(folderDoc.attId)).isCachedLocally, 0);
         expect(t.blobs.blobFile(unsynced.blobUuid).existsSync(), isTrue);
         expect(t.blobs.blobFile(pinned.blobUuid).existsSync(), isTrue);
+        // Auto-pinned hot document stays offline through Auto-Offload too.
+        expect((await readAtt(hot.attId)).isCachedLocally, 1);
+        expect(t.blobs.blobFile(hot.blobUuid).existsSync(), isTrue);
       },
     );
   });
@@ -439,7 +501,7 @@ void main() {
         vaultId: 'vault-archive-1',
         vaultKcv: crypto.computeKcv(t.dek),
         syncKey: syncKey,
-        schemaVersion: 3,
+        schemaVersion: 4,
         port: 0,
       );
       await server.start();
@@ -458,7 +520,7 @@ void main() {
               createdAt: now,
             ),
           );
-      // Handshake reports schema version 3.
+      // Handshake reports schema version 4.
       final client = createPinnedHttpClient(
         pinnedSha256Hex: server.tlsFingerprintSha256,
         allowUnpinned: false,
@@ -471,7 +533,7 @@ void main() {
       final hsJson =
           jsonDecode(await hsResp.transform(utf8.decoder).join()) as Map;
       expect(hsResp.statusCode, 200);
-      expect(hsJson['schema_version'], 3);
+      expect(hsJson['schema_version'], 4);
 
       // Unauthenticated page request is rejected.
       final unauth = await client.getUrl(
@@ -714,7 +776,7 @@ void main() {
           vaultId: 'vault-ondemand-1',
           vaultKcv: crypto.computeKcv(serverRepo.dek),
           syncKey: crypto.hkdf(serverRepo.dek, 'sync'),
-          schemaVersion: 3,
+          schemaVersion: 4,
           port: 0,
         );
         await server.start();
@@ -859,6 +921,76 @@ void main() {
         );
       },
       timeout: const Timeout(Duration(minutes: 2)),
+    );
+  });
+
+  group('A5 Bulk import background queue', () {
+    test(
+      'import returns immediately; OCR + auto-route run in background',
+      () async {
+        final root = Directory.systemTemp.createTempSync('docradar_bulk_bg_');
+        addTearDown(() {
+          try {
+            if (root.existsSync()) root.deleteSync(recursive: true);
+          } catch (_) {}
+        });
+        final controller = newTestController(root);
+        await controller.init();
+        await controller.createVault('Correct-Horse-9');
+        controller.acknowledgeRecoveryKey();
+        addTearDown(() async {
+          try {
+            if (controller.isUnlocked) await controller.lock();
+          } catch (_) {}
+          controller.dispose();
+        });
+        final folder = await controller.archiveRepo.createFolder(
+          name: 'Приказы',
+        );
+        await controller.routingRepo.saveRule(
+          name: 'Приказ по OCR',
+          workspaceId: folder.workspaceId,
+          priority: 10,
+          conditions: {
+            'op': 'OR',
+            'rules': [
+              {'field': 'ocr_text', 'operator': 'contains', 'value': 'приказ'},
+            ],
+          },
+          targetFolderId: folder.id,
+          minConfidence: 0.8,
+        );
+        final src = Directory(p.join(root.path, 'src_folder'))
+          ..createSync(recursive: true);
+        File(p.join(src.path, 'order.txt')).writeAsStringSync(
+          'Приказ о назначении ответственного за пожарную безопасность',
+          flush: true,
+        );
+        final state = await controller.importFolderToArchive(
+          src,
+          options: BulkImportOptions(
+            preserveStructure: true,
+            queueOcr: true,
+            autoSort: false,
+            toArchive: false,
+            workspaceId: folder.workspaceId,
+          ),
+        );
+        expect(state, isNotNull);
+        expect(state!.importedFiles, 1);
+        final docId = state.createdDocumentIds.first;
+        final pending = controller.pendingBulkPostActions;
+        expect(pending, isNotNull);
+        expect(controller.viewById(docId)?.doc.folderId, isNull);
+        await pending;
+        final view = await controller.repo.loadView(docId);
+        expect(view, isNotNull);
+        expect(view!.doc.folderId, folder.id);
+        expect(view.doc.routingConfirmed, 0);
+        expect(view.attachments.first.ocrStatus, 'done');
+        final ocr = await controller.repo.readOcrText(view.attachments.first);
+        expect((ocr ?? '').toLowerCase(), contains('приказ'));
+      },
     );
   });
 

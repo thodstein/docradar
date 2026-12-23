@@ -419,6 +419,7 @@ class _RuleDialogState extends State<_RuleDialog> {
   late final TextEditingController _buffer;
   late final TextEditingController _retention;
   bool _isArchived = false;
+  late double _minConfidence;
   late String _logic;
   late List<_ConditionRow> _conditions;
   String? _targetFolderId;
@@ -472,6 +473,8 @@ class _RuleDialogState extends State<_RuleDialog> {
       text: actions['retention_years']?.toString() ?? '',
     );
     _isArchived = actions['is_archived'] == true;
+    final rawMin = r?.minConfidence ?? 0.80;
+    _minConfidence = rawMin.clamp(0.0, 1.0);
   }
 
   @override
@@ -546,7 +549,7 @@ class _RuleDialogState extends State<_RuleDialog> {
         targetFolderId: _targetFolderId,
         targetPathTemplate: _template.text.trim(),
         actions: actions,
-        minConfidence: widget.existing?.minConfidence ?? 0.80,
+        minConfidence: _minConfidence,
       ),
     );
   }
@@ -643,7 +646,34 @@ class _RuleDialogState extends State<_RuleDialog> {
                   helperText: 'Переменные: {year}, {month}, {issuer}, {owner}. Папка создаётся автоматически.',
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
+              Text(
+                'Порог автоприменения правила',
+                style: theme.textTheme.labelMedium,
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final v in const [0.5, 0.6, 0.7, 0.8, 0.9])
+                    ChoiceChip(
+                      label: Text('${(v * 100).round()}%'),
+                      selected: (_minConfidence - v).abs() < 0.01,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => setState(() => _minConfidence = v),
+                    ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 8),
+                child: Text(
+                  'Ниже глобального порога автопереноса правило не переносит документ само, а показывает предложение «Принять».',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
               Text(
                 'Автодействия',
                 style: theme.textTheme.titleSmall?.copyWith(

@@ -65,6 +65,7 @@ class AppSettings {
     this.routingMediumThreshold = 0.50,
     this.archiveCacheLimitMb = 500,
     this.archiveOffloadAfterDays = 7,
+    this.archiveAutoPinHot = false,
   }) : registryColumns = registryColumns ?? const [];
 
   String themeMode; // system | light | dark
@@ -175,6 +176,10 @@ class AppSettings {
   int archiveCacheLimitMb;
   int archiveOffloadAfterDays;
 
+  /// Android option: keep urgent documents (red/orange/yellow lights and open
+  /// prescriptions) pinned offline so LRU/Auto-Offload never evicts them.
+  bool archiveAutoPinHot;
+
   OcrOptions get ocrOptions => OcrOptions(
     languages: ocrLanguage,
     psm: ocrPsm,
@@ -250,6 +255,7 @@ class AppSettings {
     'routing_medium_threshold': routingMediumThreshold,
     'archive_cache_limit_mb': archiveCacheLimitMb,
     'archive_offload_after_days': archiveOffloadAfterDays,
+    'archive_auto_pin_hot': archiveAutoPinHot,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -345,6 +351,7 @@ class AppSettings {
             0,
             365,
           ),
+      archiveAutoPinHot: json['archive_auto_pin_hot'] == true,
     );
   }
 

@@ -112,11 +112,15 @@ class AutoRouterEngine {
           targetFolderId = null;
         }
       }
+      final minConf = matchedRule.minConfidence.clamp(0.0, 1.0);
+      // Rules default to 1.0 confidence. Lowering min_confidence below the
+      // global auto threshold turns the rule into a suggestion-only rule.
+      final confidence = minConf < highThreshold ? minConf : 1.0;
       return RoutingDecision(
         documentId: documentId,
         targetFolderId: targetFolderId,
         resolvedPath: resolvedPath,
-        confidence: 1.0,
+        confidence: confidence,
         source: 'rule',
         reason: evaluated.reason,
         matchedRuleId: matchedRule.id,
@@ -418,7 +422,9 @@ class AutoRouterEngine {
       );
       return decision;
     }
-    if (decision.confidence >= mediumThreshold) {
+    final ruleSuggestion =
+        decision.source == 'rule' && decision.confidence < highThreshold;
+    if (decision.confidence >= mediumThreshold || ruleSuggestion) {
       final repo = archive.repo;
       final view = await repo.loadView(documentId);
       if (view == null) return decision;

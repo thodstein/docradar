@@ -20,6 +20,7 @@ import '../core/archive/incremental_backup_service.dart';
 import '../core/archive/thumbnail_generator.dart';
 import '../core/archive/on_demand/blob_cache_manager.dart';
 import '../core/archive/on_demand/endpoint_resolver.dart';
+import '../core/archive/on_demand/pc_status_monitor.dart';
 import '../core/calendar/traffic_light_evaluator.dart';
 import '../core/calendar/workday_calculator.dart';
 import '../core/crypto/blob_store.dart';
@@ -228,6 +229,24 @@ class AppController extends ChangeNotifier {
   RoutingRepository? _routingRepo;
   AutoRouterEngine? _autoRouterEngine;
   BlobCacheManager? _blobCacheManager;
+  PcStatusMonitor? _pcMonitor;
+  int _onDemandPriorityDepth = 0;
+  bool get onDemandTransferActive => _onDemandPriorityDepth > 0;
+  bool _disposed = false;
+  int _vaultSession = 0;
+  Future<void>? _bulkPostActions;
+
+  /// Exposed for tests: background OCR/routing queue started by
+  /// [importFolderToArchive] so tests can await its completion deterministically.
+  @visibleForTesting
+  Future<void>? get pendingBulkPostActions => _bulkPostActions;
+
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
   IncrementalBackupService incrementalBackup = IncrementalBackupService();
 
   ArchiveRepository get archiveRepo {
@@ -806,6 +825,7 @@ class AppController extends ChangeNotifier {
     );
     _blobCacheManager = BlobCacheManager(
       repo: repository,
+      isHotDocument: _isHotDocumentForAutoPin,
       pageDownloader: (blobUuid, pageIndex, dpi) =>
           _downloadPagePreview(blobUuid, pageIndex, dpi),
       encryptedDownloader: (blobUuid, {priority = 1, onProgress}) =>
@@ -853,6 +873,8 @@ class AppController extends ChangeNotifier {
     unawaited(runScheduledBackupIfDue());
     // Android on-demand cache: enforce LRU budget and Auto-Offload synced scans.
     unawaited(runArchiveCacheMaintenance());
+    // Periodic LAN/VPN/mirror probe for the Archive PC status badge (Android).
+    _startPcStatusMonitor();
     // Import files shared into the app while it was locked.
     if (_pendingSharedPaths.isNotEmpty) {
       unawaited(_importSharedPending());
@@ -1034,6 +1056,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _closeVault({bool wipeTemp = true}) async {
+    _stopPcStatusMonitor();
+    _vaultSession++;
+    _onDemandPriorityDepth = 0;
+    _bulkPostActions = null;
     _refreshDebounce?.cancel();
     _snoozeTimer?.cancel();
     _snoozeTimer = null;
@@ -2137,7 +2163,11 @@ class AppController extends ChangeNotifier {
   /// folder and always deleting the temp file afterwards). If the new pass
   /// returns no text while the attachment already has saved OCR text, the old
   /// text/status/quality are preserved.
-  Future<OcrJobOutcome?> runOcrForAttachment(String attachmentId) async {
+  Future<OcrJobOutcome?> runOcrForAttachment(
+    String attachmentId, {
+    bool autoRoute = true,
+    bool Function()? isCancelled,
+  }) async {
     if (!isUnlocked) return null;
     final repository = repo;
     Attachment? att = _allAttachments
@@ -2190,7 +2220,7 @@ class AppController extends ChangeNotifier {
           }
           notifyListeners();
         },
-        isCancelled: () => cancelRequested,
+        isCancelled: () => cancelRequested || (isCancelled?.call() ?? false),
       );
       if (outcome.status == OcrStatus.cancelled) {
         return OcrJobOutcome(outcome: outcome, suggestions: null);
@@ -2233,7 +2263,7 @@ class AppController extends ChangeNotifier {
         suggestions = OcrFieldParser(calendar: calendar)
             .parse(outcome.text, today: repository.today);
       }
-      await _autoRouteIfEnabled(target.documentId);
+      if (autoRoute) await _autoRouteIfEnabled(target.documentId);
       return OcrJobOutcome(outcome: outcome, suggestions: suggestions);
     } catch (e) {
       SafeLog.warn('OCR rerun failed: ${e.runtimeType}', name: 'ocr');
@@ -2892,7 +2922,7 @@ class AppController extends ChangeNotifier {
         vaultId: vault.vaultId,
         vaultKcv: vault.kcv,
         syncKey: vault.syncKey,
-        schemaVersion: 3,
+        schemaVersion: 4,
         port: settings.syncPort,
         onChanged: () => _onRepoChanged(),
         onPairingCompleted: (_) {
@@ -3047,6 +3077,7 @@ class AppController extends ChangeNotifier {
     deviceName: device.name,
     vaultId: vault.vaultId,
     vaultKcv: vault.kcv,
+    isPaused: () => onDemandTransferActive,
   );
 
   Future<SyncRunResult?> syncWithDevice(
@@ -3287,6 +3318,7 @@ class AppController extends ChangeNotifier {
         vaultId: vault.vaultId,
         vaultKcv: vault.kcv,
         deviceName: device.name,
+        isPaused: () => onDemandTransferActive,
       );
       final result = await transport.syncFolder(
         Directory(path),
@@ -3371,6 +3403,7 @@ class AppController extends ChangeNotifier {
         vaultId: vault.vaultId,
         vaultKcv: vault.kcv,
         deviceName: device.name,
+        isPaused: () => onDemandTransferActive,
       );
       final store = WebDavSyncStore(
         url: url,
@@ -3444,6 +3477,7 @@ class AppController extends ChangeNotifier {
         vaultId: vault.vaultId,
         vaultKcv: vault.kcv,
         deviceName: device.name,
+        isPaused: () => onDemandTransferActive,
       );
       final out = await transport.exportDeltaArchive(target);
       await syncLog.append(
@@ -3473,6 +3507,7 @@ class AppController extends ChangeNotifier {
         vaultId: vault.vaultId,
         vaultKcv: vault.kcv,
         deviceName: device.name,
+        isPaused: () => onDemandTransferActive,
       );
       final res = await transport.importDeltaArchive(source);
       await syncLog.append(
@@ -4434,6 +4469,22 @@ class AppController extends ChangeNotifier {
     int pageIndex,
     int dpi,
   ) async {
+    // Opening a document page is a priority-0 user action: pause background
+    // blob sync while the preview request is in flight.
+    _onDemandPriorityDepth++;
+    try {
+      return await _downloadPagePreviewImpl(blobUuid, pageIndex, dpi);
+    } finally {
+      _onDemandPriorityDepth--;
+      if (_onDemandPriorityDepth < 0) _onDemandPriorityDepth = 0;
+    }
+  }
+
+  Future<Uint8List?> _downloadPagePreviewImpl(
+    String blobUuid,
+    int pageIndex,
+    int dpi,
+  ) async {
     var endpoint = pcEndpoint;
     if (endpoint.baseUri == null) {
       endpoint = await refreshPcConnection();
@@ -4473,6 +4524,27 @@ class AppController extends ChangeNotifier {
   }
 
   Future<Uint8List?> _downloadEncryptedBlob(
+    String blobUuid, {
+    int priority = 1,
+    void Function(double)? onProgress,
+  }) async {
+    final prioritized = priority == 0;
+    if (prioritized) _onDemandPriorityDepth++;
+    try {
+      return await _downloadEncryptedBlobImpl(
+        blobUuid,
+        priority: priority,
+        onProgress: onProgress,
+      );
+    } finally {
+      if (prioritized) {
+        _onDemandPriorityDepth--;
+        if (_onDemandPriorityDepth < 0) _onDemandPriorityDepth = 0;
+      }
+    }
+  }
+
+  Future<Uint8List?> _downloadEncryptedBlobImpl(
     String blobUuid, {
     int priority = 1,
     void Function(double)? onProgress,
@@ -4752,30 +4824,122 @@ class AppController extends ChangeNotifier {
   }) async {
     if (!isUnlocked || busy) return null;
     final service = BulkImportService(repo: repo, archive: archiveRepo);
+    final importedDocIds = <String>[];
     final state = await service.importDirectory(
       directory,
       options: options,
       control: control,
       onProgress: onProgress,
       onFileImported: (documentId, attachmentId) async {
-        var hasText = false;
-        if (options.queueOcr) {
-          cancelRequested = false;
-          final job = await runOcrForAttachment(attachmentId);
-          hasText =
-              job != null &&
-              job.outcome.text.trim().isNotEmpty &&
-              !job.outcome.preservedExistingText;
-        }
-        if (options.autoSort) {
-          await _autoRouteDocument(documentId, force: true);
-        } else if (hasText) {
-          await _autoRouteIfEnabled(documentId);
-        }
+        importedDocIds.add(documentId);
       },
     );
     await refresh();
+    if (importedDocIds.isNotEmpty && (options.queueOcr || options.autoSort)) {
+      // OCR and auto-routing run as a sequential background queue after the
+      // import finishes so the progress dialog/UI never blocks per file.
+      final session = _vaultSession;
+      final task = _processBulkImportPostActions(
+        importedDocIds,
+        queueOcr: options.queueOcr,
+        autoSort: options.autoSort,
+        session: session,
+      );
+      _bulkPostActions = task;
+      unawaited(
+        task.whenComplete(() {
+          if (identical(_bulkPostActions, task)) _bulkPostActions = null;
+        }),
+      );
+    }
     return state;
+  }
+
+  Future<void> _processBulkImportPostActions(
+    List<String> docIds, {
+    required bool queueOcr,
+    required bool autoSort,
+    required int session,
+  }) async {
+    bool active() => !_disposed && isUnlocked && session == _vaultSession;
+    try {
+      if (queueOcr) cancelRequested = false;
+      for (final docId in docIds) {
+        if (!active() || cancelRequested) return;
+        var hasText = false;
+        if (queueOcr) {
+          final view = await repo.loadView(docId);
+          if (!active()) return;
+          if (view == null) continue;
+          final pending = view.attachments
+              .where(
+                (a) =>
+                    a.isDeleted == 0 &&
+                    const {
+                      'pending',
+                      'failed',
+                      'cancelled',
+                    }.contains(a.ocrStatus),
+              )
+              .toList();
+          for (final att in pending) {
+            if (!active() || cancelRequested) return;
+            // Wait until any user-initiated OCR finishes; abort if the vault
+            // is closed or the user requests cancellation.
+            while (ocrRunningIds.isNotEmpty) {
+              if (!active() || cancelRequested) return;
+              await Future<void>.delayed(const Duration(milliseconds: 100));
+            }
+            if (!active() || cancelRequested) return;
+            final job = await runOcrForAttachment(
+              att.id,
+              autoRoute: false,
+              isCancelled: () => !active() || cancelRequested,
+            );
+            if (!active() || cancelRequested) return;
+            if (job != null &&
+                job.outcome.text.trim().isNotEmpty &&
+                !job.outcome.preservedExistingText) {
+              hasText = true;
+            }
+          }
+        }
+        if (!active() || cancelRequested) return;
+        if (autoSort) {
+          await _autoRouteDocument(docId, force: true);
+        } else if (hasText) {
+          await _autoRouteDocument(docId, force: false);
+        }
+      }
+      if (active()) await refresh();
+    } catch (e) {
+      SafeLog.warn(
+        'Bulk import post-actions failed: ${e.runtimeType}',
+        name: 'archive',
+      );
+    }
+  }
+
+  Future<bool> _isHotDocumentForAutoPin(String documentId) async {
+    if (!settings.archiveAutoPinHot) return false;
+    DocumentView? view;
+    try {
+      view = await repo.loadView(documentId);
+    } catch (_) {
+      view = null;
+    }
+    if (view == null || view.doc.isDeleted != 0) return false;
+    final status = view.traffic.status;
+    if (const {
+      TrafficStatus.overdue,
+      TrafficStatus.critical,
+      TrafficStatus.warning,
+    }.contains(status)) {
+      return true;
+    }
+    return view.doc.docType == 'prescription' &&
+        status != TrafficStatus.done &&
+        status != TrafficStatus.archived;
   }
 
   /// Android on-demand cache maintenance: LRU eviction by the configured
@@ -4838,78 +5002,101 @@ class AppController extends ChangeNotifier {
 
   /// Probes paired LAN/VPN endpoints (pinned TLS handshake endpoint) and the
   /// optional encrypted mirror folder. Used by the Archive PC status badge.
+  Future<EndpointResolver> _buildPcResolver() async {
+    final devices = await repo.db.select(repo.db.pairedDevices).get();
+    final active = devices
+        .where((d) => d.isRevoked == 0 && d.deviceRole != 'on_demand_client')
+        .toList();
+    final lan = <EndpointCandidate>[];
+    final vpn = <EndpointCandidate>[];
+    void addCandidate(
+      List<EndpointCandidate> out,
+      String rawHost,
+      int port,
+      String fp,
+      EndpointTransport transport,
+    ) {
+      final host = rawHost.trim();
+      if (host.isEmpty) return;
+      final formatted = host.contains(':') && !host.startsWith('[')
+          ? '[$host]'
+          : host;
+      try {
+        final uri = Uri.parse('https://$formatted:$port');
+        if (uri.host.isNotEmpty) {
+          out.add(
+            EndpointCandidate(
+              uri: uri,
+              transport: transport,
+              pinnedCertSha256: fp,
+            ),
+          );
+        }
+      } catch (_) {}
+    }
+
+    for (final d in active) {
+      final fp = d.certFingerprintSha256;
+      addCandidate(
+        lan,
+        d.lastKnownIp ?? '',
+        d.lastKnownPort ?? settings.syncPort,
+        fp,
+        EndpointTransport.lan,
+      );
+      addCandidate(vpn, d.vpnHost ?? '', d.vpnPort, fp, EndpointTransport.vpn);
+    }
+    final mirror = <EndpointCandidate>[];
+    final mirrorPath = settings.syncFolderPath.trim();
+    final mirrorAllowed =
+        active.isEmpty || active.any((d) => d.fallbackMirrorEnabled == 1);
+    if (mirrorAllowed && mirrorPath.isNotEmpty) {
+      mirror.add(
+        EndpointCandidate(
+          uri: Uri.file(mirrorPath),
+          transport: EndpointTransport.mirror,
+        ),
+      );
+    }
+    return EndpointResolver(
+      lanCandidates: lan,
+      vpnCandidates: vpn,
+      mirrorCandidates: mirror,
+      probe: _probeEndpoint,
+    );
+  }
+
+  void _startPcStatusMonitor() {
+    if (kIsWeb || !Platform.isAndroid) return;
+    _stopPcStatusMonitor();
+    final monitor = PcStatusMonitor(
+      resolverProvider: _buildPcResolver,
+      interval: const Duration(seconds: 20),
+      onChanged: (resolved) {
+        if (!isUnlocked) return;
+        if (pcEndpoint.transport != resolved.transport ||
+            pcEndpoint.baseUri != resolved.baseUri ||
+            pcEndpoint.pinnedCertSha256 != resolved.pinnedCertSha256) {
+          pcEndpoint = resolved;
+          notifyListeners();
+        }
+      },
+    );
+    _pcMonitor = monitor;
+    monitor.start();
+  }
+
+  void _stopPcStatusMonitor() {
+    _pcMonitor?.dispose();
+    _pcMonitor = null;
+  }
+
   Future<ResolvedEndpoint> refreshPcConnection() async {
     if (!isUnlocked || pcChecking) return pcEndpoint;
     pcChecking = true;
     notifyListeners();
     try {
-      final devices = await repo.db.select(repo.db.pairedDevices).get();
-      final active = devices
-          .where((d) => d.isRevoked == 0 && d.deviceRole != 'on_demand_client')
-          .toList();
-      final lan = <EndpointCandidate>[];
-      final vpn = <EndpointCandidate>[];
-      void addCandidate(
-        List<EndpointCandidate> out,
-        String rawHost,
-        int port,
-        String fp,
-        EndpointTransport transport,
-      ) {
-        final host = rawHost.trim();
-        if (host.isEmpty) return;
-        final formatted = host.contains(':') && !host.startsWith('[')
-            ? '[$host]'
-            : host;
-        try {
-          final uri = Uri.parse('https://$formatted:$port');
-          if (uri.host.isNotEmpty) {
-            out.add(
-              EndpointCandidate(
-                uri: uri,
-                transport: transport,
-                pinnedCertSha256: fp,
-              ),
-            );
-          }
-        } catch (_) {}
-      }
-
-      for (final d in active) {
-        final fp = d.certFingerprintSha256;
-        addCandidate(
-          lan,
-          d.lastKnownIp ?? '',
-          d.lastKnownPort ?? settings.syncPort,
-          fp,
-          EndpointTransport.lan,
-        );
-        addCandidate(
-          vpn,
-          d.vpnHost ?? '',
-          d.vpnPort,
-          fp,
-          EndpointTransport.vpn,
-        );
-      }
-      final mirror = <EndpointCandidate>[];
-      final mirrorPath = settings.syncFolderPath.trim();
-      final mirrorAllowed =
-          active.isEmpty || active.any((d) => d.fallbackMirrorEnabled == 1);
-      if (mirrorAllowed && mirrorPath.isNotEmpty) {
-        mirror.add(
-          EndpointCandidate(
-            uri: Uri.file(mirrorPath),
-            transport: EndpointTransport.mirror,
-          ),
-        );
-      }
-      final resolver = EndpointResolver(
-        lanCandidates: lan,
-        vpnCandidates: vpn,
-        mirrorCandidates: mirror,
-        probe: _probeEndpoint,
-      );
+      final resolver = await _buildPcResolver();
       final resolved = await resolver.resolvePrimaryVault();
       pcEndpoint = resolved;
       return resolved;
@@ -4954,6 +5141,11 @@ class AppController extends ChangeNotifier {
   }
 
   void dispose() {
+    _disposed = true;
+    _vaultSession++;
+    _onDemandPriorityDepth = 0;
+    _bulkPostActions = null;
+    _stopPcStatusMonitor();
     _refreshDebounce?.cancel();
     _snoozeTimer?.cancel();
     _snoozeTimer = null;

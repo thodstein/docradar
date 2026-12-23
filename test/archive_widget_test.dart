@@ -12,6 +12,7 @@ import 'package:docradar/features/archive/data/archive_repository.dart';
 import 'package:docradar/features/archive/data/routing_repository.dart';
 import 'package:docradar/features/archive/presentation/archive_shell_screen.dart';
 import 'package:docradar/features/archive/presentation/routing_rules_screen.dart';
+import 'package:docradar/features/archive/presentation/widgets/bulk_import_dialog.dart';
 import 'package:docradar/features/archive/presentation/widgets/physical_location_card.dart';
 import 'package:docradar/features/archive/presentation/widgets/pc_connection_badge.dart';
 import 'package:docradar/ui/screens/dashboard_screen.dart';
@@ -23,6 +24,8 @@ import 'support/widget_harness.dart';
 
 const _password = 'Correct-Horse-9';
 
+final _pendingClose = <AppController>[];
+
 Future<AppController> _unlocked(WidgetTester tester, Directory root) async {
   final controller = (await tester.runAsync(() async {
     final c = newTestController(root);
@@ -31,6 +34,10 @@ Future<AppController> _unlocked(WidgetTester tester, Directory root) async {
     c.acknowledgeRecoveryKey();
     return c;
   }))!;
+  addTearDown(() {
+    _pendingClose.add(controller);
+    controller.dispose();
+  });
   return controller;
 }
 
@@ -75,6 +82,15 @@ void main() {
 
   tearDown(() async {
     EditableText.debugDeterministicCursor = false;
+    for (final c in _pendingClose) {
+      try {
+        await c.db?.close().timeout(const Duration(seconds: 5));
+      } catch (_) {}
+      try {
+        c.vault.lock();
+      } catch (_) {}
+    }
+    _pendingClose.clear();
     for (var i = 0; i < 6; i++) {
       try {
         if (!root.existsSync()) return;
@@ -90,7 +106,6 @@ void main() {
     'archive shell switches table/grid/timeline and shows FTS highlight',
     (tester) async {
       final controller = await _unlocked(tester, root);
-      addTearDown(controller.dispose);
       await tester.runAsync(() async {
         final arch = ArchiveRepository(repo: controller.repo);
         final folder = await arch.createFolder(name: 'Пожарная безопасность');
@@ -165,7 +180,6 @@ void main() {
     'narrow archive shows mobile folders, cache status and FTS search',
     (tester) async {
       final controller = await _unlocked(tester, root);
-      addTearDown(controller.dispose);
       await tester.runAsync(() async {
         final arch = ArchiveRepository(repo: controller.repo);
         final folder = await arch.createFolder(
@@ -228,7 +242,6 @@ void main() {
     tester,
   ) async {
     final controller = await _unlocked(tester, root);
-    addTearDown(controller.dispose);
     await tester.runAsync(() async {
       final arch = ArchiveRepository(repo: controller.repo);
       final folder = await arch.createFolder(name: 'Архив');
@@ -267,7 +280,6 @@ void main() {
     'physical location card edits metadata and legal hold at narrow width',
     (tester) async {
       final controller = await _unlocked(tester, root);
-      addTearDown(controller.dispose);
       late DocumentView doc;
       await tester.runAsync(() async {
         doc = await controller.repo.createDocument(
@@ -308,7 +320,6 @@ void main() {
     'new document dialog creates directly in selected archive folder',
     (tester) async {
       final controller = await _unlocked(tester, root);
-      addTearDown(controller.dispose);
       late ArchiveFolder folder;
       await tester.runAsync(() async {
         final arch = ArchiveRepository(repo: controller.repo);
@@ -362,11 +373,51 @@ void main() {
     },
   );
 
+  testWidgets(
+    'bulk import dialog previews dropped folder path without blocking',
+    (tester) async {
+      final controller = await _unlocked(tester, root);
+      final src = Directory('${root.path}${Platform.pathSeparator}drop_src')
+        ..createSync(recursive: true);
+      Directory('${src.path}${Platform.pathSeparator}sub').createSync();
+      File('${src.path}${Platform.pathSeparator}a.txt')
+          .writeAsStringSync('one');
+      File(
+        '${src.path}${Platform.pathSeparator}sub${Platform.pathSeparator}b.txt',
+      ).writeAsStringSync('two');
+      await _pumpHome(
+        tester,
+        controller,
+        Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: FilledButton(
+                onPressed: () =>
+                    showBulkImportDialog(context, initialPath: src.path),
+                child: const Text('OPEN_BULK_IMPORT'),
+              ),
+            ),
+          ),
+        ),
+        size: const Size(900, 820),
+      );
+      await tester.tap(find.text('OPEN_BULK_IMPORT'));
+      await tester.pump();
+      await _waitFor(
+        tester,
+        () => find.textContaining('Найдено файлов: 2').evaluate().isNotEmpty,
+      );
+      expect(find.text('Массовый импорт папки в Архив'), findsOneWidget);
+      expect(find.textContaining('sub'), findsWidgets);
+      expect(find.text('Импортировать'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('routing rules screen lists, toggles and deletes rules', (
     tester,
   ) async {
     final controller = await _unlocked(tester, root);
-    addTearDown(controller.dispose);
     late RoutingRule rule;
     await tester.runAsync(() async {
       final arch = ArchiveRepository(repo: controller.repo);

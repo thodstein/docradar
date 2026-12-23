@@ -70,6 +70,7 @@ class SyncFolderTransport {
     required this.vaultId,
     required this.vaultKcv,
     required this.deviceName,
+    this.isPaused,
   });
 
   final VaultRepository repo;
@@ -78,7 +79,18 @@ class SyncFolderTransport {
   final String vaultKcv;
   final String deviceName;
 
-  static const int schemaVersion = 3;
+  /// Optional pause while a priority-0 on-demand download is active.
+  final bool Function()? isPaused;
+
+  Future<void> _waitIfPaused() async {
+    final cb = isPaused;
+    if (cb == null) return;
+    while (cb()) {
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+    }
+  }
+
+  static const int schemaVersion = 4;
   static const int batchSize = 200;
   static const int _appliedCap = 600;
 
@@ -319,6 +331,7 @@ class SyncFolderTransport {
       var pushed = 0;
       var batches = 0;
       while (true) {
+        await _waitIfPaused();
         final entries = await _collectEntries(
           publishedCursor,
           originDeviceId: repo.deviceId,
@@ -345,6 +358,7 @@ class SyncFolderTransport {
       final atts = await repo.db.select(repo.db.attachments).get();
       var blobsUploaded = 0;
       for (final att in atts) {
+        await _waitIfPaused();
         if (att.isDeleted != 0) continue;
         final src = repo.blobs.blobFile(att.blobUuid);
         if (!src.existsSync()) continue;
@@ -371,6 +385,7 @@ class SyncFolderTransport {
       var conflicts = 0;
       final deltaFiles = await store.listDeltaFiles(repo.deviceId);
       for (var i = 0; i < deltaFiles.length; i++) {
+        await _waitIfPaused();
         final rel = deltaFiles[i];
         if (applied.contains(rel)) continue;
         try {
@@ -433,6 +448,7 @@ class SyncFolderTransport {
       if (!repo.blobs.blobsDir.existsSync())
         repo.blobs.blobsDir.createSync(recursive: true);
       for (final att in pullAtts) {
+        await _waitIfPaused();
         if (att.isDeleted != 0) continue;
         final dst = repo.blobs.blobFile(att.blobUuid);
         if (dst.existsSync() && att.localState == 'available') continue;
@@ -536,6 +552,7 @@ class SyncFolderTransport {
     final entries = <ChangelogEntry>[];
     var c = cursor;
     while (true) {
+      await _waitIfPaused();
       final batch = await _collectEntries(c, limit: batchSize);
       if (batch.isEmpty) break;
       entries.addAll(batch);
@@ -558,6 +575,7 @@ class SyncFolderTransport {
 
   /// Imports an encrypted `.drsync` archive produced by another device.
   Future<DeltaImportResult> importDeltaArchive(File source) async {
+    await _waitIfPaused();
     final decoded = await _decodeEnvelopeBytes(await source.readAsBytes());
     if (decoded.entries.isEmpty) {
       return const DeltaImportResult(
