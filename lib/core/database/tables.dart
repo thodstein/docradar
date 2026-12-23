@@ -156,6 +156,11 @@ class Documents extends Table {
   TextColumn get parentVersionId => text().nullable()();
   RealColumn get estimatedCost => real().nullable()();
   TextColumn get currency => text().withDefault(const Constant('RUB'))();
+
+  /// Financial calendar fields (Enhancements E4.3). Kept in sync with
+  /// [estimatedCost]/[currency] for existing cards.
+  RealColumn get costAmount => real().nullable()();
+  TextColumn get costCurrency => text().withDefault(const Constant('RUB'))();
   TextColumn get physicalLocation => text().nullable()();
   TextColumn get custodyStatus =>
       text().withDefault(const Constant('in_storage'))();
@@ -225,6 +230,11 @@ class Attachments extends Table {
   TextColumn get actionItemId =>
       text().nullable().references(ActionItems, #id)();
   TextColumn get role => text().withDefault(const Constant('primary'))();
+  TextColumn get parentAttachmentId => text().nullable().references(
+    Attachments,
+    #id,
+    onDelete: KeyAction.cascade,
+  )();
   TextColumn get originalFilename => text()();
   TextColumn get mimeType => text()();
   IntColumn get sizeBytes => integer()();
@@ -384,6 +394,7 @@ class PairedDevices extends Table {
   TextColumn get certFingerprintSha256 => text()();
   TextColumn get lastKnownIp => text().nullable()();
   IntColumn get lastKnownPort => integer().nullable()();
+  TextColumn get macAddress => text().nullable()();
   TextColumn get lastPulledHlc => text().nullable()();
   TextColumn get lastPushedHlc => text().nullable()();
   IntColumn get lastSyncAt => integer().nullable()();
@@ -445,6 +456,22 @@ class SyncConflicts extends Table {
   TextColumn get remoteDeviceName => text().nullable()();
   IntColumn get resolved => integer().withDefault(const Constant(0))();
   IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Web access sessions issued by the embedded shelf server (E2.3/W2).
+@DataClassName('WebSession')
+class WebSessions extends Table {
+  @override
+  String get tableName => 'web_sessions';
+  TextColumn get id => text()();
+  IntColumn get createdAt => integer()();
+  IntColumn get lastSeenAt => integer()();
+  TextColumn get clientIp => text().withDefault(const Constant(''))();
+  TextColumn get userAgent => text().withDefault(const Constant(''))();
+  IntColumn get isRevoked => integer().withDefault(const Constant(0))();
 
   @override
   Set<Column> get primaryKey => {id};

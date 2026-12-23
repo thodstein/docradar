@@ -1,10 +1,12 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../app/app_controller.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
+import '../../services/recovery_key_service.dart';
 import '../widgets/common.dart';
 import '../widgets/pickers.dart';
 
@@ -76,6 +78,26 @@ class _LockScreenState extends State<LockScreen> {
     setState(() => _localError = null);
     final ok = await c.unlockWithBiometrics();
     if (!ok && mounted) setState(() => _localError = c.errorMessage);
+  }
+
+  Future<void> _scanRecoveryQr() async {
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (_) => const _RecoveryQrScannerDialog(),
+    );
+    if (raw == null || !mounted) return;
+    final phrase = RecoveryKeyService.phraseFromQr(raw);
+    if (phrase == null) {
+      setState(
+        () =>
+            _localError = 'QR-код не содержит 24-словный ключ восстановления.',
+      );
+      return;
+    }
+    setState(() {
+      _recoveryKey.text = phrase;
+      _localError = null;
+    });
   }
 
   Future<void> _resetWithRecovery() async {
@@ -389,6 +411,14 @@ class _LockScreenState extends State<LockScreen> {
             prefixIcon: Icon(Icons.vpn_key_outlined, size: 19),
           ),
         ),
+        if (Platform.isAndroid || Platform.isIOS) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: c.busy ? null : _scanRecoveryQr,
+            icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+            label: const Text('Сканировать QR-код с листа доступа'),
+          ),
+        ],
         const SizedBox(height: 10),
         TextField(
           controller: _newPassword,
@@ -532,6 +562,62 @@ class _LockScreenState extends State<LockScreen> {
                   _cleanupScratch();
                 },
           child: const Text('Назад ко входу по паролю'),
+        ),
+      ],
+    );
+  }
+}
+
+class _RecoveryQrScannerDialog extends StatefulWidget {
+  const _RecoveryQrScannerDialog();
+
+  @override
+  State<_RecoveryQrScannerDialog> createState() =>
+      _RecoveryQrScannerDialogState();
+}
+
+class _RecoveryQrScannerDialogState extends State<_RecoveryQrScannerDialog> {
+  final MobileScannerController _controller = MobileScannerController(
+    detectionSpeed: DetectionSpeed.noDuplicates,
+    formats: const [BarcodeFormat.qrCode],
+  );
+  bool _handled = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Сканирование ключа восстановления'),
+      content: SizedBox(
+        width: 340,
+        height: 340,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: MobileScanner(
+            controller: _controller,
+            onDetect: (capture) {
+              if (_handled) return;
+              for (final barcode in capture.barcodes) {
+                final raw = barcode.rawValue;
+                if (raw != null && raw.trim().isNotEmpty) {
+                  _handled = true;
+                  Navigator.pop(context, raw);
+                  return;
+                }
+              }
+            },
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Отмена'),
         ),
       ],
     );

@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import '../app/scope.dart';
 import '../features/archive/presentation/widgets/bulk_import_dialog.dart';
 import '../features/archive/presentation/widgets/bundle_tray_bar.dart';
+import '../features/inspection/inspection_mode_screen.dart';
 import 'widgets/command_palette.dart';
 import 'widgets/common.dart';
 import 'widgets/new_document_dialog.dart';
@@ -103,6 +104,7 @@ class AppShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
+    if (controller.inspectionMode) return const InspectionModeScreen();
     final theme = Theme.of(context);
     final width = MediaQuery.sizeOf(context).width;
     final index = _selectedIndex(location);

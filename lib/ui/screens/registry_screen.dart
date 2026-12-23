@@ -18,6 +18,7 @@ import '../widgets/common.dart';
 import '../widgets/document_files.dart';
 import '../widgets/new_document_dialog.dart';
 import '../widgets/pickers.dart';
+import '../widgets/step_up_auth.dart';
 import '../widgets/tag_chip.dart';
 
 class RegistryScreen extends StatefulWidget {
@@ -26,11 +27,13 @@ class RegistryScreen extends StatefulWidget {
     this.initialQuery,
     this.initialFilter,
     this.initialDocType,
+    this.initialCostWindowDays,
   });
 
   final String? initialQuery;
   final String? initialFilter;
   final String? initialDocType;
+  final int? initialCostWindowDays;
 
   @override
   State<RegistryScreen> createState() => _RegistryScreenState();
@@ -232,6 +235,7 @@ class _RegistryScreenState extends State<RegistryScreen> {
       docType: (widget.initialDocType ?? '').isEmpty
           ? null
           : widget.initialDocType,
+      costWindowDays: widget.initialCostWindowDays,
       includeDone: statuses.contains(TrafficStatus.done),
       includeArchived: statuses.contains(TrafficStatus.archived),
     );
@@ -804,15 +808,27 @@ class _RegistryScreenState extends State<RegistryScreen> {
 
   Future<void> _bulkTrash() async {
     final count = _selected.length;
+    final retention = AppScope.read(context).settings.trashRetentionDays;
     final ok = await confirmAction(
       context,
       title: 'Удалить документы в корзину?',
       message:
-          'Выбрано документов: $count. Они будут доступны для восстановления в корзине в течение ${TrashPolicy.retentionDays} дней.',
+          'Выбрано документов: $count. ${retention <= 0 ? 'Они будут доступны для восстановления в корзине бессрочно.' : 'Они будут доступны для восстановления в корзине в течение $retention дней.'}',
       confirmLabel: 'В корзину',
       destructive: true,
     );
     if (!ok || !mounted) return;
+    if (count > 5) {
+      final verified = await requestStepUp(
+        context,
+        reason:
+            'Подтвердите личность для массового удаления более 5 документов',
+        title: 'Массовое удаление',
+        message:
+            'В корзину будет перемещено документов: $count. Подтвердите биометрией или мастер-паролем.',
+      );
+      if (!verified || !mounted) return;
+    }
     await _runBulk('Документов перемещено в корзину: $count', (
       controller,
       docs,
@@ -1424,6 +1440,16 @@ class _RegistryScreenState extends State<RegistryScreen> {
                 avatar: const Icon(Icons.event_rounded, size: 14),
                 label: const Text('Только со сроком'),
               ),
+              if (_filter.costWindowDays != null)
+                FilterChip(
+                  selected: true,
+                  onSelected: (_) =>
+                      _update(_filter.copyWith(costWindowDays: null)),
+                  avatar: const Icon(Icons.payments_outlined, size: 14),
+                  label: Text(
+                    'Расходы ≤ ${_filter.costWindowDays} дн. (снять)',
+                  ),
+                ),
               if (_filter.activeFiltersCount > 0)
                 ActionChip(
                   avatar: const Icon(Icons.filter_alt_off_rounded, size: 15),
@@ -2118,10 +2144,10 @@ class _RegistryScreenState extends State<RegistryScreen> {
       case 'location':
         return text((v.doc.physicalLocation ?? '').trim());
       case 'cost':
-        return v.doc.estimatedCost == null
+        return v.effectiveCost == null
             ? text('')
             : text(
-                formatMoneyFor(v.doc.estimatedCost, v.doc.currency),
+                formatMoneyFor(v.effectiveCost, v.effectiveCurrency),
                 weight: FontWeight.w600,
               );
       case 'tags':
@@ -3177,11 +3203,11 @@ class _DocTile extends StatelessWidget {
                       Icons.description_outlined,
                       '${v.totalPages} с.',
                     ),
-                  if (v.doc.estimatedCost != null)
+                  if (v.effectiveCost != null)
                     _chip(
                       theme,
                       Icons.payments_outlined,
-                      formatMoneyFor(v.doc.estimatedCost, v.doc.currency),
+                      formatMoneyFor(v.effectiveCost, v.effectiveCurrency),
                     ),
                   const Spacer(),
                   if (v.daysLeft != 0 &&

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -9,6 +10,7 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:win32_registry/win32_registry.dart';
 
+import '../core/platform/app_paths_resolver.dart';
 import '../core/utils/safe_log.dart';
 
 /// Desktop-only integration for Windows: window sizing, tray icon, global
@@ -27,12 +29,19 @@ class DesktopService with WindowListener, TrayListener {
   Future<void> Function()? onTrayLock;
   Future<void> Function()? onTraySync;
   Future<void> Function()? onHidden;
+  Future<void> Function()? onTrayWebStop;
+  String? _webUrl;
+  bool _trayUnlocked = false;
 
   /// `flutter test` runs on the host OS but without native plugins; platform
   /// channels are unavailable there, so every desktop integration is disabled.
-  static final bool _isFlutterTest = !kIsWeb && Platform.environment['FLUTTER_TEST'] == 'true';
+  static final bool _isFlutterTest =
+      !kIsWeb && Platform.environment['FLUTTER_TEST'] == 'true';
 
-  bool get isDesktop => !kIsWeb && !_isFlutterTest && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+  bool get isDesktop =>
+      !kIsWeb &&
+      !_isFlutterTest &&
+      (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
   bool get trayReady => _trayReady;
   bool get hotkeyRegistered => _hotkeyRegistered;
 
@@ -49,28 +58,38 @@ class DesktopService with WindowListener, TrayListener {
     Future<void> Function()? onLock,
     Future<void> Function()? onSync,
     Future<void> Function()? onHiddenCb,
+    Future<void> Function()? onWebStop,
   }) async {
     onPanicLock = onPanic ?? onPanicLock;
     onShowFromTray = onShow ?? onShowFromTray;
     onTrayLock = onLock ?? onTrayLock;
     onTraySync = onSync ?? onTraySync;
     onHidden = onHiddenCb ?? onHidden;
+    onTrayWebStop = onWebStop ?? onTrayWebStop;
     if (!isDesktop || _initialized) return;
     _initialized = true;
     final wm = WindowManager.instance;
     try {
       await wm.ensureInitialized();
       if (Platform.isWindows) {
-        await wm.waitUntilReadyToShow(const WindowOptions(title: 'DocRadar', size: Size(1320, 860), minimumSize: Size(900, 640), center: true), () async {
-          if (_launchedAutostart) {
-            // Started by the autostart entry: stay in the tray, do not steal
-            // focus from the user's desktop.
-            await wm.hide();
-          } else {
-            await wm.show();
-            await wm.focus();
-          }
-        });
+        await wm.waitUntilReadyToShow(
+          const WindowOptions(
+            title: 'DocRadar',
+            size: Size(1320, 860),
+            minimumSize: Size(900, 640),
+            center: true,
+          ),
+          () async {
+            if (_launchedAutostart) {
+              // Started by the autostart entry: stay in the tray, do not steal
+              // focus from the user's desktop.
+              await wm.hide();
+            } else {
+              await wm.show();
+              await wm.focus();
+            }
+          },
+        );
       }
       wm.addListener(this);
     } catch (e) {
@@ -79,18 +98,52 @@ class DesktopService with WindowListener, TrayListener {
   }
 
   /// True when the app was started via the `--autostart` HKCU Run entry.
-  bool get launchedAutostart => !kIsWeb && Platform.executableArguments.contains('--autostart');
+  bool get launchedAutostart =>
+      !kIsWeb && Platform.executableArguments.contains('--autostart');
   bool get _launchedAutostart => launchedAutostart;
 
   /// Updates tray tooltip (lock state / sync status) so the user sees the
   /// vault state without restoring the window.
-  Future<void> updateTrayStatus({required bool unlocked, String? summary}) async {
+  Future<void> updateTrayStatus({
+    required bool unlocked,
+    String? summary,
+  }) async {
+    _trayUnlocked = unlocked;
     if (!Platform.isWindows || !_trayReady) return;
     try {
       final tail = unlocked ? 'разблокировано' : 'заблокировано';
       final extra = (summary == null || summary.isEmpty) ? '' : ' · $summary';
-      await TrayManager.instance.setToolTip('DocRadar — $tail$extra');
+      final web = _webUrl == null ? '' : ' · 🌐 $_webUrl';
+      await TrayManager.instance.setToolTip('DocRadar — $tail$extra$web');
     } catch (_) {}
+  }
+
+  /// Updates the tray menu with the Web access indicator and Kill Switch.
+  Future<void> updateWebAccessStatus(String? url) async {
+    _webUrl = (url == null || url.trim().isEmpty) ? null : url.trim();
+    if (!Platform.isWindows || !_trayReady) return;
+    try {
+      await _applyTrayMenu();
+      await updateTrayStatus(unlocked: _trayUnlocked);
+    } catch (_) {}
+  }
+
+  Future<void> _applyTrayMenu() async {
+    final items = <MenuItem>[
+      MenuItem(key: 'show', label: 'Открыть DocRadar'),
+      if (_webUrl != null) ...[
+        MenuItem(key: 'web-status', label: '🟢 Веб-доступ активен: $_webUrl'),
+        MenuItem(key: 'web-copy', label: 'Копировать ссылку'),
+        MenuItem(key: 'web-qr', label: 'QR-код и настройки веб-доступа'),
+        MenuItem(key: 'web-stop', label: 'Остановить веб-доступ'),
+      ],
+      MenuItem.separator(),
+      MenuItem(key: 'lock', label: 'Заблокировать (Panic Lock)'),
+      MenuItem(key: 'sync', label: 'Синхронизировать сейчас'),
+      MenuItem.separator(),
+      MenuItem(key: 'quit', label: 'Выход'),
+    ];
+    await TrayManager.instance.setContextMenu(Menu(items: items));
   }
 
   Future<void> setPreventClose(bool value) async {
@@ -117,16 +170,24 @@ class DesktopService with WindowListener, TrayListener {
 
   Future<String?> _trayIconPath() async {
     try {
-      final dir = await getApplicationSupportDirectory();
+      final dir =
+          AppPathsResolver.active?.dataDir ??
+          await getApplicationSupportDirectory();
       final cached = File(p.join(dir.path, 'tray_icon.ico'));
       if (!cached.existsSync() || cached.lengthSync() < 100) {
         cached.parent.createSync(recursive: true);
         final data = await rootBundle.load('assets/icon/tray_icon.ico');
-        await cached.writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), flush: true);
+        await cached.writeAsBytes(
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          flush: true,
+        );
       }
       return cached.path;
     } catch (e) {
-      SafeLog.warn('Tray icon resolve failed: ${e.runtimeType}', name: 'desktop');
+      SafeLog.warn(
+        'Tray icon resolve failed: ${e.runtimeType}',
+        name: 'desktop',
+      );
       return null;
     }
   }
@@ -138,14 +199,7 @@ class DesktopService with WindowListener, TrayListener {
       final icon = await _trayIconPath();
       if (icon != null) await tm.setIcon(icon);
       await tm.setToolTip('DocRadar — локальное хранилище документов');
-      await tm.setContextMenu(Menu(items: [
-        MenuItem(key: 'show', label: 'Открыть DocRadar'),
-        MenuItem.separator(),
-        MenuItem(key: 'lock', label: 'Заблокировать (Panic Lock)'),
-        MenuItem(key: 'sync', label: 'Синхронизировать сейчас'),
-        MenuItem.separator(),
-        MenuItem(key: 'quit', label: 'Выход'),
-      ]));
+      await _applyTrayMenu();
       tm.addListener(this);
       _trayReady = true;
     } catch (e) {
@@ -192,7 +246,10 @@ class DesktopService with WindowListener, TrayListener {
         _hotkeyRegistered = false;
       }
     } catch (e) {
-      SafeLog.warn('Panic hotkey registration failed: ${e.runtimeType}', name: 'desktop');
+      SafeLog.warn(
+        'Panic hotkey registration failed: ${e.runtimeType}',
+        name: 'desktop',
+      );
       _hotkeyRegistered = false;
     }
   }
@@ -204,7 +261,8 @@ class DesktopService with WindowListener, TrayListener {
   static const _runKeyPath = r'Software\Microsoft\Windows\CurrentVersion\Run';
   static const _runValueName = 'DocRadar';
 
-  bool get autostartSupported => Platform.isWindows;
+  bool get autostartSupported =>
+      Platform.isWindows && !AppPathsResolver.isPortable;
 
   bool get autostartEnabled {
     if (!Platform.isWindows) return false;
@@ -226,15 +284,24 @@ class DesktopService with WindowListener, TrayListener {
   }
 
   Future<bool> setAutostart(bool enabled) async {
-    if (!Platform.isWindows) return false;
+    if (!Platform.isWindows || AppPathsResolver.isPortable) return false;
     try {
       final key = RegistryKey.openCurrentUser(RegistryAccess.readWrite);
       try {
-        final sub = key.create(_runKeyPath, config: const RegistryOpenConfig(access: RegistryAccess.readWrite, create: true));
+        final sub = key.create(
+          _runKeyPath,
+          config: const RegistryOpenConfig(
+            access: RegistryAccess.readWrite,
+            create: true,
+          ),
+        );
         try {
           if (enabled) {
             final exe = Platform.resolvedExecutable;
-            sub.setValue(_runValueName, RegistryValue.string('"$exe" --autostart'));
+            sub.setValue(
+              _runValueName,
+              RegistryValue.string('"$exe" --autostart'),
+            );
           } else {
             sub.removeValue(_runValueName);
           }
@@ -246,7 +313,10 @@ class DesktopService with WindowListener, TrayListener {
       }
       return autostartEnabled == enabled;
     } catch (e) {
-      SafeLog.warn('Autostart registry update failed: ${e.runtimeType}', name: 'desktop');
+      SafeLog.warn(
+        'Autostart registry update failed: ${e.runtimeType}',
+        name: 'desktop',
+      );
       return false;
     }
   }
@@ -278,6 +348,16 @@ class DesktopService with WindowListener, TrayListener {
         onTrayLock?.call();
       case 'sync':
         onTraySync?.call();
+      case 'web-status':
+      case 'web-qr':
+        onShowFromTray?.call();
+      case 'web-copy':
+        final url = _webUrl;
+        if (url != null) {
+          unawaited(Clipboard.setData(ClipboardData(text: url)));
+        }
+      case 'web-stop':
+        onTrayWebStop?.call();
       case 'quit':
         exit(0);
     }

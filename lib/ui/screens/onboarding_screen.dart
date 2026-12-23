@@ -12,6 +12,7 @@ import '../../app/theme.dart';
 import '../../core/utils/clipboard_guard.dart';
 import '../../services/sync/sync_client.dart';
 import '../widgets/common.dart';
+import '../widgets/pickers.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -583,6 +584,22 @@ class _RecoveryKeyStepState extends State<_RecoveryKeyStep> {
   bool _saved = false;
   bool _copied = false;
   bool _downloaded = false;
+  bool _downloadedPdf = false;
+
+  Future<void> _downloadPdf() async {
+    try {
+      final bytes = await widget.controller.buildRecoverySheetPdf(
+        widget.keyValue,
+      );
+      final ok = await saveBytesInteractive(
+        fileName: 'DocRadar-recovery-sheet.pdf',
+        bytes: bytes,
+        mimeType: 'application/pdf',
+        dialogTitle: 'Сохранить лист экстренного доступа (PDF + QR)',
+      );
+      if (ok && mounted) setState(() => _downloadedPdf = true);
+    } catch (_) {}
+  }
 
   Future<void> _download() async {
     try {
@@ -698,6 +715,20 @@ class _RecoveryKeyStepState extends State<_RecoveryKeyStep> {
                           ),
                           label: Text(
                             _downloaded ? 'Файл сохранён' : 'Сохранить в файл',
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: _downloadPdf,
+                          icon: Icon(
+                            _downloadedPdf
+                                ? Icons.check_rounded
+                                : Icons.picture_as_pdf_outlined,
+                            size: 17,
+                          ),
+                          label: Text(
+                            _downloadedPdf
+                                ? 'PDF-лист сохранён'
+                                : 'PDF-лист с QR (для печати)',
                           ),
                         ),
                         OutlinedButton.icon(

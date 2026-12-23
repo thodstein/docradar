@@ -1,0 +1,11 @@
+{
+  "name": "DocRadar Web",
+  "short_name": "DocRadar",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0F1B1E",
+  "theme_color": "#0F766E",
+  "description": "Локальный Zero-Knowledge веб-доступ к хранилищу DocRadar",
+  "orientation": "portrait-primary",
+  "prefer_related_applications": false
+}

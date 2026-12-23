@@ -7,20 +7,22 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.core.content.FileProvider
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 /**
  * DocRadar Android entry point:
+ *  - Extends FlutterFragmentActivity so local_auth/BiometricPrompt and
+ *    flutter_secure_storage biometric Keystore keys work natively;
  *  - `ru.docradar/security`: FLAG_SECURE toggle from settings;
  *  - `ru.docradar/links`: forwards `docradar://` VIEW intents (cold start and
  *    warm `onNewIntent`) to Flutter;
  *  - `ru.docradar/updater`: opens the system package installer for a verified
  *    offline update APK stored in `cache/docradar_updates/`.
  */
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private val securityChannelName = "ru.docradar/security"
     private val linksChannelName = "ru.docradar/links"
     private val updaterChannelName = "ru.docradar/updater"
@@ -46,14 +48,15 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
-        linksChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, linksChannelName).also { channel ->
-            channel.setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "getInitialLink" -> result.success(initialDeepLink())
-                    else -> result.notImplemented()
+        linksChannel =
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, linksChannelName).also { channel ->
+                channel.setMethodCallHandler { call, result ->
+                    when (call.method) {
+                        "getInitialLink" -> result.success(initialDeepLink())
+                        else -> result.notImplemented()
+                    }
                 }
             }
-        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updaterChannelName).setMethodCallHandler { call, result ->
             when (call.method) {
                 "installApk" -> {
@@ -81,11 +84,12 @@ class MainActivity : FlutterActivity() {
                 return "permission_required"
             }
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", target)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
+            val intent =
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
             startActivity(intent)
             "started"
         } catch (e: Exception) {

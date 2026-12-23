@@ -221,6 +221,14 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
                     onPressed: () => showDryRunSortDialog(context),
                     icon: const Icon(Icons.auto_awesome_rounded, size: 20),
                   ),
+                  IconButton(
+                    tooltip: 'Режим показа',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _folderId == null
+                        ? null
+                        : () => controller.enterInspectionForFolder(_folderId!),
+                    icon: const Icon(Icons.visibility_outlined, size: 20),
+                  ),
                 ],
               ),
               if (controller.workspaces.length > 1) ...[

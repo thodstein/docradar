@@ -5,6 +5,7 @@ import '../../app/theme.dart';
 import '../../core/utils/dr_date.dart';
 import '../../data/models.dart';
 import '../widgets/common.dart';
+import '../widgets/step_up_auth.dart';
 
 class TrashScreen extends StatefulWidget {
   const TrashScreen({super.key});
@@ -68,18 +69,46 @@ class _TrashScreenState extends State<TrashScreen> {
       destructive: true,
     );
     if (!ok || !mounted) return;
+    if (items.length > 5) {
+      final verified = await requestStepUp(
+        context,
+        reason:
+            'Подтвердите личность для массового удаления более 5 документов',
+        title: 'Массовое удаление',
+        message:
+            'Будет безвозвратно удалено документов: ${items.length}. Подтвердите биометрией или мастер-паролем.',
+      );
+      if (!verified || !mounted) return;
+    }
     final controller = AppScope.read(context);
     await _run(() async {
-      for (final v in items) {
-        await controller.repo.purgeDocument(v.id);
-      }
-      final n = items.length;
+      // Repository skips Legal Hold documents safely instead of aborting.
+      final n = await controller.repo.emptyTrash();
       return 'Корзина очищена: удалено $n ${pluralRu(n, 'документ', 'документа', 'документов')}.';
     });
   }
 
   Future<void> _purgeExpired(List<DocumentView> expiredItems) async {
+    expiredItems = expiredItems.where((v) => v.doc.isLocked != 1).toList();
+    if (expiredItems.isEmpty) {
+      if (mounted) {
+        showSnack(context, 'Просроченных документов без Legal Hold нет.');
+      }
+      return;
+    }
+    if (expiredItems.length > 5) {
+      final verified = await requestStepUp(
+        context,
+        reason:
+            'Подтвердите личность для массового удаления более 5 документов',
+        title: 'Массовое удаление',
+        message:
+            'Будет безвозвратно удалено просроченных документов: ${expiredItems.length}.',
+      );
+      if (!verified || !mounted) return;
+    }
     final controller = AppScope.read(context);
+    final retention = controller.settings.trashRetentionDays;
     await _run(() async {
       for (final v in expiredItems) {
         await controller.repo.purgeDocument(v.id);
@@ -87,7 +116,7 @@ class _TrashScreenState extends State<TrashScreen> {
       final n = expiredItems.length;
       return n == 0
           ? 'Просроченных документов в корзине нет.'
-          : 'Удалено безвозвратно: $n ${pluralRu(n, 'документ', 'документа', 'документов')} старше ${TrashPolicy.retentionDays} дней.';
+          : 'Удалено безвозвратно: $n ${pluralRu(n, 'документ', 'документа', 'документов')} старше $retention дней.';
     });
   }
 
@@ -96,9 +125,12 @@ class _TrashScreenState extends State<TrashScreen> {
     final theme = Theme.of(context);
     final controller = AppScope.of(context);
     final today = dateOnly(DateTime.now());
+    final retention = controller.settings.trashRetentionDays;
     final items = [...controller.trashedViews]
       ..sort((a, b) => (b.doc.deletedAt ?? 0).compareTo(a.doc.deletedAt ?? 0));
-    final expiredItems = items.where((v) => _isExpired(v, today)).toList();
+    final expiredItems = items
+        .where((v) => v.doc.isLocked != 1 && _isExpired(v, today, retention))
+        .toList();
     final expired = expiredItems.length;
 
     return LayoutBuilder(
@@ -116,8 +148,9 @@ class _TrashScreenState extends State<TrashScreen> {
                   children: [
                     PageHeader(
                       title: 'Корзина',
-                      subtitle:
-                          'Удалённые документы хранятся в зашифрованном виде и автоматически очищаются через ${TrashPolicy.retentionDays} дней',
+                      subtitle: retention <= 0
+                          ? 'Удалённые документы хранятся в зашифрованном виде бессрочно (автоочистка отключена в настройках)'
+                          : 'Удалённые документы хранятся в зашифрованном виде и автоматически очищаются через $retention дней',
                       actions: [
                         OutlinedButton.icon(
                           onPressed: _working || items.isEmpty
@@ -210,14 +243,15 @@ class _TrashScreenState extends State<TrashScreen> {
                     ),
                     const SizedBox(height: 14),
                     if (items.isEmpty)
-                      const SectionCard(
+                      SectionCard(
                         child: Padding(
-                          padding: EdgeInsets.symmetric(vertical: 12),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
                           child: EmptyState(
                             icon: Icons.delete_outline_rounded,
                             title: 'Здесь пока пусто',
-                            message:
-                                'Когда вы удалите документ, он сначала попадёт в корзину — его можно будет восстановить в течение ${TrashPolicy.retentionDays} дней.',
+                            message: retention <= 0
+                                ? 'Когда вы удалите документ, он сначала попадёт в корзину — его можно будет восстановить в любой момент.'
+                                : 'Когда вы удалите документ, он сначала попадёт в корзину — его можно будет восстановить в течение $retention дней.',
                           ),
                         ),
                       )
@@ -233,6 +267,7 @@ class _TrashScreenState extends State<TrashScreen> {
                               _TrashRow(
                                 view: items[i],
                                 today: today,
+                                retentionDays: retention,
                                 busy: _working,
                                 onRestore: () => _restore(items[i]),
                                 onPurge: () => _purge(items[i]),
@@ -253,11 +288,14 @@ class _TrashScreenState extends State<TrashScreen> {
     );
   }
 
-  bool _isExpired(DocumentView v, DateTime today) {
+  bool _isExpired(DocumentView v, DateTime today, int retentionDays) {
     final deletedAt = v.doc.deletedAt;
     if (deletedAt == null) return false;
-    final d = dateOnly(DateTime.fromMillisecondsSinceEpoch(deletedAt));
-    return today.difference(d).inDays >= TrashPolicy.retentionDays;
+    return TrashPolicy.isExpired(
+      deletedAt,
+      today,
+      retentionDays: retentionDays,
+    );
   }
 }
 
@@ -265,6 +303,7 @@ class _TrashRow extends StatelessWidget {
   const _TrashRow({
     required this.view,
     required this.today,
+    required this.retentionDays,
     required this.busy,
     required this.onRestore,
     required this.onPurge,
@@ -272,6 +311,7 @@ class _TrashRow extends StatelessWidget {
 
   final DocumentView view;
   final DateTime today;
+  final int retentionDays;
   final bool busy;
   final VoidCallback onRestore;
   final VoidCallback onPurge;
@@ -282,10 +322,9 @@ class _TrashRow extends StatelessWidget {
     final deletedAt = view.doc.deletedAt == null
         ? null
         : DateTime.fromMillisecondsSinceEpoch(view.doc.deletedAt!);
-    final expiresAt = deletedAt == null
+    final expiresAt = deletedAt == null || retentionDays <= 0
         ? null
-        : dateOnly(deletedAt)
-              .add(const Duration(days: TrashPolicy.retentionDays));
+        : dateOnly(deletedAt).add(Duration(days: retentionDays));
     final left = expiresAt == null ? null : expiresAt.difference(today).inDays;
     final expired = left != null && left <= 0;
     final color = expired

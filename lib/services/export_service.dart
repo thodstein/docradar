@@ -24,7 +24,11 @@ class BundleBuildProgress {
 }
 
 class BuiltBundle {
-  const BuiltBundle({required this.result, required this.estimatedSourceBytes, required this.pagesRendered});
+  const BuiltBundle({
+    required this.result,
+    required this.estimatedSourceBytes,
+    required this.pagesRendered,
+  });
   final BundlePdfResult result;
   final int estimatedSourceBytes;
   final int pagesRendered;
@@ -44,10 +48,36 @@ class ExportService {
     'response': 'Ответ / сопроводительное',
     'proof': 'Подтверждение (квитанция, опись)',
     'receipt': 'Квитанция / чек',
+    'signature': 'ЭЦП',
     'other': 'Прочее',
   };
 
   static String roleLabel(String role) => attachmentRoleLabels[role] ?? role;
+
+  /// Pair signature files (`.sig` / `.p7s`) are never rasterized into the
+  /// PDF; they travel alongside the parent PDF in ZIP bundles and folder moves.
+  static bool isSignatureAttachment(Attachment att) =>
+      att.role == 'signature' ||
+      (att.parentAttachmentId ?? '').isNotEmpty ||
+      isSignatureFilename(att.originalFilename);
+
+  static bool isSignatureFilename(String filename) {
+    final lower = filename.toLowerCase();
+    return lower.endsWith('.sig') ||
+        lower.endsWith('.p7s') ||
+        lower.endsWith('.p7s.sig');
+  }
+
+  static String signatureParentName(String filename) {
+    final lower = filename.toLowerCase();
+    if (lower.endsWith('.sig')) {
+      return filename.substring(0, filename.length - 4);
+    }
+    if (lower.endsWith('.p7s')) {
+      return filename.substring(0, filename.length - 4);
+    }
+    return filename;
+  }
 
   /// Rasterizes one attachment (decrypting it into an isolated temp file).
   Future<List<RasterPage>> rasterizeAttachment(
@@ -57,12 +87,23 @@ class ExportService {
   }) async {
     final tempDir = repo.blobs.tempDir;
     if (!tempDir.existsSync()) tempDir.createSync(recursive: true);
-    final safeName = att.originalFilename.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-    final tmp = File('${tempDir.path}${Platform.pathSeparator}exp_${att.id}_$safeName');
+    final safeName = att.originalFilename.replaceAll(
+      RegExp(r'[\\/:*?"<>|]'),
+      '_',
+    );
+    final tmp = File(
+      '${tempDir.path}${Platform.pathSeparator}exp_${att.id}_$safeName',
+    );
     try {
-      final bytes = await repo.blobs.decryptBytes(att.blobUuid, repo.dek, expectedSha256: att.sha256Hash);
+      final bytes = await repo.blobs.decryptBytes(
+        att.blobUuid,
+        repo.dek,
+        expectedSha256: att.sha256Hash,
+      );
       await tmp.writeAsBytes(bytes, flush: true);
-      final dpi = dpiOverride != null ? dpiOverride.toDouble() : (preset.targetDpi == 0 ? 150.0 : preset.targetDpi.toDouble());
+      final dpi = dpiOverride != null
+          ? dpiOverride.toDouble()
+          : (preset.targetDpi == 0 ? 150.0 : preset.targetDpi.toDouble());
       return await PdfRenderService.rasterizeFile(
         tmp,
         mimeType: att.mimeType,
@@ -83,7 +124,11 @@ class ExportService {
       rasterizeAttachment(att, dpiOverride: dpi);
 
   /// Rasterizes external files (picked in the page editor to append pages).
-  Future<List<RasterPage>> rasterizeExternalFiles(List<File> files, {int dpi = 120, int jpegQuality = 86}) async {
+  Future<List<RasterPage>> rasterizeExternalFiles(
+    List<File> files, {
+    int dpi = 120,
+    int jpegQuality = 86,
+  }) async {
     final result = <RasterPage>[];
     for (final f in files) {
       final name = p.basename(f.path);
@@ -107,11 +152,14 @@ class ExportService {
     int? overrideDpi,
   }) async {
     if (docs.isEmpty) {
-      throw const BundleExportException('Выберите хотя бы один документ для выгрузки.');
+      throw const BundleExportException(
+        'Выберите хотя бы один документ для выгрузки.',
+      );
     }
     final fonts = await FontService.load();
     final presets = options.preset;
-    final dpi = overrideDpi ?? (presets.targetDpi == 0 ? 144 : presets.targetDpi);
+    final dpi =
+        overrideDpi ?? (presets.targetDpi == 0 ? 144 : presets.targetDpi);
     final bundleDocs = <BundleDocument>[];
     var sourceBytes = 0;
     var renderedPages = 0;
@@ -121,11 +169,24 @@ class ExportService {
     for (final view in docs) {
       final attPages = <BundleAttachmentPages>[];
       for (final att in view.attachments) {
-        onProgress?.call(BundleBuildProgress(step / totalSteps * 0.75, 'Рендер: ${view.title} · ${att.originalFilename}'));
+        if (isSignatureAttachment(att)) {
+          step++;
+          continue;
+        }
+        onProgress?.call(
+          BundleBuildProgress(
+            step / totalSteps * 0.75,
+            'Рендер: ${view.title} · ${att.originalFilename}',
+          ),
+        );
         sourceBytes += att.sizeBytes;
         List<RasterPage> pages;
         try {
-          pages = await rasterizeAttachment(att, preset: presets, dpiOverride: dpi);
+          pages = await rasterizeAttachment(
+            att,
+            preset: presets,
+            dpiOverride: dpi,
+          );
         } catch (e) {
           pages = const [];
         }
@@ -140,56 +201,72 @@ class ExportService {
               next.add(page);
               continue;
             }
-            final burned = RedactionRenderer.burn(page.imageBytes, zones, quality: presets.jpegQuality);
-            next.add(RasterPage(
-              imageBytes: burned,
-              width: page.width,
-              height: page.height,
-              mimeType: 'image/jpeg',
-              sourceLabel: page.sourceLabel,
-            ));
+            final burned = RedactionRenderer.burn(
+              page.imageBytes,
+              zones,
+              quality: presets.jpegQuality,
+            );
+            next.add(
+              RasterPage(
+                imageBytes: burned,
+                width: page.width,
+                height: page.height,
+                mimeType: 'image/jpeg',
+                sourceLabel: page.sourceLabel,
+              ),
+            );
           }
           pages = next;
         }
         renderedPages += pages.length;
-        attPages.add(BundleAttachmentPages(
-          attachmentId: att.id,
-          filename: att.originalFilename,
-          role: att.role,
-          pages: pages,
-          actionItemId: att.actionItemId,
-        ));
+        attPages.add(
+          BundleAttachmentPages(
+            attachmentId: att.id,
+            filename: att.originalFilename,
+            role: att.role,
+            pages: pages,
+            actionItemId: att.actionItemId,
+          ),
+        );
         step++;
       }
-      bundleDocs.add(BundleDocument(
-        id: view.id,
-        title: view.title,
-        docType: view.doc.docType,
-        docNumber: view.doc.docNumber,
-        issueDate: view.issueDate,
-        dueDate: view.effectiveDueDate,
-        category: view.doc.category,
-        ownerName: view.doc.ownerName,
-        issuer: view.doc.issuer,
-        actionItems: [
-          for (final a in view.actionItems.where((a) => a.isDeleted == 0))
-            BundleActionItem(
-              id: a.id,
-              number: a.itemNumber ?? '',
-              description: a.description,
-              status: a.status,
-              assignee: a.assignee,
-              dueDate: msToDate(a.dueDate),
-            ),
-        ],
-        attachments: attPages,
-      ));
+      bundleDocs.add(
+        BundleDocument(
+          id: view.id,
+          title: view.title,
+          docType: view.doc.docType,
+          docNumber: view.doc.docNumber,
+          issueDate: view.issueDate,
+          dueDate: view.effectiveDueDate,
+          category: view.doc.category,
+          ownerName: view.doc.ownerName,
+          issuer: view.doc.issuer,
+          actionItems: [
+            for (final a in view.actionItems.where((a) => a.isDeleted == 0))
+              BundleActionItem(
+                id: a.id,
+                number: a.itemNumber ?? '',
+                description: a.description,
+                status: a.status,
+                assignee: a.assignee,
+                dueDate: msToDate(a.dueDate),
+              ),
+          ],
+          attachments: attPages,
+        ),
+      );
     }
 
-    onProgress?.call(const BundleBuildProgress(0.8, 'Сборка PDF, оглавление и закладки'));
+    onProgress?.call(
+      const BundleBuildProgress(0.8, 'Сборка PDF, оглавление и закладки'),
+    );
     final built = await PdfBundleBuilder.build(bundleDocs, options, fonts);
     onProgress?.call(const BundleBuildProgress(1.0, 'Готово'));
-    return BuiltBundle(result: built, estimatedSourceBytes: sourceBytes, pagesRendered: renderedPages);
+    return BuiltBundle(
+      result: built,
+      estimatedSourceBytes: sourceBytes,
+      pagesRendered: renderedPages,
+    );
   }
 
   /// Builds a structured ZIP bundle: one PDF per document (named by the
@@ -205,7 +282,9 @@ class ExportService {
     void Function(BundleBuildProgress progress)? onProgress,
   }) async {
     if (docs.isEmpty) {
-      throw const BundleExportException('Выберите хотя бы один документ для выгрузки.');
+      throw const BundleExportException(
+        'Выберите хотя бы один документ для выгрузки.',
+      );
     }
     final archive = Archive();
     final usedNames = <String>{};
@@ -213,7 +292,12 @@ class ExportService {
     String two(int n) => n.toString().padLeft(2, '0');
     for (var i = 0; i < docs.length; i++) {
       final view = docs[i];
-      onProgress?.call(BundleBuildProgress(i / (docs.length + 1) * 0.9, 'Документ ${i + 1} из ${docs.length}: ${view.title}'));
+      onProgress?.call(
+        BundleBuildProgress(
+          i / (docs.length + 1) * 0.9,
+          'Документ ${i + 1} из ${docs.length}: ${view.title}',
+        ),
+      );
       final built = await buildBundle(
         [view],
         options: BundlePdfOptions(
@@ -227,9 +311,19 @@ class ExportService {
         overrideDpi: preset.targetDpi == 0 ? 144 : preset.targetDpi,
       );
       final issue = view.issueDate;
-      final datePart = issue == null ? 'без_даты' : '${issue.year}-${two(issue.month)}-${two(issue.day)}';
-      final catPart = _safeSegment((view.doc.category ?? '').trim().isEmpty ? 'Без категории' : view.doc.category!.trim());
-      final numPart = _safeSegment((view.doc.docNumber ?? '').trim().isEmpty ? 'бн' : view.doc.docNumber!.trim());
+      final datePart = issue == null
+          ? 'без_даты'
+          : '${issue.year}-${two(issue.month)}-${two(issue.day)}';
+      final catPart = _safeSegment(
+        (view.doc.category ?? '').trim().isEmpty
+            ? 'Без категории'
+            : view.doc.category!.trim(),
+      );
+      final numPart = _safeSegment(
+        (view.doc.docNumber ?? '').trim().isEmpty
+            ? 'бн'
+            : view.doc.docNumber!.trim(),
+      );
       final index = (i + 1).toString().padLeft(pad, '0');
       var name = '${index}_${datePart}_${catPart}_$numPart.pdf';
       var n = 2;
@@ -240,6 +334,26 @@ class ExportService {
       final entryName = foldersByCategory ? '$catPart/$name' : name;
       final bytes = built.result.bytes;
       archive.addFile(ArchiveFile(entryName, bytes.length, bytes));
+      // Electronic signature files always travel next to their parent PDF.
+      for (final att in view.attachments) {
+        if (!isSignatureAttachment(att)) continue;
+        try {
+          final sigBytes = await repo.blobs.decryptBytes(
+            att.blobUuid,
+            repo.dek,
+            expectedSha256: att.sha256Hash,
+          );
+          final safeSig = _safeSegment(att.originalFilename);
+          final dir = foldersByCategory ? '$catPart/' : '';
+          var sigName = '$dir$safeSig';
+          var k = 2;
+          while (!usedNames.add(sigName.toLowerCase())) {
+            sigName = '$dir${index}_${k}_$safeSig';
+            k++;
+          }
+          archive.addFile(ArchiveFile(sigName, sigBytes.length, sigBytes));
+        } catch (_) {}
+      }
     }
     onProgress?.call(const BundleBuildProgress(0.92, 'Опись пакета'));
     try {
@@ -251,13 +365,16 @@ class ExportService {
     } catch (_) {}
     onProgress?.call(const BundleBuildProgress(0.97, 'Упаковка ZIP'));
     final pwd = (password ?? '').trim();
-    final encoded = ZipEncoder(password: pwd.isEmpty ? null : pwd).encode(archive, level: 6);
+    final encoded = ZipEncoder(password: pwd.isEmpty ? null : pwd)
+        .encode(archive, level: 6);
     onProgress?.call(const BundleBuildProgress(1.0, 'Готово'));
     return Uint8List.fromList(encoded);
   }
 
   static String _safeSegment(String raw) {
-    final cleaned = raw.replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_').replaceAll(RegExp(r'_+'), '_');
+    final cleaned = raw
+        .replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_')
+        .replaceAll(RegExp(r'_+'), '_');
     final trimmed = cleaned.replaceAll(RegExp(r'^_+|_+$'), '');
     if (trimmed.isEmpty) return 'без_названия';
     return trimmed.length > 48 ? trimmed.substring(0, 48) : trimmed;
@@ -273,7 +390,13 @@ class ExportService {
   }) async {
     final fonts = await FontService.load();
     return QrLabelBuilder.buildSheet(
-      QrLabelData(uri: uri, title: title, subtitle: subtitle, deadline: deadline, storageLocation: storageLocation),
+      QrLabelData(
+        uri: uri,
+        title: title,
+        subtitle: subtitle,
+        deadline: deadline,
+        storageLocation: storageLocation,
+      ),
       fonts,
       copies: copies,
     );

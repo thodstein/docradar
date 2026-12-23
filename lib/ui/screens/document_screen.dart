@@ -11,6 +11,7 @@ import '../../app/theme.dart';
 import '../../core/calendar/recurrence_rule.dart';
 import '../../core/calendar/traffic_light_evaluator.dart';
 import '../../core/database/app_database.dart';
+import '../../core/documents/ocr_diff.dart';
 import '../../core/pdf/bundle_models.dart';
 import '../../core/utils/clipboard_guard.dart';
 import '../../core/utils/dr_date.dart';
@@ -19,6 +20,7 @@ import '../../data/models.dart';
 import '../../features/archive/presentation/widgets/physical_location_card.dart';
 import '../../features/archive/presentation/widgets/routing_suggestion_bar.dart';
 import '../widgets/common.dart';
+import '../widgets/cover_letter_dialog.dart';
 import '../widgets/document_card_editor.dart';
 import '../widgets/document_files.dart';
 import '../widgets/new_document_dialog.dart';
@@ -348,21 +350,18 @@ class _DocumentScreenState extends State<DocumentScreen> {
     return '«${view.title}»';
   }
 
-  String _detailsLine(DocumentView view) {
-    final b = StringBuffer()..write(docTypeTitle(view.doc.docType));
-    final num = (view.doc.docNumber ?? '').trim();
-    if (num.isNotEmpty) b.write(' №$num');
-    final issue = view.issueDate;
-    if (issue != null) b.write(' от ${formatDate(issue)}');
-    final due = view.effectiveDueDate;
-    if (due != null) b.write(', срок до ${formatDate(due)}');
-    return b.toString();
-  }
-
   Future<void> _copyDetails(DocumentView view) async {
-    final line = _detailsLine(view);
+    final controller = AppScope.read(context);
+    final line = controller.requisitesFor(view);
     await ClipboardGuard.copy(line);
     if (mounted) showSnack(context, 'Реквизиты скопированы: $line');
+  }
+
+  Future<void> _openCoverLetter(DocumentView view) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => CoverLetterDialog(view: view),
+    );
   }
 
   Future<void> _copyReminder(DocumentView view) async {
@@ -872,6 +871,8 @@ class _DocumentScreenState extends State<DocumentScreen> {
                                 await _snoozeReminder(view);
                               case 'copy_details':
                                 await _copyDetails(view);
+                              case 'cover_letter':
+                                await _openCoverLetter(view);
                               case 'pin':
                                 try {
                                   final pinned = await controller
@@ -945,6 +946,22 @@ class _DocumentScreenState extends State<DocumentScreen> {
                                 title: Text('Копировать реквизиты'),
                               ),
                             ),
+                            if (view.doc.docType == 'prescription' ||
+                                view.doc.docType == 'correspondence')
+                              const PopupMenuItem(
+                                value: 'cover_letter',
+                                child: ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: Icon(
+                                    Icons.mail_outline_rounded,
+                                    size: 18,
+                                  ),
+                                  title: Text(
+                                    'Сформировать сопроводительное / ходатайство',
+                                  ),
+                                ),
+                              ),
                             const PopupMenuItem(
                               value: 'reminder',
                               child: ListTile(
@@ -2362,6 +2379,21 @@ class _LinksAndHistoryTab extends StatelessWidget {
     onChanged();
   }
 
+  Future<void> _openOcrDiff(BuildContext context) async {
+    final controller = AppScope.read(context);
+    final texts = await controller.versionOcrTexts(view.id);
+    if (!context.mounted) return;
+    if (texts == null) {
+      showSnack(context, 'У документа нет предыдущей версии.', error: true);
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) =>
+          _OcrDiffDialog(oldText: texts.oldText, newText: texts.newText),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
@@ -2453,6 +2485,15 @@ class _LinksAndHistoryTab extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
+                    if (view.doc.parentVersionId != null)
+                      FilledButton.tonalIcon(
+                        onPressed: () => _openOcrDiff(context),
+                        icon: const Icon(
+                          Icons.compare_arrows_rounded,
+                          size: 17,
+                        ),
+                        label: const Text('Сравнить с прошлой версией'),
+                      ),
                     OutlinedButton.icon(
                       onPressed: onDuplicate,
                       icon: const Icon(Icons.content_copy_rounded, size: 17),
@@ -3612,4 +3653,125 @@ class _ReminderSnoozeDialog extends StatelessWidget {
       ],
     );
   }
+}
+
+class _OcrDiffDialog extends StatelessWidget {
+  const _OcrDiffDialog({required this.oldText, required this.newText});
+  final String oldText;
+  final String newText;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final segments = OcrDiff.diff(oldText, newText);
+    final similarity = (OcrDiff.similarity(oldText, newText) * 100).round();
+    final spans = <InlineSpan>[];
+    for (final seg in segments) {
+      final color = switch (seg.kind) {
+        OcrDiffKind.added => const Color(0xFF16A34A),
+        OcrDiffKind.removed => const Color(0xFFDC2626),
+        OcrDiffKind.unchanged => theme.colorScheme.onSurface,
+      };
+      spans.add(
+        TextSpan(
+          text: seg.text,
+          style: TextStyle(
+            color: color,
+            backgroundColor: switch (seg.kind) {
+              OcrDiffKind.added => const Color(
+                0xFF16A34A,
+              ).withValues(alpha: 0.16),
+              OcrDiffKind.removed => const Color(
+                0xFFDC2626,
+              ).withValues(alpha: 0.14),
+              OcrDiffKind.unchanged => null,
+            },
+            decoration: seg.kind == OcrDiffKind.removed
+                ? TextDecoration.lineThrough
+                : null,
+            fontFamily: 'DocRadarMono',
+            fontSize: 12.5,
+            height: 1.45,
+          ),
+        ),
+      );
+    }
+    return AlertDialog(
+      title: Row(
+        children: [
+          const Icon(Icons.compare_arrows_rounded, size: 22),
+          const SizedBox(width: 8),
+          const Expanded(child: Text('Сравнение OCR с прошлой версией')),
+          Text('$similarity%', style: theme.textTheme.titleSmall),
+        ],
+      ),
+      content: SizedBox(
+        width: 760,
+        height: 480,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              children: [
+                _legend(theme, const Color(0xFF16A34A), 'Добавлено'),
+                _legend(theme, const Color(0xFFDC2626), 'Удалено'),
+                _legend(theme, theme.colorScheme.onSurface, 'Без изменений'),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: theme.colorScheme.outlineVariant),
+                ),
+                child: SingleChildScrollView(
+                  child: oldText.trim().isEmpty && newText.trim().isEmpty
+                      ? const Text('В обеих версиях пока нет OCR-текста.')
+                      : SelectableText.rich(TextSpan(children: spans)),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              oldText.trim().isEmpty
+                  ? 'У прошлой версии нет OCR-текста — показаны только добавления.'
+                  : newText.trim().isEmpty
+                  ? 'У текущей версии пока нет OCR-текста — показаны только удаления.'
+                  : 'Сравнение выполняется локально по сохранённому OCR-тексту вложений.',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Закрыть'),
+        ),
+      ],
+    );
+  }
+
+  Widget _legend(ThemeData theme, Color color, String label) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 10,
+        height: 10,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(2),
+        ),
+      ),
+      const SizedBox(width: 5),
+      Text(label, style: theme.textTheme.labelSmall),
+    ],
+  );
 }

@@ -6,6 +6,7 @@ import '../../app/app_controller.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
 import '../../core/calendar/deadline_calendar.dart';
+import '../../core/calendar/financial_calendar.dart';
 import '../../core/calendar/traffic_light_evaluator.dart';
 import '../../core/database/app_database.dart';
 import '../../core/utils/dr_date.dart';
@@ -91,11 +92,9 @@ class DashboardScreen extends StatelessWidget {
           v.status == TrafficStatus.archived) {
         continue;
       }
-      final cost = v.doc.estimatedCost;
+      final cost = v.effectiveCost;
       if (cost == null || cost == 0) continue;
-      final code = v.doc.currency.trim().isEmpty
-          ? 'RUB'
-          : v.doc.currency.trim().toUpperCase();
+      final code = v.effectiveCurrency;
       budgetTotals[code] = (budgetTotals[code] ?? 0) + cost;
     }
     final pinnedViews = controller.pinnedViews;
@@ -484,6 +483,8 @@ class DashboardScreen extends StatelessWidget {
                         const SizedBox(height: 16),
                       ],
                       const _DeadlineCalendarCard(),
+                      const SizedBox(height: 16),
+                      const _UpcomingExpensesCard(),
                       const SizedBox(height: 16),
                       const _HorizonCard(),
                       const SizedBox(height: 16),
@@ -1856,11 +1857,9 @@ class _HorizonCardState extends State<_HorizonCard> {
       final idx = (d.year - now.year) * 12 + (d.month - now.month);
       if (idx < 0 || idx >= _months) continue;
       final costs = Map<String, double>.of(buckets[idx].costs);
-      final cost = v.doc.estimatedCost ?? 0;
+      final cost = v.effectiveCost ?? 0;
       if (cost != 0) {
-        final code = v.doc.currency.trim().isEmpty
-            ? 'RUB'
-            : v.doc.currency.trim().toUpperCase();
+        final code = v.effectiveCurrency;
         costs[code] = (costs[code] ?? 0) + cost;
       }
       buckets[idx] = (
@@ -2149,6 +2148,149 @@ class _AlertBanner extends StatelessWidget {
             onPressed: onView,
             child: const Text('Показать'),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UpcomingExpensesCard extends StatefulWidget {
+  const _UpcomingExpensesCard();
+
+  @override
+  State<_UpcomingExpensesCard> createState() => _UpcomingExpensesCardState();
+}
+
+class _UpcomingExpensesCardState extends State<_UpcomingExpensesCard> {
+  int _windowIndex = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = AppScope.of(context);
+    final theme = Theme.of(context);
+    final windows = controller.financialWindows;
+    if (windows.isEmpty) return const SizedBox.shrink();
+    final index = _windowIndex.clamp(0, windows.length - 1);
+    final window = windows[index];
+    final hasAny = windows.any((w) => w.items.isNotEmpty);
+    return SectionCard(
+      title: 'Предстоящие расходы',
+      subtitle: 'Финансовый календарь продлений: суммы по документам со сроками в выбранном окне, раздельно по валютам',
+      icon: Icons.payments_outlined,
+      trailing: OutlinedButton.icon(
+        onPressed: () => context.go('/registry?costWindow=${window.days}'),
+        icon: const Icon(Icons.open_in_new_rounded, size: 16),
+        label: const Text('В реестр'),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (var i = 0; i < windows.length; i++)
+                ChoiceChip(
+                  label: Text(windows[i].label),
+                  selected: i == index,
+                  onSelected: (_) => setState(() => _windowIndex = i),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (!hasAny)
+            Text(
+              'У документов пока не заполнена стоимость или сроки вне горизонта 12 месяцев.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            )
+          else ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Итого за ${window.label}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        window.totals.isEmpty
+                            ? '—'
+                            : FinancialCalendar.formatTotals(window.totals),
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  '${window.items.length} док.',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+            if (window.items.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              for (final item in window.items.take(5))
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          item.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        formatDate(item.dueDate),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        formatMoneyFor(item.amount, item.currency),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (window.items.length > 5)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '… и ещё ${window.items.length - 5}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+            ] else
+              Text(
+                'В этом окне расходов нет.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+          ],
         ],
       ),
     );

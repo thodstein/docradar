@@ -47,6 +47,7 @@ class FtsSnippetHit {
     RoutingRules,
     FolderClassifierTerms,
     RoutingBatches,
+    WebSessions,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -75,7 +76,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -150,6 +151,48 @@ class AppDatabase extends _$AppDatabase {
           "WHERE device_role = 'primary_vault'",
         );
       }
+      if (from < 5) {
+        // v5: Enhancements E2/E4/E5 + Web access. Strictly additive: paired
+        // signature attachments, WoL MAC, financial calendar fields and the
+        // web session journal. Existence checks keep the migration idempotent
+        // for partially upgraded/legacy test databases.
+        Future<bool> hasTable(String name) async {
+          final rows = await customSelect(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
+            variables: [Variable.withString(name)],
+          ).get();
+          return rows.isNotEmpty;
+        }
+
+        Future<bool> hasColumn(String table, String column) async {
+          final rows = await customSelect('PRAGMA table_info($table)').get();
+          return rows.any((r) => r.data['name'] == column);
+        }
+
+        if (!await hasTable('web_sessions')) {
+          await m.createTable(webSessions);
+        }
+        if (!await hasColumn('attachments', 'parent_attachment_id')) {
+          await m.addColumn(attachments, attachments.parentAttachmentId);
+        }
+        if (!await hasColumn('paired_devices', 'mac_address')) {
+          await m.addColumn(pairedDevices, pairedDevices.macAddress);
+        }
+        if (!await hasColumn('documents', 'cost_amount')) {
+          await m.addColumn(documents, documents.costAmount);
+        }
+        if (!await hasColumn('documents', 'cost_currency')) {
+          await m.addColumn(documents, documents.costCurrency);
+        }
+        await customStatement(
+          'UPDATE documents SET cost_amount = estimated_cost '
+          'WHERE cost_amount IS NULL AND estimated_cost IS NOT NULL',
+        );
+        await customStatement(
+          "UPDATE documents SET cost_currency = currency "
+          "WHERE cost_currency = 'RUB' AND currency IS NOT NULL AND currency != ''",
+        );
+      }
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -176,6 +219,9 @@ class AppDatabase extends _$AppDatabase {
       'CREATE INDEX IF NOT EXISTS idx_routing_rules_priority ON routing_rules(workspace_id, is_enabled, priority)',
       'CREATE INDEX IF NOT EXISTS idx_classifier_term ON folder_classifier_terms(term)',
       'CREATE INDEX IF NOT EXISTS idx_docs_folder ON documents(folder_id, is_archived, is_deleted)',
+      'CREATE INDEX IF NOT EXISTS idx_docs_cost_due ON documents(cost_amount, due_date, is_deleted)',
+      'CREATE INDEX IF NOT EXISTS idx_att_parent ON attachments(parent_attachment_id)',
+      'CREATE INDEX IF NOT EXISTS idx_web_sessions_seen ON web_sessions(last_seen_at)',
     ];
     for (final sql in statements) {
       await customStatement(sql);

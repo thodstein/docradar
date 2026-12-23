@@ -1,14 +1,24 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../../../app/scope.dart';
 import '../../../../core/archive/on_demand/endpoint_resolver.dart';
 
 /// Header badge: 🟢 LAN / 🔵 VPN / 🟣 Mirror / ⚪ Offline.
-/// Tap forces an immediate EndpointResolver probe cascade.
+/// Tap forces an immediate EndpointResolver probe cascade. On Android, when
+/// the PC is offline and its MAC is known from QR pairing, a Wake-on-LAN
+/// button appears next to the badge.
 class PcConnectionBadge extends StatelessWidget {
-  const PcConnectionBadge({super.key, this.compact = false});
+  const PcConnectionBadge({
+    super.key,
+    this.compact = false,
+    this.forceWakeButton = false,
+  });
 
   final bool compact;
+  final bool forceWakeButton;
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +47,10 @@ class PcConnectionBadge extends StatelessWidget {
         Icons.cloud_off_rounded,
       ),
     };
-    return Tooltip(
+    final showWake =
+        (forceWakeButton || (!kIsWeb && Platform.isAndroid)) &&
+        endpoint.transport == EndpointTransport.offline;
+    final badge = Tooltip(
       message: 'Проверить связь с ПК (LAN 800 мс → VPN → зеркало)',
       child: InkWell(
         borderRadius: BorderRadius.circular(999),
@@ -84,6 +97,36 @@ class PcConnectionBadge extends StatelessWidget {
           ),
         ),
       ),
+    );
+    if (!showWake) return badge;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(child: badge),
+        const SizedBox(width: 6),
+        OutlinedButton.icon(
+          onPressed: () async {
+            final messenger = ScaffoldMessenger.maybeOf(context);
+            final err = await controller.wakePc();
+            if (messenger != null && context.mounted) {
+              messenger.showSnackBar(
+                SnackBar(
+                  content: Text(
+                    err ?? 'Magic Packet отправлен: ПК должен включиться в течение 30–60 секунд.',
+                  ),
+                ),
+              );
+            }
+          },
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            visualDensity: VisualDensity.compact,
+          ),
+          icon: const Icon(Icons.power_settings_new_rounded, size: 15),
+          label: const Text('Разбудить ПК (WoL)'),
+        ),
+      ],
     );
   }
 }

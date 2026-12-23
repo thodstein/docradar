@@ -52,11 +52,12 @@ android {
             // CI/local release uses android/key.properties when present
             // (see .github/workflows/build-all.yml); otherwise debug keys so
             // `flutter build apk --release` still produces an installable APK.
-            signingConfig = if (keystorePropertiesFile.exists()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig =
+                if (keystorePropertiesFile.exists()) {
+                    signingConfigs.getByName("release")
+                } else {
+                    signingConfigs.getByName("debug")
+                }
         }
     }
 }
@@ -64,6 +65,8 @@ android {
 dependencies {
     // FileProvider for the offline APK auto-update installer.
     implementation("androidx.core:core:1.13.1")
+    // AppCompat theme required by local_auth's BiometricPrompt on Android 8-.
+    implementation("androidx.appcompat:appcompat:1.7.0")
     // Required by flutter_local_notifications (java.time on older Android APIs).
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

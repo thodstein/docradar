@@ -456,6 +456,15 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                       label: const Text('Правила'),
                     ),
                     OutlinedButton.icon(
+                      onPressed: _selectedFolderId == null
+                          ? null
+                          : () => controller.enterInspectionForFolder(
+                              _selectedFolderId!,
+                            ),
+                      icon: const Icon(Icons.visibility_outlined, size: 17),
+                      label: const Text('Режим показа'),
+                    ),
+                    OutlinedButton.icon(
                       onPressed: () => showImportPresetsDialog(context),
                       icon: const Icon(Icons.category_outlined, size: 17),
                       label: const Text('Пресеты'),

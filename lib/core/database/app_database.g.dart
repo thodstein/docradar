@@ -1725,6 +1725,29 @@ class $DocumentsTable extends Documents
     requiredDuringInsert: false,
     defaultValue: const Constant('RUB'),
   );
+  static const VerificationMeta _costAmountMeta = const VerificationMeta(
+    'costAmount',
+  );
+  @override
+  late final GeneratedColumn<double> costAmount = GeneratedColumn<double>(
+    'cost_amount',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _costCurrencyMeta = const VerificationMeta(
+    'costCurrency',
+  );
+  @override
+  late final GeneratedColumn<String> costCurrency = GeneratedColumn<String>(
+    'cost_currency',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('RUB'),
+  );
   static const VerificationMeta _physicalLocationMeta = const VerificationMeta(
     'physicalLocation',
   );
@@ -2046,6 +2069,8 @@ class $DocumentsTable extends Documents
     parentVersionId,
     estimatedCost,
     currency,
+    costAmount,
+    costCurrency,
     physicalLocation,
     custodyStatus,
     custodyHolder,
@@ -2247,6 +2272,21 @@ class $DocumentsTable extends Documents
       context.handle(
         _currencyMeta,
         currency.isAcceptableOrUnknown(data['currency']!, _currencyMeta),
+      );
+    }
+    if (data.containsKey('cost_amount')) {
+      context.handle(
+        _costAmountMeta,
+        costAmount.isAcceptableOrUnknown(data['cost_amount']!, _costAmountMeta),
+      );
+    }
+    if (data.containsKey('cost_currency')) {
+      context.handle(
+        _costCurrencyMeta,
+        costCurrency.isAcceptableOrUnknown(
+          data['cost_currency']!,
+          _costCurrencyMeta,
+        ),
       );
     }
     if (data.containsKey('physical_location')) {
@@ -2554,6 +2594,14 @@ class $DocumentsTable extends Documents
         DriftSqlType.string,
         data['${effectivePrefix}currency'],
       )!,
+      costAmount: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}cost_amount'],
+      ),
+      costCurrency: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cost_currency'],
+      )!,
       physicalLocation: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}physical_location'],
@@ -2689,6 +2737,11 @@ class Document extends DataClass implements Insertable<Document> {
   final String? parentVersionId;
   final double? estimatedCost;
   final String currency;
+
+  /// Financial calendar fields (Enhancements E4.3). Kept in sync with
+  /// [estimatedCost]/[currency] for existing cards.
+  final double? costAmount;
+  final String costCurrency;
   final String? physicalLocation;
   final String custodyStatus;
   final String? custodyHolder;
@@ -2737,6 +2790,8 @@ class Document extends DataClass implements Insertable<Document> {
     this.parentVersionId,
     this.estimatedCost,
     required this.currency,
+    this.costAmount,
+    required this.costCurrency,
     this.physicalLocation,
     required this.custodyStatus,
     this.custodyHolder,
@@ -2812,6 +2867,10 @@ class Document extends DataClass implements Insertable<Document> {
       map['estimated_cost'] = Variable<double>(estimatedCost);
     }
     map['currency'] = Variable<String>(currency);
+    if (!nullToAbsent || costAmount != null) {
+      map['cost_amount'] = Variable<double>(costAmount);
+    }
+    map['cost_currency'] = Variable<String>(costCurrency);
     if (!nullToAbsent || physicalLocation != null) {
       map['physical_location'] = Variable<String>(physicalLocation);
     }
@@ -2912,6 +2971,10 @@ class Document extends DataClass implements Insertable<Document> {
           ? const Value.absent()
           : Value(estimatedCost),
       currency: Value(currency),
+      costAmount: costAmount == null && nullToAbsent
+          ? const Value.absent()
+          : Value(costAmount),
+      costCurrency: Value(costCurrency),
       physicalLocation: physicalLocation == null && nullToAbsent
           ? const Value.absent()
           : Value(physicalLocation),
@@ -2992,6 +3055,8 @@ class Document extends DataClass implements Insertable<Document> {
       parentVersionId: serializer.fromJson<String?>(json['parentVersionId']),
       estimatedCost: serializer.fromJson<double?>(json['estimatedCost']),
       currency: serializer.fromJson<String>(json['currency']),
+      costAmount: serializer.fromJson<double?>(json['costAmount']),
+      costCurrency: serializer.fromJson<String>(json['costCurrency']),
       physicalLocation: serializer.fromJson<String?>(json['physicalLocation']),
       custodyStatus: serializer.fromJson<String>(json['custodyStatus']),
       custodyHolder: serializer.fromJson<String?>(json['custodyHolder']),
@@ -3047,6 +3112,8 @@ class Document extends DataClass implements Insertable<Document> {
       'parentVersionId': serializer.toJson<String?>(parentVersionId),
       'estimatedCost': serializer.toJson<double?>(estimatedCost),
       'currency': serializer.toJson<String>(currency),
+      'costAmount': serializer.toJson<double?>(costAmount),
+      'costCurrency': serializer.toJson<String>(costCurrency),
       'physicalLocation': serializer.toJson<String?>(physicalLocation),
       'custodyStatus': serializer.toJson<String>(custodyStatus),
       'custodyHolder': serializer.toJson<String?>(custodyHolder),
@@ -3098,6 +3165,8 @@ class Document extends DataClass implements Insertable<Document> {
     Value<String?> parentVersionId = const Value.absent(),
     Value<double?> estimatedCost = const Value.absent(),
     String? currency,
+    Value<double?> costAmount = const Value.absent(),
+    String? costCurrency,
     Value<String?> physicalLocation = const Value.absent(),
     String? custodyStatus,
     Value<String?> custodyHolder = const Value.absent(),
@@ -3158,6 +3227,8 @@ class Document extends DataClass implements Insertable<Document> {
         ? estimatedCost.value
         : this.estimatedCost,
     currency: currency ?? this.currency,
+    costAmount: costAmount.present ? costAmount.value : this.costAmount,
+    costCurrency: costCurrency ?? this.costCurrency,
     physicalLocation: physicalLocation.present
         ? physicalLocation.value
         : this.physicalLocation,
@@ -3246,6 +3317,12 @@ class Document extends DataClass implements Insertable<Document> {
           ? data.estimatedCost.value
           : this.estimatedCost,
       currency: data.currency.present ? data.currency.value : this.currency,
+      costAmount: data.costAmount.present
+          ? data.costAmount.value
+          : this.costAmount,
+      costCurrency: data.costCurrency.present
+          ? data.costCurrency.value
+          : this.costCurrency,
       physicalLocation: data.physicalLocation.present
           ? data.physicalLocation.value
           : this.physicalLocation,
@@ -3335,6 +3412,8 @@ class Document extends DataClass implements Insertable<Document> {
           ..write('parentVersionId: $parentVersionId, ')
           ..write('estimatedCost: $estimatedCost, ')
           ..write('currency: $currency, ')
+          ..write('costAmount: $costAmount, ')
+          ..write('costCurrency: $costCurrency, ')
           ..write('physicalLocation: $physicalLocation, ')
           ..write('custodyStatus: $custodyStatus, ')
           ..write('custodyHolder: $custodyHolder, ')
@@ -3388,6 +3467,8 @@ class Document extends DataClass implements Insertable<Document> {
     parentVersionId,
     estimatedCost,
     currency,
+    costAmount,
+    costCurrency,
     physicalLocation,
     custodyStatus,
     custodyHolder,
@@ -3440,6 +3521,8 @@ class Document extends DataClass implements Insertable<Document> {
           other.parentVersionId == this.parentVersionId &&
           other.estimatedCost == this.estimatedCost &&
           other.currency == this.currency &&
+          other.costAmount == this.costAmount &&
+          other.costCurrency == this.costCurrency &&
           other.physicalLocation == this.physicalLocation &&
           other.custodyStatus == this.custodyStatus &&
           other.custodyHolder == this.custodyHolder &&
@@ -3490,6 +3573,8 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
   final Value<String?> parentVersionId;
   final Value<double?> estimatedCost;
   final Value<String> currency;
+  final Value<double?> costAmount;
+  final Value<String> costCurrency;
   final Value<String?> physicalLocation;
   final Value<String> custodyStatus;
   final Value<String?> custodyHolder;
@@ -3539,6 +3624,8 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     this.parentVersionId = const Value.absent(),
     this.estimatedCost = const Value.absent(),
     this.currency = const Value.absent(),
+    this.costAmount = const Value.absent(),
+    this.costCurrency = const Value.absent(),
     this.physicalLocation = const Value.absent(),
     this.custodyStatus = const Value.absent(),
     this.custodyHolder = const Value.absent(),
@@ -3589,6 +3676,8 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     this.parentVersionId = const Value.absent(),
     this.estimatedCost = const Value.absent(),
     this.currency = const Value.absent(),
+    this.costAmount = const Value.absent(),
+    this.costCurrency = const Value.absent(),
     this.physicalLocation = const Value.absent(),
     this.custodyStatus = const Value.absent(),
     this.custodyHolder = const Value.absent(),
@@ -3646,6 +3735,8 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     Expression<String>? parentVersionId,
     Expression<double>? estimatedCost,
     Expression<String>? currency,
+    Expression<double>? costAmount,
+    Expression<String>? costCurrency,
     Expression<String>? physicalLocation,
     Expression<String>? custodyStatus,
     Expression<String>? custodyHolder,
@@ -3696,6 +3787,8 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
       if (parentVersionId != null) 'parent_version_id': parentVersionId,
       if (estimatedCost != null) 'estimated_cost': estimatedCost,
       if (currency != null) 'currency': currency,
+      if (costAmount != null) 'cost_amount': costAmount,
+      if (costCurrency != null) 'cost_currency': costCurrency,
       if (physicalLocation != null) 'physical_location': physicalLocation,
       if (custodyStatus != null) 'custody_status': custodyStatus,
       if (custodyHolder != null) 'custody_holder': custodyHolder,
@@ -3748,6 +3841,8 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     Value<String?>? parentVersionId,
     Value<double?>? estimatedCost,
     Value<String>? currency,
+    Value<double?>? costAmount,
+    Value<String>? costCurrency,
     Value<String?>? physicalLocation,
     Value<String>? custodyStatus,
     Value<String?>? custodyHolder,
@@ -3798,6 +3893,8 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
       parentVersionId: parentVersionId ?? this.parentVersionId,
       estimatedCost: estimatedCost ?? this.estimatedCost,
       currency: currency ?? this.currency,
+      costAmount: costAmount ?? this.costAmount,
+      costCurrency: costCurrency ?? this.costCurrency,
       physicalLocation: physicalLocation ?? this.physicalLocation,
       custodyStatus: custodyStatus ?? this.custodyStatus,
       custodyHolder: custodyHolder ?? this.custodyHolder,
@@ -3893,6 +3990,12 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     }
     if (currency.present) {
       map['currency'] = Variable<String>(currency.value);
+    }
+    if (costAmount.present) {
+      map['cost_amount'] = Variable<double>(costAmount.value);
+    }
+    if (costCurrency.present) {
+      map['cost_currency'] = Variable<String>(costCurrency.value);
     }
     if (physicalLocation.present) {
       map['physical_location'] = Variable<String>(physicalLocation.value);
@@ -4002,6 +4105,8 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
           ..write('parentVersionId: $parentVersionId, ')
           ..write('estimatedCost: $estimatedCost, ')
           ..write('currency: $currency, ')
+          ..write('costAmount: $costAmount, ')
+          ..write('costCurrency: $costCurrency, ')
           ..write('physicalLocation: $physicalLocation, ')
           ..write('custodyStatus: $custodyStatus, ')
           ..write('custodyHolder: $custodyHolder, ')
@@ -5064,6 +5169,20 @@ class $AttachmentsTable extends Attachments
     requiredDuringInsert: false,
     defaultValue: const Constant('primary'),
   );
+  static const VerificationMeta _parentAttachmentIdMeta =
+      const VerificationMeta('parentAttachmentId');
+  @override
+  late final GeneratedColumn<String> parentAttachmentId =
+      GeneratedColumn<String>(
+        'parent_attachment_id',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'REFERENCES attachments (id) ON DELETE CASCADE',
+        ),
+      );
   static const VerificationMeta _originalFilenameMeta = const VerificationMeta(
     'originalFilename',
   );
@@ -5319,6 +5438,7 @@ class $AttachmentsTable extends Attachments
     documentId,
     actionItemId,
     role,
+    parentAttachmentId,
     originalFilename,
     mimeType,
     sizeBytes,
@@ -5380,6 +5500,15 @@ class $AttachmentsTable extends Attachments
       context.handle(
         _roleMeta,
         role.isAcceptableOrUnknown(data['role']!, _roleMeta),
+      );
+    }
+    if (data.containsKey('parent_attachment_id')) {
+      context.handle(
+        _parentAttachmentIdMeta,
+        parentAttachmentId.isAcceptableOrUnknown(
+          data['parent_attachment_id']!,
+          _parentAttachmentIdMeta,
+        ),
       );
     }
     if (data.containsKey('original_filename')) {
@@ -5584,6 +5713,10 @@ class $AttachmentsTable extends Attachments
         DriftSqlType.string,
         data['${effectivePrefix}role'],
       )!,
+      parentAttachmentId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}parent_attachment_id'],
+      ),
       originalFilename: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}original_filename'],
@@ -5686,6 +5819,7 @@ class Attachment extends DataClass implements Insertable<Attachment> {
   final String documentId;
   final String? actionItemId;
   final String role;
+  final String? parentAttachmentId;
   final String originalFilename;
   final String mimeType;
   final int sizeBytes;
@@ -5713,6 +5847,7 @@ class Attachment extends DataClass implements Insertable<Attachment> {
     required this.documentId,
     this.actionItemId,
     required this.role,
+    this.parentAttachmentId,
     required this.originalFilename,
     required this.mimeType,
     required this.sizeBytes,
@@ -5745,6 +5880,9 @@ class Attachment extends DataClass implements Insertable<Attachment> {
       map['action_item_id'] = Variable<String>(actionItemId);
     }
     map['role'] = Variable<String>(role);
+    if (!nullToAbsent || parentAttachmentId != null) {
+      map['parent_attachment_id'] = Variable<String>(parentAttachmentId);
+    }
     map['original_filename'] = Variable<String>(originalFilename);
     map['mime_type'] = Variable<String>(mimeType);
     map['size_bytes'] = Variable<int>(sizeBytes);
@@ -5790,6 +5928,9 @@ class Attachment extends DataClass implements Insertable<Attachment> {
           ? const Value.absent()
           : Value(actionItemId),
       role: Value(role),
+      parentAttachmentId: parentAttachmentId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(parentAttachmentId),
       originalFilename: Value(originalFilename),
       mimeType: Value(mimeType),
       sizeBytes: Value(sizeBytes),
@@ -5837,6 +5978,9 @@ class Attachment extends DataClass implements Insertable<Attachment> {
       documentId: serializer.fromJson<String>(json['documentId']),
       actionItemId: serializer.fromJson<String?>(json['actionItemId']),
       role: serializer.fromJson<String>(json['role']),
+      parentAttachmentId: serializer.fromJson<String?>(
+        json['parentAttachmentId'],
+      ),
       originalFilename: serializer.fromJson<String>(json['originalFilename']),
       mimeType: serializer.fromJson<String>(json['mimeType']),
       sizeBytes: serializer.fromJson<int>(json['sizeBytes']),
@@ -5869,6 +6013,7 @@ class Attachment extends DataClass implements Insertable<Attachment> {
       'documentId': serializer.toJson<String>(documentId),
       'actionItemId': serializer.toJson<String?>(actionItemId),
       'role': serializer.toJson<String>(role),
+      'parentAttachmentId': serializer.toJson<String?>(parentAttachmentId),
       'originalFilename': serializer.toJson<String>(originalFilename),
       'mimeType': serializer.toJson<String>(mimeType),
       'sizeBytes': serializer.toJson<int>(sizeBytes),
@@ -5899,6 +6044,7 @@ class Attachment extends DataClass implements Insertable<Attachment> {
     String? documentId,
     Value<String?> actionItemId = const Value.absent(),
     String? role,
+    Value<String?> parentAttachmentId = const Value.absent(),
     String? originalFilename,
     String? mimeType,
     int? sizeBytes,
@@ -5926,6 +6072,9 @@ class Attachment extends DataClass implements Insertable<Attachment> {
     documentId: documentId ?? this.documentId,
     actionItemId: actionItemId.present ? actionItemId.value : this.actionItemId,
     role: role ?? this.role,
+    parentAttachmentId: parentAttachmentId.present
+        ? parentAttachmentId.value
+        : this.parentAttachmentId,
     originalFilename: originalFilename ?? this.originalFilename,
     mimeType: mimeType ?? this.mimeType,
     sizeBytes: sizeBytes ?? this.sizeBytes,
@@ -5967,6 +6116,9 @@ class Attachment extends DataClass implements Insertable<Attachment> {
           ? data.actionItemId.value
           : this.actionItemId,
       role: data.role.present ? data.role.value : this.role,
+      parentAttachmentId: data.parentAttachmentId.present
+          ? data.parentAttachmentId.value
+          : this.parentAttachmentId,
       originalFilename: data.originalFilename.present
           ? data.originalFilename.value
           : this.originalFilename,
@@ -6021,6 +6173,7 @@ class Attachment extends DataClass implements Insertable<Attachment> {
           ..write('documentId: $documentId, ')
           ..write('actionItemId: $actionItemId, ')
           ..write('role: $role, ')
+          ..write('parentAttachmentId: $parentAttachmentId, ')
           ..write('originalFilename: $originalFilename, ')
           ..write('mimeType: $mimeType, ')
           ..write('sizeBytes: $sizeBytes, ')
@@ -6053,6 +6206,7 @@ class Attachment extends DataClass implements Insertable<Attachment> {
     documentId,
     actionItemId,
     role,
+    parentAttachmentId,
     originalFilename,
     mimeType,
     sizeBytes,
@@ -6084,6 +6238,7 @@ class Attachment extends DataClass implements Insertable<Attachment> {
           other.documentId == this.documentId &&
           other.actionItemId == this.actionItemId &&
           other.role == this.role &&
+          other.parentAttachmentId == this.parentAttachmentId &&
           other.originalFilename == this.originalFilename &&
           other.mimeType == this.mimeType &&
           other.sizeBytes == this.sizeBytes &&
@@ -6113,6 +6268,7 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
   final Value<String> documentId;
   final Value<String?> actionItemId;
   final Value<String> role;
+  final Value<String?> parentAttachmentId;
   final Value<String> originalFilename;
   final Value<String> mimeType;
   final Value<int> sizeBytes;
@@ -6141,6 +6297,7 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
     this.documentId = const Value.absent(),
     this.actionItemId = const Value.absent(),
     this.role = const Value.absent(),
+    this.parentAttachmentId = const Value.absent(),
     this.originalFilename = const Value.absent(),
     this.mimeType = const Value.absent(),
     this.sizeBytes = const Value.absent(),
@@ -6170,6 +6327,7 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
     required String documentId,
     this.actionItemId = const Value.absent(),
     this.role = const Value.absent(),
+    this.parentAttachmentId = const Value.absent(),
     required String originalFilename,
     required String mimeType,
     required int sizeBytes,
@@ -6209,6 +6367,7 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
     Expression<String>? documentId,
     Expression<String>? actionItemId,
     Expression<String>? role,
+    Expression<String>? parentAttachmentId,
     Expression<String>? originalFilename,
     Expression<String>? mimeType,
     Expression<int>? sizeBytes,
@@ -6238,6 +6397,8 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
       if (documentId != null) 'document_id': documentId,
       if (actionItemId != null) 'action_item_id': actionItemId,
       if (role != null) 'role': role,
+      if (parentAttachmentId != null)
+        'parent_attachment_id': parentAttachmentId,
       if (originalFilename != null) 'original_filename': originalFilename,
       if (mimeType != null) 'mime_type': mimeType,
       if (sizeBytes != null) 'size_bytes': sizeBytes,
@@ -6269,6 +6430,7 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
     Value<String>? documentId,
     Value<String?>? actionItemId,
     Value<String>? role,
+    Value<String?>? parentAttachmentId,
     Value<String>? originalFilename,
     Value<String>? mimeType,
     Value<int>? sizeBytes,
@@ -6298,6 +6460,7 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
       documentId: documentId ?? this.documentId,
       actionItemId: actionItemId ?? this.actionItemId,
       role: role ?? this.role,
+      parentAttachmentId: parentAttachmentId ?? this.parentAttachmentId,
       originalFilename: originalFilename ?? this.originalFilename,
       mimeType: mimeType ?? this.mimeType,
       sizeBytes: sizeBytes ?? this.sizeBytes,
@@ -6338,6 +6501,9 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
     }
     if (role.present) {
       map['role'] = Variable<String>(role.value);
+    }
+    if (parentAttachmentId.present) {
+      map['parent_attachment_id'] = Variable<String>(parentAttachmentId.value);
     }
     if (originalFilename.present) {
       map['original_filename'] = Variable<String>(originalFilename.value);
@@ -6418,6 +6584,7 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
           ..write('documentId: $documentId, ')
           ..write('actionItemId: $actionItemId, ')
           ..write('role: $role, ')
+          ..write('parentAttachmentId: $parentAttachmentId, ')
           ..write('originalFilename: $originalFilename, ')
           ..write('mimeType: $mimeType, ')
           ..write('sizeBytes: $sizeBytes, ')
@@ -10278,6 +10445,17 @@ class $PairedDevicesTable extends PairedDevices
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _macAddressMeta = const VerificationMeta(
+    'macAddress',
+  );
+  @override
+  late final GeneratedColumn<String> macAddress = GeneratedColumn<String>(
+    'mac_address',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _lastPulledHlcMeta = const VerificationMeta(
     'lastPulledHlc',
   );
@@ -10388,6 +10566,7 @@ class $PairedDevicesTable extends PairedDevices
     certFingerprintSha256,
     lastKnownIp,
     lastKnownPort,
+    macAddress,
     lastPulledHlc,
     lastPushedHlc,
     lastSyncAt,
@@ -10461,6 +10640,12 @@ class $PairedDevicesTable extends PairedDevices
           data['last_known_port']!,
           _lastKnownPortMeta,
         ),
+      );
+    }
+    if (data.containsKey('mac_address')) {
+      context.handle(
+        _macAddressMeta,
+        macAddress.isAcceptableOrUnknown(data['mac_address']!, _macAddressMeta),
       );
     }
     if (data.containsKey('last_pulled_hlc')) {
@@ -10564,6 +10749,10 @@ class $PairedDevicesTable extends PairedDevices
         DriftSqlType.int,
         data['${effectivePrefix}last_known_port'],
       ),
+      macAddress: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}mac_address'],
+      ),
       lastPulledHlc: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}last_pulled_hlc'],
@@ -10616,6 +10805,7 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
   final String certFingerprintSha256;
   final String? lastKnownIp;
   final int? lastKnownPort;
+  final String? macAddress;
   final String? lastPulledHlc;
   final String? lastPushedHlc;
   final int? lastSyncAt;
@@ -10632,6 +10822,7 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
     required this.certFingerprintSha256,
     this.lastKnownIp,
     this.lastKnownPort,
+    this.macAddress,
     this.lastPulledHlc,
     this.lastPushedHlc,
     this.lastSyncAt,
@@ -10654,6 +10845,9 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
     }
     if (!nullToAbsent || lastKnownPort != null) {
       map['last_known_port'] = Variable<int>(lastKnownPort);
+    }
+    if (!nullToAbsent || macAddress != null) {
+      map['mac_address'] = Variable<String>(macAddress);
     }
     if (!nullToAbsent || lastPulledHlc != null) {
       map['last_pulled_hlc'] = Variable<String>(lastPulledHlc);
@@ -10687,6 +10881,9 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
       lastKnownPort: lastKnownPort == null && nullToAbsent
           ? const Value.absent()
           : Value(lastKnownPort),
+      macAddress: macAddress == null && nullToAbsent
+          ? const Value.absent()
+          : Value(macAddress),
       lastPulledHlc: lastPulledHlc == null && nullToAbsent
           ? const Value.absent()
           : Value(lastPulledHlc),
@@ -10721,6 +10918,7 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
       ),
       lastKnownIp: serializer.fromJson<String?>(json['lastKnownIp']),
       lastKnownPort: serializer.fromJson<int?>(json['lastKnownPort']),
+      macAddress: serializer.fromJson<String?>(json['macAddress']),
       lastPulledHlc: serializer.fromJson<String?>(json['lastPulledHlc']),
       lastPushedHlc: serializer.fromJson<String?>(json['lastPushedHlc']),
       lastSyncAt: serializer.fromJson<int?>(json['lastSyncAt']),
@@ -10744,6 +10942,7 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
       'certFingerprintSha256': serializer.toJson<String>(certFingerprintSha256),
       'lastKnownIp': serializer.toJson<String?>(lastKnownIp),
       'lastKnownPort': serializer.toJson<int?>(lastKnownPort),
+      'macAddress': serializer.toJson<String?>(macAddress),
       'lastPulledHlc': serializer.toJson<String?>(lastPulledHlc),
       'lastPushedHlc': serializer.toJson<String?>(lastPushedHlc),
       'lastSyncAt': serializer.toJson<int?>(lastSyncAt),
@@ -10763,6 +10962,7 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
     String? certFingerprintSha256,
     Value<String?> lastKnownIp = const Value.absent(),
     Value<int?> lastKnownPort = const Value.absent(),
+    Value<String?> macAddress = const Value.absent(),
     Value<String?> lastPulledHlc = const Value.absent(),
     Value<String?> lastPushedHlc = const Value.absent(),
     Value<int?> lastSyncAt = const Value.absent(),
@@ -10781,6 +10981,7 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
     lastKnownPort: lastKnownPort.present
         ? lastKnownPort.value
         : this.lastKnownPort,
+    macAddress: macAddress.present ? macAddress.value : this.macAddress,
     lastPulledHlc: lastPulledHlc.present
         ? lastPulledHlc.value
         : this.lastPulledHlc,
@@ -10811,6 +11012,9 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
       lastKnownPort: data.lastKnownPort.present
           ? data.lastKnownPort.value
           : this.lastKnownPort,
+      macAddress: data.macAddress.present
+          ? data.macAddress.value
+          : this.macAddress,
       lastPulledHlc: data.lastPulledHlc.present
           ? data.lastPulledHlc.value
           : this.lastPulledHlc,
@@ -10842,6 +11046,7 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
           ..write('certFingerprintSha256: $certFingerprintSha256, ')
           ..write('lastKnownIp: $lastKnownIp, ')
           ..write('lastKnownPort: $lastKnownPort, ')
+          ..write('macAddress: $macAddress, ')
           ..write('lastPulledHlc: $lastPulledHlc, ')
           ..write('lastPushedHlc: $lastPushedHlc, ')
           ..write('lastSyncAt: $lastSyncAt, ')
@@ -10863,6 +11068,7 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
     certFingerprintSha256,
     lastKnownIp,
     lastKnownPort,
+    macAddress,
     lastPulledHlc,
     lastPushedHlc,
     lastSyncAt,
@@ -10883,6 +11089,7 @@ class PairedDevice extends DataClass implements Insertable<PairedDevice> {
           other.certFingerprintSha256 == this.certFingerprintSha256 &&
           other.lastKnownIp == this.lastKnownIp &&
           other.lastKnownPort == this.lastKnownPort &&
+          other.macAddress == this.macAddress &&
           other.lastPulledHlc == this.lastPulledHlc &&
           other.lastPushedHlc == this.lastPushedHlc &&
           other.lastSyncAt == this.lastSyncAt &&
@@ -10901,6 +11108,7 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
   final Value<String> certFingerprintSha256;
   final Value<String?> lastKnownIp;
   final Value<int?> lastKnownPort;
+  final Value<String?> macAddress;
   final Value<String?> lastPulledHlc;
   final Value<String?> lastPushedHlc;
   final Value<int?> lastSyncAt;
@@ -10918,6 +11126,7 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
     this.certFingerprintSha256 = const Value.absent(),
     this.lastKnownIp = const Value.absent(),
     this.lastKnownPort = const Value.absent(),
+    this.macAddress = const Value.absent(),
     this.lastPulledHlc = const Value.absent(),
     this.lastPushedHlc = const Value.absent(),
     this.lastSyncAt = const Value.absent(),
@@ -10936,6 +11145,7 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
     required String certFingerprintSha256,
     this.lastKnownIp = const Value.absent(),
     this.lastKnownPort = const Value.absent(),
+    this.macAddress = const Value.absent(),
     this.lastPulledHlc = const Value.absent(),
     this.lastPushedHlc = const Value.absent(),
     this.lastSyncAt = const Value.absent(),
@@ -10958,6 +11168,7 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
     Expression<String>? certFingerprintSha256,
     Expression<String>? lastKnownIp,
     Expression<int>? lastKnownPort,
+    Expression<String>? macAddress,
     Expression<String>? lastPulledHlc,
     Expression<String>? lastPushedHlc,
     Expression<int>? lastSyncAt,
@@ -10977,6 +11188,7 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
         'cert_fingerprint_sha256': certFingerprintSha256,
       if (lastKnownIp != null) 'last_known_ip': lastKnownIp,
       if (lastKnownPort != null) 'last_known_port': lastKnownPort,
+      if (macAddress != null) 'mac_address': macAddress,
       if (lastPulledHlc != null) 'last_pulled_hlc': lastPulledHlc,
       if (lastPushedHlc != null) 'last_pushed_hlc': lastPushedHlc,
       if (lastSyncAt != null) 'last_sync_at': lastSyncAt,
@@ -10998,6 +11210,7 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
     Value<String>? certFingerprintSha256,
     Value<String?>? lastKnownIp,
     Value<int?>? lastKnownPort,
+    Value<String?>? macAddress,
     Value<String?>? lastPulledHlc,
     Value<String?>? lastPushedHlc,
     Value<int?>? lastSyncAt,
@@ -11017,6 +11230,7 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
           certFingerprintSha256 ?? this.certFingerprintSha256,
       lastKnownIp: lastKnownIp ?? this.lastKnownIp,
       lastKnownPort: lastKnownPort ?? this.lastKnownPort,
+      macAddress: macAddress ?? this.macAddress,
       lastPulledHlc: lastPulledHlc ?? this.lastPulledHlc,
       lastPushedHlc: lastPushedHlc ?? this.lastPushedHlc,
       lastSyncAt: lastSyncAt ?? this.lastSyncAt,
@@ -11053,6 +11267,9 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
     }
     if (lastKnownPort.present) {
       map['last_known_port'] = Variable<int>(lastKnownPort.value);
+    }
+    if (macAddress.present) {
+      map['mac_address'] = Variable<String>(macAddress.value);
     }
     if (lastPulledHlc.present) {
       map['last_pulled_hlc'] = Variable<String>(lastPulledHlc.value);
@@ -11098,6 +11315,7 @@ class PairedDevicesCompanion extends UpdateCompanion<PairedDevice> {
           ..write('certFingerprintSha256: $certFingerprintSha256, ')
           ..write('lastKnownIp: $lastKnownIp, ')
           ..write('lastKnownPort: $lastKnownPort, ')
+          ..write('macAddress: $macAddress, ')
           ..write('lastPulledHlc: $lastPulledHlc, ')
           ..write('lastPushedHlc: $lastPushedHlc, ')
           ..write('lastSyncAt: $lastSyncAt, ')
@@ -15310,6 +15528,415 @@ class RoutingBatchesCompanion extends UpdateCompanion<RoutingBatch> {
   }
 }
 
+class $WebSessionsTable extends WebSessions
+    with TableInfo<$WebSessionsTable, WebSession> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $WebSessionsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastSeenAtMeta = const VerificationMeta(
+    'lastSeenAt',
+  );
+  @override
+  late final GeneratedColumn<int> lastSeenAt = GeneratedColumn<int>(
+    'last_seen_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _clientIpMeta = const VerificationMeta(
+    'clientIp',
+  );
+  @override
+  late final GeneratedColumn<String> clientIp = GeneratedColumn<String>(
+    'client_ip',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _userAgentMeta = const VerificationMeta(
+    'userAgent',
+  );
+  @override
+  late final GeneratedColumn<String> userAgent = GeneratedColumn<String>(
+    'user_agent',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _isRevokedMeta = const VerificationMeta(
+    'isRevoked',
+  );
+  @override
+  late final GeneratedColumn<int> isRevoked = GeneratedColumn<int>(
+    'is_revoked',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    createdAt,
+    lastSeenAt,
+    clientIp,
+    userAgent,
+    isRevoked,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'web_sessions';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<WebSession> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('last_seen_at')) {
+      context.handle(
+        _lastSeenAtMeta,
+        lastSeenAt.isAcceptableOrUnknown(
+          data['last_seen_at']!,
+          _lastSeenAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_lastSeenAtMeta);
+    }
+    if (data.containsKey('client_ip')) {
+      context.handle(
+        _clientIpMeta,
+        clientIp.isAcceptableOrUnknown(data['client_ip']!, _clientIpMeta),
+      );
+    }
+    if (data.containsKey('user_agent')) {
+      context.handle(
+        _userAgentMeta,
+        userAgent.isAcceptableOrUnknown(data['user_agent']!, _userAgentMeta),
+      );
+    }
+    if (data.containsKey('is_revoked')) {
+      context.handle(
+        _isRevokedMeta,
+        isRevoked.isAcceptableOrUnknown(data['is_revoked']!, _isRevokedMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  WebSession map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return WebSession(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+      lastSeenAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_seen_at'],
+      )!,
+      clientIp: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}client_ip'],
+      )!,
+      userAgent: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_agent'],
+      )!,
+      isRevoked: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_revoked'],
+      )!,
+    );
+  }
+
+  @override
+  $WebSessionsTable createAlias(String alias) {
+    return $WebSessionsTable(attachedDatabase, alias);
+  }
+}
+
+class WebSession extends DataClass implements Insertable<WebSession> {
+  final String id;
+  final int createdAt;
+  final int lastSeenAt;
+  final String clientIp;
+  final String userAgent;
+  final int isRevoked;
+  const WebSession({
+    required this.id,
+    required this.createdAt,
+    required this.lastSeenAt,
+    required this.clientIp,
+    required this.userAgent,
+    required this.isRevoked,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['created_at'] = Variable<int>(createdAt);
+    map['last_seen_at'] = Variable<int>(lastSeenAt);
+    map['client_ip'] = Variable<String>(clientIp);
+    map['user_agent'] = Variable<String>(userAgent);
+    map['is_revoked'] = Variable<int>(isRevoked);
+    return map;
+  }
+
+  WebSessionsCompanion toCompanion(bool nullToAbsent) {
+    return WebSessionsCompanion(
+      id: Value(id),
+      createdAt: Value(createdAt),
+      lastSeenAt: Value(lastSeenAt),
+      clientIp: Value(clientIp),
+      userAgent: Value(userAgent),
+      isRevoked: Value(isRevoked),
+    );
+  }
+
+  factory WebSession.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return WebSession(
+      id: serializer.fromJson<String>(json['id']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+      lastSeenAt: serializer.fromJson<int>(json['lastSeenAt']),
+      clientIp: serializer.fromJson<String>(json['clientIp']),
+      userAgent: serializer.fromJson<String>(json['userAgent']),
+      isRevoked: serializer.fromJson<int>(json['isRevoked']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'createdAt': serializer.toJson<int>(createdAt),
+      'lastSeenAt': serializer.toJson<int>(lastSeenAt),
+      'clientIp': serializer.toJson<String>(clientIp),
+      'userAgent': serializer.toJson<String>(userAgent),
+      'isRevoked': serializer.toJson<int>(isRevoked),
+    };
+  }
+
+  WebSession copyWith({
+    String? id,
+    int? createdAt,
+    int? lastSeenAt,
+    String? clientIp,
+    String? userAgent,
+    int? isRevoked,
+  }) => WebSession(
+    id: id ?? this.id,
+    createdAt: createdAt ?? this.createdAt,
+    lastSeenAt: lastSeenAt ?? this.lastSeenAt,
+    clientIp: clientIp ?? this.clientIp,
+    userAgent: userAgent ?? this.userAgent,
+    isRevoked: isRevoked ?? this.isRevoked,
+  );
+  WebSession copyWithCompanion(WebSessionsCompanion data) {
+    return WebSession(
+      id: data.id.present ? data.id.value : this.id,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      lastSeenAt: data.lastSeenAt.present
+          ? data.lastSeenAt.value
+          : this.lastSeenAt,
+      clientIp: data.clientIp.present ? data.clientIp.value : this.clientIp,
+      userAgent: data.userAgent.present ? data.userAgent.value : this.userAgent,
+      isRevoked: data.isRevoked.present ? data.isRevoked.value : this.isRevoked,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('WebSession(')
+          ..write('id: $id, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('lastSeenAt: $lastSeenAt, ')
+          ..write('clientIp: $clientIp, ')
+          ..write('userAgent: $userAgent, ')
+          ..write('isRevoked: $isRevoked')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, createdAt, lastSeenAt, clientIp, userAgent, isRevoked);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is WebSession &&
+          other.id == this.id &&
+          other.createdAt == this.createdAt &&
+          other.lastSeenAt == this.lastSeenAt &&
+          other.clientIp == this.clientIp &&
+          other.userAgent == this.userAgent &&
+          other.isRevoked == this.isRevoked);
+}
+
+class WebSessionsCompanion extends UpdateCompanion<WebSession> {
+  final Value<String> id;
+  final Value<int> createdAt;
+  final Value<int> lastSeenAt;
+  final Value<String> clientIp;
+  final Value<String> userAgent;
+  final Value<int> isRevoked;
+  final Value<int> rowid;
+  const WebSessionsCompanion({
+    this.id = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.lastSeenAt = const Value.absent(),
+    this.clientIp = const Value.absent(),
+    this.userAgent = const Value.absent(),
+    this.isRevoked = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  WebSessionsCompanion.insert({
+    required String id,
+    required int createdAt,
+    required int lastSeenAt,
+    this.clientIp = const Value.absent(),
+    this.userAgent = const Value.absent(),
+    this.isRevoked = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       createdAt = Value(createdAt),
+       lastSeenAt = Value(lastSeenAt);
+  static Insertable<WebSession> custom({
+    Expression<String>? id,
+    Expression<int>? createdAt,
+    Expression<int>? lastSeenAt,
+    Expression<String>? clientIp,
+    Expression<String>? userAgent,
+    Expression<int>? isRevoked,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (createdAt != null) 'created_at': createdAt,
+      if (lastSeenAt != null) 'last_seen_at': lastSeenAt,
+      if (clientIp != null) 'client_ip': clientIp,
+      if (userAgent != null) 'user_agent': userAgent,
+      if (isRevoked != null) 'is_revoked': isRevoked,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  WebSessionsCompanion copyWith({
+    Value<String>? id,
+    Value<int>? createdAt,
+    Value<int>? lastSeenAt,
+    Value<String>? clientIp,
+    Value<String>? userAgent,
+    Value<int>? isRevoked,
+    Value<int>? rowid,
+  }) {
+    return WebSessionsCompanion(
+      id: id ?? this.id,
+      createdAt: createdAt ?? this.createdAt,
+      lastSeenAt: lastSeenAt ?? this.lastSeenAt,
+      clientIp: clientIp ?? this.clientIp,
+      userAgent: userAgent ?? this.userAgent,
+      isRevoked: isRevoked ?? this.isRevoked,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (lastSeenAt.present) {
+      map['last_seen_at'] = Variable<int>(lastSeenAt.value);
+    }
+    if (clientIp.present) {
+      map['client_ip'] = Variable<String>(clientIp.value);
+    }
+    if (userAgent.present) {
+      map['user_agent'] = Variable<String>(userAgent.value);
+    }
+    if (isRevoked.present) {
+      map['is_revoked'] = Variable<int>(isRevoked.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('WebSessionsCompanion(')
+          ..write('id: $id, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('lastSeenAt: $lastSeenAt, ')
+          ..write('clientIp: $clientIp, ')
+          ..write('userAgent: $userAgent, ')
+          ..write('isRevoked: $isRevoked, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -15335,6 +15962,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $FolderClassifierTermsTable folderClassifierTerms =
       $FolderClassifierTermsTable(this);
   late final $RoutingBatchesTable routingBatches = $RoutingBatchesTable(this);
+  late final $WebSessionsTable webSessions = $WebSessionsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -15360,9 +15988,17 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     routingRules,
     folderClassifierTerms,
     routingBatches,
+    webSessions,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'attachments',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('attachments', kind: UpdateKind.delete)],
+    ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
         'archive_folders',
@@ -17075,6 +17711,8 @@ typedef $$DocumentsTableCreateCompanionBuilder = DocumentsCompanion Function({
   Value<String?> parentVersionId,
   Value<double?> estimatedCost,
   Value<String> currency,
+  Value<double?> costAmount,
+  Value<String> costCurrency,
   Value<String?> physicalLocation,
   Value<String> custodyStatus,
   Value<String?> custodyHolder,
@@ -17125,6 +17763,8 @@ typedef $$DocumentsTableUpdateCompanionBuilder = DocumentsCompanion Function({
   Value<String?> parentVersionId,
   Value<double?> estimatedCost,
   Value<String> currency,
+  Value<double?> costAmount,
+  Value<String> costCurrency,
   Value<String?> physicalLocation,
   Value<String> custodyStatus,
   Value<String?> custodyHolder,
@@ -17399,6 +18039,16 @@ class $$DocumentsTableFilterComposer
 
   ColumnFilters<String> get currency => $composableBuilder(
     column: $table.currency,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get costAmount => $composableBuilder(
+    column: $table.costAmount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get costCurrency => $composableBuilder(
+    column: $table.costCurrency,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -17808,6 +18458,16 @@ class $$DocumentsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<double> get costAmount => $composableBuilder(
+    column: $table.costAmount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get costCurrency => $composableBuilder(
+    column: $table.costCurrency,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get physicalLocation => $composableBuilder(
     column: $table.physicalLocation,
     builder: (column) => ColumnOrderings(column),
@@ -18068,6 +18728,16 @@ class $$DocumentsTableAnnotationComposer
 
   GeneratedColumn<String> get currency =>
       $composableBuilder(column: $table.currency, builder: (column) => column);
+
+  GeneratedColumn<double> get costAmount => $composableBuilder(
+    column: $table.costAmount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get costCurrency => $composableBuilder(
+    column: $table.costCurrency,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get physicalLocation => $composableBuilder(
     column: $table.physicalLocation,
@@ -18410,6 +19080,8 @@ class $$DocumentsTableTableManager
                 Value<String?> parentVersionId = const Value.absent(),
                 Value<double?> estimatedCost = const Value.absent(),
                 Value<String> currency = const Value.absent(),
+                Value<double?> costAmount = const Value.absent(),
+                Value<String> costCurrency = const Value.absent(),
                 Value<String?> physicalLocation = const Value.absent(),
                 Value<String> custodyStatus = const Value.absent(),
                 Value<String?> custodyHolder = const Value.absent(),
@@ -18459,6 +19131,8 @@ class $$DocumentsTableTableManager
                 parentVersionId: parentVersionId,
                 estimatedCost: estimatedCost,
                 currency: currency,
+                costAmount: costAmount,
+                costCurrency: costCurrency,
                 physicalLocation: physicalLocation,
                 custodyStatus: custodyStatus,
                 custodyHolder: custodyHolder,
@@ -18510,6 +19184,8 @@ class $$DocumentsTableTableManager
                 Value<String?> parentVersionId = const Value.absent(),
                 Value<double?> estimatedCost = const Value.absent(),
                 Value<String> currency = const Value.absent(),
+                Value<double?> costAmount = const Value.absent(),
+                Value<String> costCurrency = const Value.absent(),
                 Value<String?> physicalLocation = const Value.absent(),
                 Value<String> custodyStatus = const Value.absent(),
                 Value<String?> custodyHolder = const Value.absent(),
@@ -18559,6 +19235,8 @@ class $$DocumentsTableTableManager
                 parentVersionId: parentVersionId,
                 estimatedCost: estimatedCost,
                 currency: currency,
+                costAmount: costAmount,
+                costCurrency: costCurrency,
                 physicalLocation: physicalLocation,
                 custodyStatus: custodyStatus,
                 custodyHolder: custodyHolder,
@@ -19442,6 +20120,7 @@ typedef $$AttachmentsTableCreateCompanionBuilder =
       required String documentId,
       Value<String?> actionItemId,
       Value<String> role,
+      Value<String?> parentAttachmentId,
       required String originalFilename,
       required String mimeType,
       required int sizeBytes,
@@ -19472,6 +20151,7 @@ typedef $$AttachmentsTableUpdateCompanionBuilder =
       Value<String> documentId,
       Value<String?> actionItemId,
       Value<String> role,
+      Value<String?> parentAttachmentId,
       Value<String> originalFilename,
       Value<String> mimeType,
       Value<int> sizeBytes,
@@ -19530,6 +20210,24 @@ final class $$AttachmentsTableReferences
       $_db.actionItems,
     ).filter((f) => f.id.sqlEquals($_column));
     final item = $_typedResult.readTableOrNull(_actionItemIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $AttachmentsTable _parentAttachmentIdTable(_$AppDatabase db) => db
+      .attachments
+      .createAlias('attachments__parent_attachment_id__attachments__id');
+
+  $$AttachmentsTableProcessedTableManager? get parentAttachmentId {
+    final $_column = $_itemColumn<String>('parent_attachment_id');
+    if ($_column == null) return null;
+    final manager = $$AttachmentsTableTableManager(
+      $_db,
+      $_db.attachments,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_parentAttachmentIdTable($_db));
     if (item == null) return manager;
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: [item]),
@@ -19703,6 +20401,29 @@ class $$AttachmentsTableFilterComposer
           }) => $$ActionItemsTableFilterComposer(
             $db: $db,
             $table: $db.actionItems,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$AttachmentsTableFilterComposer get parentAttachmentId {
+    final $$AttachmentsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.parentAttachmentId,
+      referencedTable: $db.attachments,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AttachmentsTableFilterComposer(
+            $db: $db,
+            $table: $db.attachments,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -19887,6 +20608,29 @@ class $$AttachmentsTableOrderingComposer
     );
     return composer;
   }
+
+  $$AttachmentsTableOrderingComposer get parentAttachmentId {
+    final $$AttachmentsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.parentAttachmentId,
+      referencedTable: $db.attachments,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AttachmentsTableOrderingComposer(
+            $db: $db,
+            $table: $db.attachments,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 }
 
 class $$AttachmentsTableAnnotationComposer
@@ -20037,6 +20781,29 @@ class $$AttachmentsTableAnnotationComposer
     );
     return composer;
   }
+
+  $$AttachmentsTableAnnotationComposer get parentAttachmentId {
+    final $$AttachmentsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.parentAttachmentId,
+      referencedTable: $db.attachments,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AttachmentsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.attachments,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 }
 
 class $$AttachmentsTableTableManager
@@ -20052,7 +20819,11 @@ class $$AttachmentsTableTableManager
           $$AttachmentsTableUpdateCompanionBuilder,
           (Attachment, $$AttachmentsTableReferences),
           Attachment,
-          PrefetchHooks Function({bool documentId, bool actionItemId})
+          PrefetchHooks Function({
+            bool documentId,
+            bool actionItemId,
+            bool parentAttachmentId,
+          })
         > {
   $$AttachmentsTableTableManager(_$AppDatabase db, $AttachmentsTable table)
     : super(
@@ -20071,6 +20842,7 @@ class $$AttachmentsTableTableManager
                 Value<String> documentId = const Value.absent(),
                 Value<String?> actionItemId = const Value.absent(),
                 Value<String> role = const Value.absent(),
+                Value<String?> parentAttachmentId = const Value.absent(),
                 Value<String> originalFilename = const Value.absent(),
                 Value<String> mimeType = const Value.absent(),
                 Value<int> sizeBytes = const Value.absent(),
@@ -20099,6 +20871,7 @@ class $$AttachmentsTableTableManager
                 documentId: documentId,
                 actionItemId: actionItemId,
                 role: role,
+                parentAttachmentId: parentAttachmentId,
                 originalFilename: originalFilename,
                 mimeType: mimeType,
                 sizeBytes: sizeBytes,
@@ -20129,6 +20902,7 @@ class $$AttachmentsTableTableManager
                 required String documentId,
                 Value<String?> actionItemId = const Value.absent(),
                 Value<String> role = const Value.absent(),
+                Value<String?> parentAttachmentId = const Value.absent(),
                 required String originalFilename,
                 required String mimeType,
                 required int sizeBytes,
@@ -20157,6 +20931,7 @@ class $$AttachmentsTableTableManager
                 documentId: documentId,
                 actionItemId: actionItemId,
                 role: role,
+                parentAttachmentId: parentAttachmentId,
                 originalFilename: originalFilename,
                 mimeType: mimeType,
                 sizeBytes: sizeBytes,
@@ -20189,56 +20964,72 @@ class $$AttachmentsTableTableManager
                 ),
               )
               .toList(),
-          prefetchHooksCallback: ({documentId = false, actionItemId = false}) {
-            return PrefetchHooks(
-              db: db,
-              explicitlyWatchedTables: [],
-              addJoins:
-                  <
-                    T extends TableManagerState<
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic
-                    >
-                  >(state) {
-                    if (documentId) {
-                      state = state.withJoin(
-                        currentTable: table,
-                        currentColumn: table.documentId,
-                        referencedTable: $$AttachmentsTableReferences
-                            ._documentIdTable(db),
-                        referencedColumn: $$AttachmentsTableReferences
-                            ._documentIdTable(db)
-                            .id,
-                      ) as T;
-                    }
-                    if (actionItemId) {
-                      state = state.withJoin(
-                        currentTable: table,
-                        currentColumn: table.actionItemId,
-                        referencedTable: $$AttachmentsTableReferences
-                            ._actionItemIdTable(db),
-                        referencedColumn: $$AttachmentsTableReferences
-                            ._actionItemIdTable(db)
-                            .id,
-                      ) as T;
-                    }
+          prefetchHooksCallback:
+              ({
+                documentId = false,
+                actionItemId = false,
+                parentAttachmentId = false,
+              }) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (documentId) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.documentId,
+                            referencedTable: $$AttachmentsTableReferences
+                                ._documentIdTable(db),
+                            referencedColumn: $$AttachmentsTableReferences
+                                ._documentIdTable(db)
+                                .id,
+                          ) as T;
+                        }
+                        if (actionItemId) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.actionItemId,
+                            referencedTable: $$AttachmentsTableReferences
+                                ._actionItemIdTable(db),
+                            referencedColumn: $$AttachmentsTableReferences
+                                ._actionItemIdTable(db)
+                                .id,
+                          ) as T;
+                        }
+                        if (parentAttachmentId) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.parentAttachmentId,
+                            referencedTable: $$AttachmentsTableReferences
+                                ._parentAttachmentIdTable(db),
+                            referencedColumn: $$AttachmentsTableReferences
+                                ._parentAttachmentIdTable(db)
+                                .id,
+                          ) as T;
+                        }
 
-                    return state;
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [];
                   },
-              getPrefetchedDataCallback: (items) async {
-                return [];
+                );
               },
-            );
-          },
         ),
       );
 }
@@ -20255,7 +21046,11 @@ typedef $$AttachmentsTableProcessedTableManager =
       $$AttachmentsTableUpdateCompanionBuilder,
       (Attachment, $$AttachmentsTableReferences),
       Attachment,
-      PrefetchHooks Function({bool documentId, bool actionItemId})
+      PrefetchHooks Function({
+        bool documentId,
+        bool actionItemId,
+        bool parentAttachmentId,
+      })
     >;
 typedef $$TagsTableCreateCompanionBuilder = TagsCompanion Function({
   required String id,
@@ -23186,6 +23981,7 @@ typedef $$PairedDevicesTableCreateCompanionBuilder =
       required String certFingerprintSha256,
       Value<String?> lastKnownIp,
       Value<int?> lastKnownPort,
+      Value<String?> macAddress,
       Value<String?> lastPulledHlc,
       Value<String?> lastPushedHlc,
       Value<int?> lastSyncAt,
@@ -23205,6 +24001,7 @@ typedef $$PairedDevicesTableUpdateCompanionBuilder =
       Value<String> certFingerprintSha256,
       Value<String?> lastKnownIp,
       Value<int?> lastKnownPort,
+      Value<String?> macAddress,
       Value<String?> lastPulledHlc,
       Value<String?> lastPushedHlc,
       Value<int?> lastSyncAt,
@@ -23253,6 +24050,11 @@ class $$PairedDevicesTableFilterComposer
 
   ColumnFilters<int> get lastKnownPort => $composableBuilder(
     column: $table.lastKnownPort,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get macAddress => $composableBuilder(
+    column: $table.macAddress,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -23341,6 +24143,11 @@ class $$PairedDevicesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get macAddress => $composableBuilder(
+    column: $table.macAddress,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get lastPulledHlc => $composableBuilder(
     column: $table.lastPulledHlc,
     builder: (column) => ColumnOrderings(column),
@@ -23422,6 +24229,11 @@ class $$PairedDevicesTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get macAddress => $composableBuilder(
+    column: $table.macAddress,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get lastPulledHlc => $composableBuilder(
     column: $table.lastPulledHlc,
     builder: (column) => column,
@@ -23497,6 +24309,7 @@ class $$PairedDevicesTableTableManager
                 Value<String> certFingerprintSha256 = const Value.absent(),
                 Value<String?> lastKnownIp = const Value.absent(),
                 Value<int?> lastKnownPort = const Value.absent(),
+                Value<String?> macAddress = const Value.absent(),
                 Value<String?> lastPulledHlc = const Value.absent(),
                 Value<String?> lastPushedHlc = const Value.absent(),
                 Value<int?> lastSyncAt = const Value.absent(),
@@ -23514,6 +24327,7 @@ class $$PairedDevicesTableTableManager
                 certFingerprintSha256: certFingerprintSha256,
                 lastKnownIp: lastKnownIp,
                 lastKnownPort: lastKnownPort,
+                macAddress: macAddress,
                 lastPulledHlc: lastPulledHlc,
                 lastPushedHlc: lastPushedHlc,
                 lastSyncAt: lastSyncAt,
@@ -23533,6 +24347,7 @@ class $$PairedDevicesTableTableManager
                 required String certFingerprintSha256,
                 Value<String?> lastKnownIp = const Value.absent(),
                 Value<int?> lastKnownPort = const Value.absent(),
+                Value<String?> macAddress = const Value.absent(),
                 Value<String?> lastPulledHlc = const Value.absent(),
                 Value<String?> lastPushedHlc = const Value.absent(),
                 Value<int?> lastSyncAt = const Value.absent(),
@@ -23550,6 +24365,7 @@ class $$PairedDevicesTableTableManager
                 certFingerprintSha256: certFingerprintSha256,
                 lastKnownIp: lastKnownIp,
                 lastKnownPort: lastKnownPort,
+                macAddress: macAddress,
                 lastPulledHlc: lastPulledHlc,
                 lastPushedHlc: lastPushedHlc,
                 lastSyncAt: lastSyncAt,
@@ -26131,6 +26947,236 @@ typedef $$RoutingBatchesTableProcessedTableManager =
       RoutingBatch,
       PrefetchHooks Function()
     >;
+typedef $$WebSessionsTableCreateCompanionBuilder =
+    WebSessionsCompanion Function({
+      required String id,
+      required int createdAt,
+      required int lastSeenAt,
+      Value<String> clientIp,
+      Value<String> userAgent,
+      Value<int> isRevoked,
+      Value<int> rowid,
+    });
+typedef $$WebSessionsTableUpdateCompanionBuilder =
+    WebSessionsCompanion Function({
+      Value<String> id,
+      Value<int> createdAt,
+      Value<int> lastSeenAt,
+      Value<String> clientIp,
+      Value<String> userAgent,
+      Value<int> isRevoked,
+      Value<int> rowid,
+    });
+
+class $$WebSessionsTableFilterComposer
+    extends Composer<_$AppDatabase, $WebSessionsTable> {
+  $$WebSessionsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastSeenAt => $composableBuilder(
+    column: $table.lastSeenAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get clientIp => $composableBuilder(
+    column: $table.clientIp,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get userAgent => $composableBuilder(
+    column: $table.userAgent,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get isRevoked => $composableBuilder(
+    column: $table.isRevoked,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$WebSessionsTableOrderingComposer
+    extends Composer<_$AppDatabase, $WebSessionsTable> {
+  $$WebSessionsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastSeenAt => $composableBuilder(
+    column: $table.lastSeenAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get clientIp => $composableBuilder(
+    column: $table.clientIp,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get userAgent => $composableBuilder(
+    column: $table.userAgent,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get isRevoked => $composableBuilder(
+    column: $table.isRevoked,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$WebSessionsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $WebSessionsTable> {
+  $$WebSessionsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get lastSeenAt => $composableBuilder(
+    column: $table.lastSeenAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get clientIp =>
+      $composableBuilder(column: $table.clientIp, builder: (column) => column);
+
+  GeneratedColumn<String> get userAgent =>
+      $composableBuilder(column: $table.userAgent, builder: (column) => column);
+
+  GeneratedColumn<int> get isRevoked =>
+      $composableBuilder(column: $table.isRevoked, builder: (column) => column);
+}
+
+class $$WebSessionsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $WebSessionsTable,
+          WebSession,
+          $$WebSessionsTableFilterComposer,
+          $$WebSessionsTableOrderingComposer,
+          $$WebSessionsTableAnnotationComposer,
+          $$WebSessionsTableCreateCompanionBuilder,
+          $$WebSessionsTableUpdateCompanionBuilder,
+          (
+            WebSession,
+            BaseReferences<_$AppDatabase, $WebSessionsTable, WebSession>,
+          ),
+          WebSession,
+          PrefetchHooks Function()
+        > {
+  $$WebSessionsTableTableManager(_$AppDatabase db, $WebSessionsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$WebSessionsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$WebSessionsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$WebSessionsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> lastSeenAt = const Value.absent(),
+                Value<String> clientIp = const Value.absent(),
+                Value<String> userAgent = const Value.absent(),
+                Value<int> isRevoked = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => WebSessionsCompanion(
+                id: id,
+                createdAt: createdAt,
+                lastSeenAt: lastSeenAt,
+                clientIp: clientIp,
+                userAgent: userAgent,
+                isRevoked: isRevoked,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required int createdAt,
+                required int lastSeenAt,
+                Value<String> clientIp = const Value.absent(),
+                Value<String> userAgent = const Value.absent(),
+                Value<int> isRevoked = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => WebSessionsCompanion.insert(
+                id: id,
+                createdAt: createdAt,
+                lastSeenAt: lastSeenAt,
+                clientIp: clientIp,
+                userAgent: userAgent,
+                isRevoked: isRevoked,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$WebSessionsTable, WebSession>(table),
+                  BaseReferences<_$AppDatabase, $WebSessionsTable, WebSession>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$WebSessionsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $WebSessionsTable,
+      WebSession,
+      $$WebSessionsTableFilterComposer,
+      $$WebSessionsTableOrderingComposer,
+      $$WebSessionsTableAnnotationComposer,
+      $$WebSessionsTableCreateCompanionBuilder,
+      $$WebSessionsTableUpdateCompanionBuilder,
+      (
+        WebSession,
+        BaseReferences<_$AppDatabase, $WebSessionsTable, WebSession>,
+      ),
+      WebSession,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -26174,4 +27220,6 @@ class $AppDatabaseManager {
       $$FolderClassifierTermsTableTableManager(_db, _db.folderClassifierTerms);
   $$RoutingBatchesTableTableManager get routingBatches =>
       $$RoutingBatchesTableTableManager(_db, _db.routingBatches);
+  $$WebSessionsTableTableManager get webSessions =>
+      $$WebSessionsTableTableManager(_db, _db.webSessions);
 }

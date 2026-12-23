@@ -23,7 +23,19 @@ class AppSettings {
     this.panicHotkeyEnabled = true,
     this.lockOnHide = false,
     this.autoLockMinutes = 5,
-    this.secureScreen = false,
+    this.pauseAutoLockMinutes = 1,
+    this.secureScreen = true,
+    this.trashRetentionDays = 90,
+    this.telegramEnabled = false,
+    this.telegramChatId = '',
+    this.telegramLastDigestDate = '',
+    this.telegramLastUrgentKey = '',
+    this.webAccessEnabled = false,
+    this.webAccessPort = 47821,
+    this.webAccessPin = '',
+    this.webAccessMode = 'quick',
+    this.webAccessDomain = '',
+    this.webIdleTimeoutMinutes = 10,
     this.quietHoursEnabled = false,
     this.quietStartHour = 23,
     this.quietEndHour = 8,
@@ -98,8 +110,30 @@ class AppSettings {
   /// Inactivity auto-lock timeout in minutes; 0 means "never".
   int autoLockMinutes;
 
+  /// Auto-lock delay when the app is sent to background (`paused`):
+  /// 0 = immediately, 1 / 5 / 15 minutes (default 1).
+  int pauseAutoLockMinutes;
+
   /// Android FLAG_SECURE (hide the app preview in the recents/overview).
   bool secureScreen;
+
+  /// Trash auto-purge retention: 30 / 90 days, 0 = keep forever.
+  int trashRetentionDays;
+
+  /// Optional Telegram backup alerts (PC only, off by default). Only the
+  /// Chat ID is stored here; the Bot Token lives in OS secure storage.
+  bool telegramEnabled;
+  String telegramChatId;
+  String telegramLastDigestDate;
+  String telegramLastUrgentKey;
+
+  /// Embedded Web access (W2/W3): local shelf server + tunnel publishing.
+  bool webAccessEnabled;
+  int webAccessPort;
+  String webAccessPin;
+  String webAccessMode;
+  String webAccessDomain;
+  int webIdleTimeoutMinutes;
 
   /// Notification quiet hours (local time, inclusive start, exclusive end).
   bool quietHoursEnabled;
@@ -213,7 +247,20 @@ class AppSettings {
     'panic_hotkey_enabled': panicHotkeyEnabled,
     'lock_on_hide': lockOnHide,
     'auto_lock_minutes': autoLockMinutes,
+    'pause_auto_lock_minutes': pauseAutoLockMinutes,
     'secure_screen': secureScreen,
+    'secure_screen_version': 2,
+    'trash_retention_days': trashRetentionDays,
+    'telegram_enabled': telegramEnabled,
+    'telegram_chat_id': telegramChatId,
+    'telegram_last_digest_date': telegramLastDigestDate,
+    'telegram_last_urgent_key': telegramLastUrgentKey,
+    'web_access_enabled': webAccessEnabled,
+    'web_access_port': webAccessPort,
+    'web_access_pin': webAccessPin,
+    'web_access_mode': webAccessMode,
+    'web_access_domain': webAccessDomain,
+    'web_idle_timeout_minutes': webIdleTimeoutMinutes,
     'quiet_hours_enabled': quietHoursEnabled,
     'quiet_start_hour': quietStartHour,
     'quiet_end_hour': quietEndHour,
@@ -280,7 +327,25 @@ class AppSettings {
       panicHotkeyEnabled: json['panic_hotkey_enabled'] != false,
       lockOnHide: json['lock_on_hide'] == true,
       autoLockMinutes: (json['auto_lock_minutes'] as num?)?.toInt() ?? 5,
-      secureScreen: json['secure_screen'] == true,
+      pauseAutoLockMinutes:
+          (json['pause_auto_lock_minutes'] as num?)?.toInt() ?? 1,
+      secureScreen:
+          ((json['secure_screen_version'] as num?)?.toInt() ?? 1) < 2 ||
+          json['secure_screen'] != false,
+      trashRetentionDays: (json['trash_retention_days'] as num?)?.toInt() ?? 90,
+      telegramEnabled: json['telegram_enabled'] == true,
+      telegramChatId: (json['telegram_chat_id'] ?? '').toString(),
+      telegramLastDigestDate: (json['telegram_last_digest_date'] ?? '')
+          .toString(),
+      telegramLastUrgentKey: (json['telegram_last_urgent_key'] ?? '')
+          .toString(),
+      webAccessEnabled: json['web_access_enabled'] == true,
+      webAccessPort: (json['web_access_port'] as num?)?.toInt() ?? 47821,
+      webAccessPin: (json['web_access_pin'] ?? '').toString(),
+      webAccessMode: (json['web_access_mode'] ?? 'quick').toString(),
+      webAccessDomain: (json['web_access_domain'] ?? '').toString(),
+      webIdleTimeoutMinutes:
+          (json['web_idle_timeout_minutes'] as num?)?.toInt() ?? 10,
       quietHoursEnabled: json['quiet_hours_enabled'] == true,
       quietStartHour: (json['quiet_start_hour'] as num?)?.toInt() ?? 23,
       quietEndHour: (json['quiet_end_hour'] as num?)?.toInt() ?? 8,

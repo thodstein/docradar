@@ -387,6 +387,27 @@ class _AttachmentTile extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (ExportService.isSignatureAttachment(a))
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primary.withValues(
+                                alpha: 0.14,
+                              ),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'ЭЦП',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.primary,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 10.5,
+                              ),
+                            ),
+                          ),
                         if (zonesCount > 0)
                           Container(
                             padding: const EdgeInsets.symmetric(

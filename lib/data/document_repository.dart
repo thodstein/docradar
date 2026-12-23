@@ -796,6 +796,8 @@ class VaultRepository extends ChangeNotifier {
             recurrenceRule: d.Value(_emptyToNull(draft.recurrenceRule)),
             estimatedCost: d.Value(draft.estimatedCost),
             currency: d.Value(draft.currency),
+            costAmount: d.Value(draft.estimatedCost),
+            costCurrency: d.Value(draft.currency),
             physicalLocation: d.Value(_emptyToNull(draft.physicalLocation)),
             custodyStatus: d.Value(draft.custodyStatus),
             custodyHolder: d.Value(_emptyToNull(draft.custodyHolder)),
@@ -885,6 +887,8 @@ class VaultRepository extends ChangeNotifier {
         recurrenceRule: d.Value(_emptyToNull(draft.recurrenceRule)),
         estimatedCost: d.Value(draft.estimatedCost),
         currency: d.Value(draft.currency),
+        costAmount: d.Value(draft.estimatedCost),
+        costCurrency: d.Value(draft.currency),
         physicalLocation: d.Value(_emptyToNull(draft.physicalLocation)),
         custodyStatus: d.Value(draft.custodyStatus),
         custodyHolder: d.Value(_emptyToNull(draft.custodyHolder)),
@@ -1375,8 +1379,14 @@ class VaultRepository extends ChangeNotifier {
     bufferDays: decodeBufferDays(v.doc.bufferDaysJson),
     statusOverride: v.doc.statusOverride,
     recurrenceRule: v.doc.recurrenceRule,
-    estimatedCost: v.doc.estimatedCost,
-    currency: v.doc.currency,
+    estimatedCost: v.doc.estimatedCost ?? v.doc.costAmount,
+    currency:
+        (v.doc.currency.trim().isEmpty
+                ? (v.doc.costCurrency.trim().isEmpty
+                      ? 'RUB'
+                      : v.doc.costCurrency)
+                : v.doc.currency)
+            .toUpperCase(),
     physicalLocation: v.doc.physicalLocation ?? '',
     custodyStatus: v.doc.custodyStatus,
     custodyHolder: v.doc.custodyHolder ?? '',
@@ -2447,6 +2457,7 @@ class VaultRepository extends ChangeNotifier {
     String? filename,
     String? mimeType,
     String role = 'primary',
+    String? parentAttachmentId,
     String? actionItemId,
     int pageCount = 1,
   }) async {
@@ -2456,8 +2467,13 @@ class VaultRepository extends ChangeNotifier {
     final existing = await (db.select(
       db.attachments,
     )..where((t) => t.sha256Hash.equals(sha) & t.isDeleted.equals(0))).get();
-    if (existing.isNotEmpty) {
-      final dup = existing.first;
+    // The same signature bytes may legitimately be attached to another
+    // document/parent; only a duplicate inside the same document is skipped.
+    final duplicateMatches = role == 'signature'
+        ? existing.where((a) => a.documentId == docId).toList()
+        : existing;
+    if (duplicateMatches.isNotEmpty) {
+      final dup = duplicateMatches.first;
       return AttachmentAddResult(
         duplicateAttachment: dup,
         duplicateView: await loadView(dup.documentId),
@@ -2524,6 +2540,7 @@ class VaultRepository extends ChangeNotifier {
             documentId: docId,
             actionItemId: d.Value(actionItemId),
             role: d.Value(role),
+            parentAttachmentId: d.Value(parentAttachmentId),
             originalFilename: name.isEmpty ? 'file.bin' : name,
             mimeType: mimeType ?? guessMimeType(name),
             sizeBytes: size,
@@ -2561,12 +2578,92 @@ class VaultRepository extends ChangeNotifier {
     return AttachmentAddResult(attachment: att);
   }
 
+  /// Registers an attachment whose DRB1-encrypted blob was produced outside
+  /// this process (browser Zero-Knowledge upload). The server never sees the
+  /// plaintext; metadata checks the blob exists and its size matches.
+  Future<AttachmentAddResult> addEncryptedBlobAttachment(
+    String docId, {
+    required String blobUuid,
+    required String filename,
+    required String mimeType,
+    required String nonceB64,
+    required String sha256,
+    required int sizeBytes,
+    int plainBytes = 0,
+    String role = 'primary',
+    String? parentAttachmentId,
+    int pageCount = 1,
+  }) async {
+    await _requireEditableDocument(docId, 'добавление вложений');
+    if (!RegExp(r'^[A-Za-z0-9_-]{8,64}$').hasMatch(blobUuid)) {
+      throw const FormatException('Некорректный идентификатор файла.');
+    }
+    final blob = blobs.blobFile(blobUuid);
+    if (!blob.existsSync()) {
+      throw StateError('Зашифрованный файл не найден.');
+    }
+    if (sizeBytes > 0 && await blob.length() != sizeBytes) {
+      throw StateError('Размер загруженного файла не совпадает.');
+    }
+    final id = _uuid.v4();
+    final hlc = _todayClock;
+    final list = await (db.select(
+      db.attachments,
+    )..where((t) => t.documentId.equals(docId))).get();
+    await db
+        .into(db.attachments)
+        .insert(
+          AttachmentsCompanion.insert(
+            id: id,
+            documentId: docId,
+            role: d.Value(role),
+            parentAttachmentId: d.Value(parentAttachmentId),
+            originalFilename: filename,
+            mimeType: mimeType.isEmpty ? guessMimeType(filename) : mimeType,
+            sizeBytes: sizeBytes > 0 ? sizeBytes : await blob.length(),
+            pageCount: d.Value(pageCount),
+            blobUuid: blobUuid,
+            nonceB64: nonceB64,
+            sha256Hash: sha256,
+            sortOrder: d.Value(list.where((a) => a.isDeleted == 0).length),
+            ocrStatus: d.Value('pending'),
+            hlcUpdatedAt: hlc,
+            originDeviceId: deviceId,
+            createdAt: _nowMs,
+          ),
+        );
+    await _logChange(
+      'attachment',
+      id,
+      table: 'attachments',
+      pk: ['id'],
+      pkValues: [id],
+    );
+    await _audit(
+      docId,
+      'attachment_added',
+      payload: {
+        'filename': filename,
+        'size': sizeBytes,
+        'role': role,
+        'source': 'web',
+      },
+    );
+    await _reindex(docId);
+    _changed();
+    final att = await (db.select(
+      db.attachments,
+    )..where((t) => t.id.equals(id))).getSingle();
+    return AttachmentAddResult(attachment: att);
+  }
+
   Future<AttachmentAddResult> addAttachmentBytes(
     String docId,
     Uint8List bytes, {
     required String filename,
     String? mimeType,
     String role = 'primary',
+    String? parentAttachmentId,
     String? actionItemId,
     int pageCount = 1,
   }) async {
@@ -2582,6 +2679,7 @@ class VaultRepository extends ChangeNotifier {
         filename: filename,
         mimeType: mimeType,
         role: role,
+        parentAttachmentId: parentAttachmentId,
         actionItemId: actionItemId,
         pageCount: pageCount,
       );
@@ -2596,6 +2694,7 @@ class VaultRepository extends ChangeNotifier {
     String docId,
     String existingAttachmentId, {
     String role = 'primary',
+    String? parentAttachmentId,
     String? actionItemId,
   }) async {
     await _requireEditableDocument(docId, 'копирование вложения');
@@ -2617,6 +2716,9 @@ class VaultRepository extends ChangeNotifier {
             documentId: docId,
             actionItemId: d.Value(actionItemId),
             role: d.Value(role),
+            parentAttachmentId: d.Value(
+              parentAttachmentId ?? src.parentAttachmentId,
+            ),
             originalFilename: src.originalFilename,
             mimeType: src.mimeType,
             sizeBytes: src.sizeBytes,
@@ -3422,13 +3524,17 @@ class VaultRepository extends ChangeNotifier {
 
   static String guessMimeType(String filename) {
     final lower = filename.toLowerCase();
+    if (lower.endsWith('.eml')) return 'message/rfc822';
+    if (lower.endsWith('.sig')) return 'application/pkcs7-signature';
+    if (lower.endsWith('.p7s')) return 'application/pkcs7-signature';
     if (lower.endsWith('.pdf')) return 'application/pdf';
     if (lower.endsWith('.png')) return 'image/png';
     if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
     if (lower.endsWith('.webp')) return 'image/webp';
     if (lower.endsWith('.heic')) return 'image/heic';
-    if (lower.endsWith('.xlsx'))
+    if (lower.endsWith('.xlsx')) {
       return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    }
     if (lower.endsWith('.csv')) return 'text/csv';
     if (lower.endsWith('.txt')) return 'text/plain';
     return 'application/octet-stream';
@@ -3678,6 +3784,13 @@ class VaultRepository extends ChangeNotifier {
         continue;
       if (filter.onlyInbox && v.doc.isInbox != 1) continue;
       if (filter.onlyWithDeadline && v.effectiveDueDate == null) continue;
+      if (filter.costWindowDays != null) {
+        final cost = v.effectiveCost;
+        final due = v.effectiveDueDate;
+        if (cost == null || cost <= 0 || due == null) continue;
+        final diff = calendarDaysBetween(today, due);
+        if (diff < 0 || diff > filter.costWindowDays!) continue;
+      }
       if (freeTokens.isNotEmpty) {
         final hay = searchableText(v);
         final ftsMatched = ftsIds != null && ftsIds.contains(v.id);
@@ -3715,7 +3828,7 @@ class VaultRepository extends ChangeNotifier {
         case 'created':
           return b.doc.createdAt.compareTo(a.doc.createdAt);
         case 'cost':
-          return (b.doc.estimatedCost ?? 0).compareTo(a.doc.estimatedCost ?? 0);
+          return (b.effectiveCost ?? 0).compareTo(a.effectiveCost ?? 0);
         case 'urgency':
         default:
           final ar = rank(a.status);

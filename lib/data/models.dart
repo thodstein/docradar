@@ -261,6 +261,18 @@ class DocumentView {
       doc.isArchived == 1 || traffic.status == TrafficStatus.archived;
   bool get isLocked => doc.isLocked == 1;
   bool get isPinnedOffline => doc.isPinnedOffline == 1;
+
+  /// Financial calendar amount/currency (E4.3), falling back to the legacy
+  /// estimatedCost/currency columns for cards saved by older builds.
+  double? get effectiveCost => doc.costAmount ?? doc.estimatedCost;
+  String get effectiveCurrency {
+    final code =
+        (doc.costCurrency.trim().isNotEmpty ? doc.costCurrency : doc.currency)
+            .trim()
+            .toUpperCase();
+    return code.isEmpty ? 'RUB' : code;
+  }
+
   String get physicalStatus => doc.physicalStatus;
   String get inventoryCode => doc.inventoryCode ?? '';
   DateTime? get retentionUntil => msToDate(doc.retentionUntil);
@@ -334,6 +346,27 @@ String docTypeTitle(String type) => switch (type) {
 class TrashPolicy {
   TrashPolicy._();
   static const int retentionDays = 90;
+  static const List<int> retentionChoices = [30, 90, 0];
+
+  static String labelFor(int days) => switch (days) {
+    30 => '30 дней',
+    90 => '90 дней',
+    0 => 'Никогда',
+    _ => '$days дней',
+  };
+
+  /// Whether a soft-deleted timestamp is older than the configured retention.
+  static bool isExpired(
+    int deletedAtMs,
+    DateTime today, {
+    required int retentionDays,
+  }) {
+    if (retentionDays <= 0) return false;
+    final deleted = DateTime.fromMillisecondsSinceEpoch(deletedAtMs);
+    final d = DateTime(deleted.year, deleted.month, deleted.day);
+    final t = DateTime(today.year, today.month, today.day);
+    return t.difference(d).inDays >= retentionDays;
+  }
 }
 
 String custodyStatusTitle(String status) => switch (status) {
@@ -374,6 +407,7 @@ class DocumentFilter {
     this.includeArchived = false,
     this.onlyInbox = false,
     this.onlyWithDeadline = false,
+    this.costWindowDays,
     this.sort = 'urgency',
   });
 
@@ -389,6 +423,10 @@ class DocumentFilter {
   final bool onlyInbox;
   final bool onlyWithDeadline;
 
+  /// Financial calendar window (30 / 90 / 365 days): only documents with a
+  /// positive cost and a due date inside the window.
+  final int? costWindowDays;
+
   /// urgency | due | title | created | cost
   final String sort;
 
@@ -402,7 +440,8 @@ class DocumentFilter {
       (includeDone ? 1 : 0) +
       (includeArchived ? 1 : 0) +
       (onlyInbox ? 1 : 0) +
-      (onlyWithDeadline ? 1 : 0);
+      (onlyWithDeadline ? 1 : 0) +
+      (costWindowDays != null ? 1 : 0);
 
   DocumentFilter copyWith({
     String? query,
@@ -416,6 +455,7 @@ class DocumentFilter {
     bool? includeArchived,
     bool? onlyInbox,
     bool? onlyWithDeadline,
+    Object? costWindowDays = _unset,
     String? sort,
   }) => DocumentFilter(
     query: query ?? this.query,
@@ -431,6 +471,9 @@ class DocumentFilter {
     includeArchived: includeArchived ?? this.includeArchived,
     onlyInbox: onlyInbox ?? this.onlyInbox,
     onlyWithDeadline: onlyWithDeadline ?? this.onlyWithDeadline,
+    costWindowDays: identical(costWindowDays, _unset)
+        ? this.costWindowDays
+        : costWindowDays as int?,
     sort: sort ?? this.sort,
   );
 

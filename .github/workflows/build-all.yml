@@ -36,20 +36,39 @@ jobs:
       - name: Build Windows release
         run: flutter build windows --release
 
+      - name: Build Flutter Web client
+        # Bundle CanvasKit/WASM locally: the embedded server's strict CSP and
+        # offline guarantee forbid loading web resources from gstatic CDN.
+        run: flutter build web --release --no-web-resources-cdn
+
       - name: Package Windows artifacts
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $releaseDir = "build\windows\x64\runner\Release"
           if (-not (Test-Path $releaseDir)) { throw "Windows build output not found: $releaseDir" }
+          # Embedded Web access serves web_client/ next to docradar.exe.
+          if (Test-Path "build\web") {
+            Copy-Item -Path "build\web" -Destination "$releaseDir\web_client" -Recurse -Force
+          }
           Compress-Archive -Path "$releaseDir\*" -DestinationPath "dist\DocRadar-windows-x64-release.zip" -Force
+          # Portable package: same binaries + web_client + portable.mode + data/.
+          $portableDir = "build\portable\DocRadar_Portable_Win64"
+          if (Test-Path $portableDir) { Remove-Item $portableDir -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+          Copy-Item -Path "$releaseDir\*" -Destination $portableDir -Recurse -Force
+          New-Item -ItemType File -Force -Path "$portableDir\portable.mode" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$portableDir\data" | Out-Null
+          Compress-Archive -Path "$portableDir\*" -DestinationPath "dist\DocRadar_Portable_Win64.zip" -Force
           Get-ChildItem dist
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
           name: DocRadar-windows-x64-release
-          path: dist/DocRadar-windows-x64-release.zip
+          path: |
+            dist/DocRadar-windows-x64-release.zip
+            dist/DocRadar_Portable_Win64.zip
           if-no-files-found: error
 
   android:
@@ -154,6 +173,9 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp staging/windows/DocRadar-windows-x64-release.zip dist/
+          if [ -f staging/windows/DocRadar_Portable_Win64.zip ]; then
+            cp staging/windows/DocRadar_Portable_Win64.zip dist/
+          fi
           cp staging/android/* dist/
           VERSION_FULL=$(grep -E '^version:' pubspec.yaml | head -n1 | sed -E 's/^version:[[:space:]]*//' | tr -d '\r')
           VERSION_NAME="${VERSION_FULL%%+*}"

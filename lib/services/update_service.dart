@@ -12,13 +12,18 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/app_version.dart';
+import '../core/platform/app_paths_resolver.dart';
 
 /// Name of the manifest placed next to the update package.
 const String updateManifestFileName = 'docradar_update.json';
 
 /// One platform entry from the update manifest.
 class UpdateFileSpec {
-  const UpdateFileSpec({required this.fileName, required this.sha256, required this.sizeBytes});
+  const UpdateFileSpec({
+    required this.fileName,
+    required this.sha256,
+    required this.sizeBytes,
+  });
 
   final String fileName;
   final String sha256;
@@ -28,7 +33,8 @@ class UpdateFileSpec {
   static bool isSafeFileName(String name) {
     if (name.isEmpty || name.length > 160) return false;
     if (name == '.' || name == '..') return false;
-    if (name.contains('/') || name.contains('\\') || name.contains(':')) return false;
+    if (name.contains('/') || name.contains('\\') || name.contains(':'))
+      return false;
     if (name.contains('\u0000')) return false;
     return p.basename(name) == name;
   }
@@ -80,7 +86,8 @@ class UpdateManifest {
       final map = decoded.cast<String, dynamic>();
       if ((map['format'] as num?)?.toInt() != 1) return null;
       final version = (map['version'] ?? '').toString().trim();
-      if (!RegExp(r'^\d+(\.\d+){1,3}([-+][A-Za-z0-9.-]+)?$').hasMatch(version)) return null;
+      if (!RegExp(r'^\d+(\.\d+){1,3}([-+][A-Za-z0-9.-]+)?$').hasMatch(version))
+        return null;
       final build = (map['build_number'] as num?)?.toInt();
       if (build == null || build < 1) return null;
       final rawFiles = map['files'];
@@ -95,7 +102,8 @@ class UpdateManifest {
       if (files.isEmpty) return null;
       DateTime? releasedAt;
       final rawDate = map['released_at']?.toString();
-      if (rawDate != null && rawDate.isNotEmpty) releasedAt = DateTime.tryParse(rawDate)?.toUtc();
+      if (rawDate != null && rawDate.isNotEmpty)
+        releasedAt = DateTime.tryParse(rawDate)?.toUtc();
       final notes = (map['notes'] ?? '').toString();
       return UpdateManifest(
         version: version,
@@ -157,7 +165,8 @@ class UpdateCheckResult {
   final String? latestVersion;
   final int? latestBuild;
 
-  bool get hasUpdate => status == UpdateCheckStatus.updateAvailable && candidate != null;
+  bool get hasUpdate =>
+      status == UpdateCheckStatus.updateAvailable && candidate != null;
 }
 
 class UpdateInstallResult {
@@ -183,20 +192,28 @@ class UpdateService {
   UpdateService({
     String? platformKeyOverride,
     Future<String> Function(String apkPath)? androidInstaller,
-    Future<bool> Function(UpdateCandidate candidate, Directory appDir, int pid)? windowsUpdater,
+    Future<bool> Function(UpdateCandidate candidate, Directory appDir, int pid)?
+    windowsUpdater,
     void Function(int code)? exitApp,
     Future<String> Function(File file)? sha256File,
-  })  : _platformKeyOverride = platformKeyOverride,
-        _androidInstaller = androidInstaller,
-        _windowsUpdater = windowsUpdater,
-        _exitApp = exitApp ?? exit,
-        _sha256File = sha256File;
+  }) : _platformKeyOverride = platformKeyOverride,
+       _androidInstaller = androidInstaller,
+       _windowsUpdater = windowsUpdater,
+       _exitApp = exitApp ?? exit,
+       _sha256File = sha256File;
 
-  static const MethodChannel _updaterChannel = MethodChannel('ru.docradar/updater');
+  static const MethodChannel _updaterChannel = MethodChannel(
+    'ru.docradar/updater',
+  );
 
   final String? _platformKeyOverride;
   final Future<String> Function(String apkPath)? _androidInstaller;
-  final Future<bool> Function(UpdateCandidate candidate, Directory appDir, int pid)? _windowsUpdater;
+  final Future<bool> Function(
+    UpdateCandidate candidate,
+    Directory appDir,
+    int pid,
+  )?
+  _windowsUpdater;
   final void Function(int code) _exitApp;
   final Future<String> Function(File file)? _sha256File;
 
@@ -212,7 +229,8 @@ class UpdateService {
     return Platform.operatingSystem;
   }
 
-  static Directory defaultFolder(Directory appDir) => Directory(p.join(appDir.path, 'updates'));
+  static Directory defaultFolder(Directory appDir) =>
+      Directory(p.join(appDir.path, 'updates'));
 
   Future<String> _hashFile(File file) async {
     final fn = _sha256File;
@@ -230,18 +248,33 @@ class UpdateService {
   Future<UpdateCheckResult> checkFolder(Directory folder) async {
     try {
       if (!folder.existsSync()) {
-        return UpdateCheckResult(status: UpdateCheckStatus.noManifest, message: 'Папка обновлений не найдена: ${folder.path}');
+        return UpdateCheckResult(
+          status: UpdateCheckStatus.noManifest,
+          message: 'Папка обновлений не найдена: ${folder.path}',
+        );
       }
       final manifestFile = File(p.join(folder.path, updateManifestFileName));
       if (!manifestFile.existsSync()) {
-        return UpdateCheckResult(status: UpdateCheckStatus.noManifest, message: 'В папке обновлений нет файла $updateManifestFileName.');
+        return UpdateCheckResult(
+          status: UpdateCheckStatus.noManifest,
+          message: 'В папке обновлений нет файла $updateManifestFileName.',
+        );
       }
       if (await manifestFile.length() > 256 * 1024) {
-        return const UpdateCheckResult(status: UpdateCheckStatus.invalidManifest, message: 'Файл $updateManifestFileName слишком большой.');
+        return const UpdateCheckResult(
+          status: UpdateCheckStatus.invalidManifest,
+          message: 'Файл $updateManifestFileName слишком большой.',
+        );
       }
-      final manifest = UpdateManifest.tryParse(manifestFile.readAsStringSync(encoding: utf8));
+      final manifest = UpdateManifest.tryParse(
+        manifestFile.readAsStringSync(encoding: utf8),
+      );
       if (manifest == null) {
-        return const UpdateCheckResult(status: UpdateCheckStatus.invalidManifest, message: 'Файл $updateManifestFileName повреждён или имеет неподдерживаемый формат.');
+        return const UpdateCheckResult(
+          status: UpdateCheckStatus.invalidManifest,
+          message:
+              'Файл $updateManifestFileName повреждён или имеет неподдерживаемый формат.',
+        );
       }
       final key = platformKey;
       final spec = manifest.files[key];
@@ -250,15 +283,20 @@ class UpdateService {
           status: UpdateCheckStatus.unsupportedPlatform,
           latestVersion: manifest.version,
           latestBuild: manifest.buildNumber,
-          message: 'В обновлении ${manifest.version} нет файла для платформы «$key».',
+          message:
+              'В обновлении ${manifest.version} нет файла для платформы «$key».',
         );
       }
-      if (!isNewerAppVersion(candidateVersion: manifest.version, candidateBuild: manifest.buildNumber)) {
+      if (!isNewerAppVersion(
+        candidateVersion: manifest.version,
+        candidateBuild: manifest.buildNumber,
+      )) {
         return UpdateCheckResult(
           status: UpdateCheckStatus.upToDate,
           latestVersion: manifest.version,
           latestBuild: manifest.buildNumber,
-          message: 'Установлена актуальная версия $appVersionName ($appVersionCode).',
+          message:
+              'Установлена актуальная версия $appVersionName ($appVersionCode).',
         );
       }
       final file = File(p.join(folder.path, spec.fileName));
@@ -267,7 +305,8 @@ class UpdateService {
           status: UpdateCheckStatus.missingFile,
           latestVersion: manifest.version,
           latestBuild: manifest.buildNumber,
-          message: 'Не найден файл обновления ${spec.fileName} в папке ${folder.path}.',
+          message:
+              'Не найден файл обновления ${spec.fileName} в папке ${folder.path}.',
         );
       }
       final size = await file.length();
@@ -276,7 +315,8 @@ class UpdateService {
           status: UpdateCheckStatus.sizeMismatch,
           latestVersion: manifest.version,
           latestBuild: manifest.buildNumber,
-          message: 'Размер файла ${spec.fileName} не совпадает с манифестом (ожидалось ${spec.sizeBytes}, получено $size байт).',
+          message:
+              'Размер файла ${spec.fileName} не совпадает с манифестом (ожидалось ${spec.sizeBytes}, получено $size байт).',
         );
       }
       final hash = await _hashFile(file);
@@ -285,18 +325,28 @@ class UpdateService {
           status: UpdateCheckStatus.hashMismatch,
           latestVersion: manifest.version,
           latestBuild: manifest.buildNumber,
-          message: 'SHA-256 файла ${spec.fileName} не совпадает с манифестом. Обновление отклонено.',
+          message:
+              'SHA-256 файла ${spec.fileName} не совпадает с манифестом. Обновление отклонено.',
         );
       }
       return UpdateCheckResult(
         status: UpdateCheckStatus.updateAvailable,
         latestVersion: manifest.version,
         latestBuild: manifest.buildNumber,
-        candidate: UpdateCandidate(manifest: manifest, spec: spec, file: file, platformKey: key),
-        message: 'Доступно обновление ${manifest.version} (сборка ${manifest.buildNumber}).',
+        candidate: UpdateCandidate(
+          manifest: manifest,
+          spec: spec,
+          file: file,
+          platformKey: key,
+        ),
+        message:
+            'Доступно обновление ${manifest.version} (сборка ${manifest.buildNumber}).',
       );
     } catch (e) {
-      return UpdateCheckResult(status: UpdateCheckStatus.error, message: 'Ошибка проверки обновлений: $e');
+      return UpdateCheckResult(
+        status: UpdateCheckStatus.error,
+        message: 'Ошибка проверки обновлений: $e',
+      );
     }
   }
 
@@ -316,30 +366,52 @@ class UpdateService {
   }) async {
     try {
       if (!candidate.file.existsSync()) {
-        return const UpdateInstallResult(ok: false, message: 'Файл обновления больше не существует. Повторите проверку.');
+        return const UpdateInstallResult(
+          ok: false,
+          message: 'Файл обновления больше не существует. Повторите проверку.',
+        );
       }
       final hash = await _hashFile(candidate.file);
       if (hash != candidate.spec.sha256) {
-        return const UpdateInstallResult(ok: false, message: 'Файл обновления изменился после проверки. Установка отменена.');
+        return const UpdateInstallResult(
+          ok: false,
+          message:
+              'Файл обновления изменился после проверки. Установка отменена.',
+        );
       }
       if (candidate.platformKey == 'android') {
         return await _installAndroid(candidate);
       }
       if (candidate.platformKey == 'windows') {
-        return await _installWindows(candidate, appDir: appDir, beforeExit: beforeExit);
+        return await _installWindows(
+          candidate,
+          appDir: appDir,
+          beforeExit: beforeExit,
+        );
       }
-      return UpdateInstallResult(ok: false, message: 'Автоматическая установка не поддерживается на платформе «${candidate.platformKey}».');
+      return UpdateInstallResult(
+        ok: false,
+        message:
+            'Автоматическая установка не поддерживается на платформе «${candidate.platformKey}».',
+      );
     } catch (e) {
-      return UpdateInstallResult(ok: false, message: 'Не удалось установить обновление: $e');
+      return UpdateInstallResult(
+        ok: false,
+        message: 'Не удалось установить обновление: $e',
+      );
     }
   }
 
   Future<UpdateInstallResult> _installAndroid(UpdateCandidate candidate) async {
     Directory cacheRoot;
-    try {
-      cacheRoot = await getTemporaryDirectory();
-    } catch (_) {
-      cacheRoot = Directory.systemTemp;
+    if (AppPathsResolver.isPortable) {
+      cacheRoot = AppPathsResolver.tempRoot;
+    } else {
+      try {
+        cacheRoot = await getTemporaryDirectory();
+      } catch (_) {
+        cacheRoot = Directory.systemTemp;
+      }
     }
     final dir = Directory(p.join(cacheRoot.path, 'docradar_updates'));
     if (dir.existsSync()) {
@@ -354,7 +426,10 @@ class UpdateService {
     final status = await installer(target.path);
     final normalized = status.trim();
     if (normalized == 'started') {
-      return const UpdateInstallResult(ok: true, message: 'Открыто системное окно установки APK. Подтвердите установку обновления.');
+      return const UpdateInstallResult(
+        ok: true,
+        message: 'Открыто системное окно установки APK. Подтвердите установку обновления.',
+      );
     }
     if (normalized == 'permission_required') {
       return const UpdateInstallResult(
@@ -364,14 +439,24 @@ class UpdateService {
       );
     }
     if (normalized.startsWith('error:')) {
-      return UpdateInstallResult(ok: false, message: 'Установщик Android сообщил об ошибке: ${normalized.substring(6).trim()}');
+      return UpdateInstallResult(
+        ok: false,
+        message:
+            'Установщик Android сообщил об ошибке: ${normalized.substring(6).trim()}',
+      );
     }
-    return UpdateInstallResult(ok: false, message: 'Установщик Android вернул неожиданный ответ: $normalized');
+    return UpdateInstallResult(
+      ok: false,
+      message: 'Установщик Android вернул неожиданный ответ: $normalized',
+    );
   }
 
   static Future<String> _defaultAndroidInstaller(String apkPath) async {
     try {
-      final res = await _updaterChannel.invokeMethod<String>('installApk', apkPath);
+      final res = await _updaterChannel.invokeMethod<String>(
+        'installApk',
+        apkPath,
+      );
       return res ?? 'error: нет ответа от нативной части';
     } catch (e) {
       return 'error: $e';
@@ -387,7 +472,10 @@ class UpdateService {
       var files = 0;
       for (final f in archive.files) {
         final name = f.name.replaceAll('\\', '/');
-        if (name.isEmpty || name.startsWith('/') || RegExp(r'^[A-Za-z]:').hasMatch(name)) return false;
+        if (name.isEmpty ||
+            name.startsWith('/') ||
+            RegExp(r'^[A-Za-z]:').hasMatch(name))
+          return false;
         final segments = name.split('/').where((s) => s.isNotEmpty);
         if (segments.any((s) => s == '..' || s == '.')) return false;
         if (name.contains('\u0000')) return false;
@@ -428,7 +516,8 @@ try {
 }
 ''';
 
-  static String get windowsUpdaterEncodedCommand => base64.encode(_utf16Le(_windowsUpdaterScript));
+  static String get windowsUpdaterEncodedCommand =>
+      base64.encode(_utf16Le(_windowsUpdaterScript));
 
   Future<UpdateInstallResult> _installWindows(
     UpdateCandidate candidate, {
@@ -438,20 +527,36 @@ try {
     final custom = _windowsUpdater;
     if (custom != null) {
       final ok = await custom(candidate, appDir, pid);
-      if (!ok) return const UpdateInstallResult(ok: false, message: 'Не удалось запустить установщик обновления Windows.');
+      if (!ok)
+        return const UpdateInstallResult(
+          ok: false,
+          message: 'Не удалось запустить установщик обновления Windows.',
+        );
       await beforeExit();
       _exitApp(0);
-      return const UpdateInstallResult(ok: true, restarting: true, message: 'Обновление установлено, приложение перезапускается.');
+      return const UpdateInstallResult(
+        ok: true,
+        restarting: true,
+        message: 'Обновление установлено, приложение перезапускается.',
+      );
     }
     final bytes = await candidate.file.readAsBytes();
     if (!isSafeUpdateZip(bytes)) {
-      return const UpdateInstallResult(ok: false, message: 'Архив обновления повреждён или содержит недопустимые пути.');
+      return const UpdateInstallResult(
+        ok: false,
+        message: 'Архив обновления повреждён или содержит недопустимые пути.',
+      );
     }
     final exePath = Platform.resolvedExecutable;
     final exeDir = File(exePath).parent;
     // Make sure we can write next to the executable before exiting the app.
     try {
-      final probe = File(p.join(exeDir.path, '.docradar_update_probe_${DateTime.now().microsecondsSinceEpoch}'));
+      final probe = File(
+        p.join(
+          exeDir.path,
+          '.docradar_update_probe_${DateTime.now().microsecondsSinceEpoch}',
+        ),
+      );
       probe.writeAsStringSync('ok', flush: true);
       probe.deleteSync();
     } catch (_) {
@@ -460,7 +565,8 @@ try {
         message: 'Папка установки защищена от записи. Распакуйте архив обновления вручную в папку программы или запустите DocRadar с правами администратора.',
       );
     }
-    final stagedDir = Directory(p.join(appDir.path, 'updates', 'staged'))..createSync(recursive: true);
+    final stagedDir = Directory(p.join(appDir.path, 'updates', 'staged'))
+      ..createSync(recursive: true);
     final stagedZip = File(p.join(stagedDir.path, candidate.spec.fileName));
     await stagedZip.writeAsBytes(bytes, flush: true);
     final logFile = File(p.join(stagedDir.path, 'update_log.txt'));
@@ -492,10 +598,17 @@ try {
         mode: ProcessStartMode.detached,
       );
     } catch (e) {
-      return UpdateInstallResult(ok: false, message: 'Не удалось запустить установщик обновления Windows: $e');
+      return UpdateInstallResult(
+        ok: false,
+        message: 'Не удалось запустить установщик обновления Windows: $e',
+      );
     }
     await beforeExit();
     _exitApp(0);
-    return const UpdateInstallResult(ok: true, restarting: true, message: 'Обновление установлено, приложение перезапускается.');
+    return const UpdateInstallResult(
+      ok: true,
+      restarting: true,
+      message: 'Обновление установлено, приложение перезапускается.',
+    );
   }
 }

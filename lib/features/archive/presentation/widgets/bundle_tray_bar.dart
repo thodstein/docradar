@@ -43,6 +43,15 @@ class BundleTrayBar extends StatelessWidget {
                 child: const Text('Очистить'),
               ),
               const SizedBox(width: 4),
+              OutlinedButton.icon(
+                onPressed: () => controller.enterInspectionMode(
+                  docs.map((d) => d.id),
+                  title: 'Собранный пакет (${docs.length})',
+                ),
+                icon: const Icon(Icons.visibility_outlined, size: 17),
+                label: const Text('Режим показа'),
+              ),
+              const SizedBox(width: 4),
               FilledButton.icon(
                 onPressed: () => showDialog<void>(
                   context: context,

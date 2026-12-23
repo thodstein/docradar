@@ -20,6 +20,7 @@ import '../ui/screens/trash_screen.dart';
 import '../ui/shell.dart';
 import '../features/archive/presentation/archive_shell_screen.dart';
 import '../features/archive/presentation/routing_rules_screen.dart';
+import '../features/remote_access/presentation/web_access_settings_screen.dart';
 import 'app_controller.dart';
 
 GoRouter createAppRouter(
@@ -28,6 +29,13 @@ GoRouter createAppRouter(
 }) {
   return GoRouter(
     initialLocation: initialLocation,
+    refreshListenable: controller,
+    redirect: (context, state) {
+      // Inspection / kiosk mode blocks navigation to settings, search,
+      // registry and any other folder until the user re-authenticates.
+      if (controller.inspectionMode && state.uri.path != '/') return '/';
+      return null;
+    },
     routes: [
       ShellRoute(
         builder: (context, state, child) =>
@@ -43,6 +51,9 @@ GoRouter createAppRouter(
               initialQuery: state.uri.queryParameters['q'],
               initialFilter: state.uri.queryParameters['filter'],
               initialDocType: state.uri.queryParameters['type'],
+              initialCostWindowDays: int.tryParse(
+                state.uri.queryParameters['costWindow'] ?? '',
+              ),
             ),
           ),
           GoRoute(
@@ -127,6 +138,10 @@ GoRouter createAppRouter(
           GoRoute(
             path: '/settings',
             builder: (context, state) => const SettingsScreen(),
+          ),
+          GoRoute(
+            path: '/web-access',
+            builder: (context, state) => const WebAccessSettingsScreen(),
           ),
         ],
       ),

@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 import 'package:webdav_client/webdav_client.dart' as dav;
 
 import '../core/crypto/crypto_service.dart';
+import '../core/platform/app_paths_resolver.dart';
 import '../core/utils/safe_log.dart';
 import '../core/sync/sync_auth.dart';
 
@@ -22,14 +23,23 @@ class BackupException implements Exception {
 }
 
 class BackupFileInfo {
-  const BackupFileInfo({required this.name, required this.sizeBytes, required this.modifiedAt});
+  const BackupFileInfo({
+    required this.name,
+    required this.sizeBytes,
+    required this.modifiedAt,
+  });
   final String name;
   final int sizeBytes;
   final DateTime? modifiedAt;
 }
 
 class RestoreResult {
-  const RestoreResult({required this.vaultId, required this.documentsInBackup, required this.restoredAt, this.previousVaultMovedTo});
+  const RestoreResult({
+    required this.vaultId,
+    required this.documentsInBackup,
+    required this.restoredAt,
+    this.previousVaultMovedTo,
+  });
   final String vaultId;
   final int documentsInBackup;
   final DateTime restoredAt;
@@ -58,7 +68,8 @@ Map<String, String> _hashFiles(Map<String, String> relToPath) {
   final out = <String, String>{};
   relToPath.forEach((rel, path) {
     final file = File(path);
-    if (file.existsSync()) out[rel] = sha256.convert(file.readAsBytesSync()).toString();
+    if (file.existsSync())
+      out[rel] = sha256.convert(file.readAsBytesSync()).toString();
   });
   return out;
 }
@@ -70,7 +81,8 @@ Map<String, String> _hashFiles(Map<String, String> relToPath) {
 ///   "DRBK" | u32 BE metaLen | vault_meta.json (plain, contains no secrets) |
 ///   DRB1-encrypted ZIP (AES-256-GCM, 64 KiB chunks, key = HKDF(DEK,"backup")).
 class BackupService {
-  BackupService({CryptoService? crypto}) : crypto = crypto ?? DefaultCryptoService();
+  BackupService({CryptoService? crypto})
+    : crypto = crypto ?? DefaultCryptoService();
 
   final CryptoService crypto;
   static const _magic = [0x44, 0x52, 0x42, 0x4b]; // DRBK
@@ -93,21 +105,27 @@ class BackupService {
     void Function(String stage)? onStage,
   }) async {
     final now = DateTime.now();
-    final work = Directory(p.join(vaultDir.path, 'tmp', 'backup_${const Uuid().v4()}'));
+    final work = Directory(
+      p.join(vaultDir.path, 'tmp', 'backup_${const Uuid().v4()}'),
+    );
     work.createSync(recursive: true);
     File? zipFile;
     try {
       final stageDir = Directory(p.join(work.path, 'stage'));
-      final blobsOut = Directory(p.join(stageDir.path, 'blobs'))..createSync(recursive: true);
+      final blobsOut = Directory(p.join(stageDir.path, 'blobs'))
+        ..createSync(recursive: true);
       onStage?.call('Копирование зашифрованной базы');
       final db = File(p.join(vaultDir.path, dbFileName));
-      if (!db.existsSync()) throw const BackupException('Файл базы данных хранилища не найден.');
+      if (!db.existsSync())
+        throw const BackupException('Файл базы данных хранилища не найден.');
       for (final suffix in const ['', '-wal', '-shm']) {
         final f = File('${db.path}$suffix');
-        if (f.existsSync()) await f.copy(p.join(stageDir.path, p.basename(f.path)));
+        if (f.existsSync())
+          await f.copy(p.join(stageDir.path, p.basename(f.path)));
       }
       final metaFile = File(p.join(vaultDir.path, 'vault_meta.json'));
-      if (metaFile.existsSync()) await metaFile.copy(p.join(stageDir.path, 'vault_meta.json'));
+      if (metaFile.existsSync())
+        await metaFile.copy(p.join(stageDir.path, 'vault_meta.json'));
 
       onStage?.call('Копирование зашифрованных файлов');
       final blobsDir = Directory(p.join(vaultDir.path, 'blobs'));
@@ -125,12 +143,16 @@ class BackupService {
       final relToPath = <String, String>{};
       for (final e in stageDir.listSync(recursive: true, followLinks: false)) {
         if (e is File) {
-          final rel = p.relative(e.path, from: stageDir.path).replaceAll('\\', '/');
+          final rel = p
+              .relative(e.path, from: stageDir.path)
+              .replaceAll('\\', '/');
           if (rel != 'backup_manifest.json') relToPath[rel] = e.path;
         }
       }
       onStage?.call('Расчёт контрольных сумм SHA-256');
-      final checksums = relToPath.length > 16 ? await Isolate.run(() => _hashFiles(relToPath)) : _hashFiles(relToPath);
+      final checksums = relToPath.length > 16
+          ? await Isolate.run(() => _hashFiles(relToPath))
+          : _hashFiles(relToPath);
 
       final manifest = {
         'format': 2,
@@ -148,9 +170,14 @@ class BackupService {
       final encoder = ZipFileEncoder();
       encoder.create(zipFile.path);
       try {
-        for (final e in stageDir.listSync(recursive: true, followLinks: false)) {
+        for (final e in stageDir.listSync(
+          recursive: true,
+          followLinks: false,
+        )) {
           if (e is File) {
-            final rel = p.relative(e.path, from: stageDir.path).replaceAll('\\', '/');
+            final rel = p
+                .relative(e.path, from: stageDir.path)
+                .replaceAll('\\', '/');
             await encoder.addFile(e, rel);
           }
         }
@@ -161,22 +188,36 @@ class BackupService {
       onStage?.call('Шифрование резервной копии');
       final backupKey = crypto.hkdf(dek, 'backup');
       final encTmp = File(p.join(work.path, 'payload.enc'));
-      await DefaultCryptoService().encryptFile(zipFile, encTmp, backupKey, _backupUuid(vaultId));
+      await DefaultCryptoService().encryptFile(
+        zipFile,
+        encTmp,
+        backupKey,
+        _backupUuid(vaultId),
+      );
 
       final metaBytes = metaFile.readAsBytesSync();
       final header = BytesBuilder()
         ..add(_magic)
-        ..add([metaBytes.length >> 24 & 0xff, metaBytes.length >> 16 & 0xff, metaBytes.length >> 8 & 0xff, metaBytes.length & 0xff])
+        ..add([
+          metaBytes.length >> 24 & 0xff,
+          metaBytes.length >> 16 & 0xff,
+          metaBytes.length >> 8 & 0xff,
+          metaBytes.length & 0xff,
+        ])
         ..add(metaBytes);
 
-      final outDir = Directory(p.join(vaultDir.path, 'backups'))..createSync(recursive: true);
+      final outDir = Directory(p.join(vaultDir.path, 'backups'))
+        ..createSync(recursive: true);
       final target = File(p.join(outDir.path, timestampName(now)));
       final sink = target.openWrite();
       sink.add(header.takeBytes());
       await sink.addStream(encTmp.openRead());
       await sink.flush();
       await sink.close();
-      SafeLog.info('Encrypted backup created (${target.lengthSync()} bytes)', name: 'backup');
+      SafeLog.info(
+        'Encrypted backup created (${target.lengthSync()} bytes)',
+        name: 'backup',
+      );
       return target;
     } finally {
       try {
@@ -187,13 +228,22 @@ class BackupService {
 
   /// Inspects the header of a backup without decrypting it.
   ({Map<String, dynamic> meta, int payloadOffset}) readHeader(Uint8List bytes) {
-    if (bytes.length < 8) throw const BackupException('Файл не является резервной копией DocRadar.');
+    if (bytes.length < 8)
+      throw const BackupException(
+        'Файл не является резервной копией DocRadar.',
+      );
     for (var i = 0; i < 4; i++) {
-      if (bytes[i] != _magic[i]) throw const BackupException('Файл не является резервной копией DocRadar.');
+      if (bytes[i] != _magic[i])
+        throw const BackupException(
+          'Файл не является резервной копией DocRadar.',
+        );
     }
-    final len = (bytes[4] << 24) | (bytes[5] << 16) | (bytes[6] << 8) | bytes[7];
-    if (len <= 0 || 8 + len > bytes.length) throw const BackupException('Повреждён заголовок резервной копии.');
-    final meta = (jsonDecode(utf8.decode(bytes.sublist(8, 8 + len))) as Map).cast<String, dynamic>();
+    final len =
+        (bytes[4] << 24) | (bytes[5] << 16) | (bytes[6] << 8) | bytes[7];
+    if (len <= 0 || 8 + len > bytes.length)
+      throw const BackupException('Повреждён заголовок резервной копии.');
+    final meta = (jsonDecode(utf8.decode(bytes.sublist(8, 8 + len))) as Map)
+        .cast<String, dynamic>();
     return (meta: meta, payloadOffset: 8 + len);
   }
 
@@ -211,16 +261,27 @@ class BackupService {
     }
     final salt = base64Decode(saltB64);
     final params = KdfParams.fromJson(kdfJson.cast<String, dynamic>());
-    final kek = await crypto.deriveKek(password, Uint8List.fromList(salt), params: params);
+    final kek = await crypto.deriveKek(
+      password,
+      Uint8List.fromList(salt),
+      params: params,
+    );
     try {
-      final dek = await crypto.unwrapKey(WrappedKey.fromJson(wrapped.cast<String, dynamic>()), kek);
+      final dek = await crypto.unwrapKey(
+        WrappedKey.fromJson(wrapped.cast<String, dynamic>()),
+        kek,
+      );
       final expectedKcv = meta['vault_kcv'];
       if (expectedKcv is String && crypto.computeKcv(dek) != expectedKcv) {
-        throw const BackupException('Контрольная сумма ключа не совпадает. Копия повреждена.');
+        throw const BackupException(
+          'Контрольная сумма ключа не совпадает. Копия повреждена.',
+        );
       }
       return dek;
     } on CryptoException {
-      throw const BackupException('Неверный мастер-пароль для этой резервной копии.');
+      throw const BackupException(
+        'Неверный мастер-пароль для этой резервной копии.',
+      );
     } finally {
       kek.fillRange(0, kek.length, 0);
     }
@@ -238,7 +299,12 @@ class BackupService {
     final size = backup.existsSync() ? backup.lengthSync() : 0;
     final name = p.basename(backup.path);
     if (!backup.existsSync()) {
-      return BackupVerifyResult(name: name, ok: false, sizeBytes: 0, error: 'Файл резервной копии не найден.');
+      return BackupVerifyResult(
+        name: name,
+        ok: false,
+        sizeBytes: 0,
+        error: 'Файл резервной копии не найден.',
+      );
     }
     try {
       final header = readHeader(await backup.readAsBytes());
@@ -251,20 +317,41 @@ class BackupService {
           error: 'Копия создана другим хранилищем (не совпадает контрольная сумма ключа).',
         );
       }
-      final tree = await unpackBackup(backup: backup, dek: dek, workDir: workDir);
+      final tree = await unpackBackup(
+        backup: backup,
+        dek: dek,
+        workDir: workDir,
+      );
       var files = 0;
       final manifestFile = File(p.join(tree.path, 'backup_manifest.json'));
       if (manifestFile.existsSync()) {
         try {
-          final manifest = (jsonDecode(await manifestFile.readAsString()) as Map).cast<String, dynamic>();
+          final manifest = (jsonDecode(
+            await manifestFile.readAsString(),
+          ) as Map).cast<String, dynamic>();
           files = ((manifest['files_sha256'] as Map?) ?? const {}).length;
         } catch (_) {}
       }
-      return BackupVerifyResult(name: name, ok: true, sizeBytes: size, filesVerified: files);
+      return BackupVerifyResult(
+        name: name,
+        ok: true,
+        sizeBytes: size,
+        filesVerified: files,
+      );
     } on BackupException catch (e) {
-      return BackupVerifyResult(name: name, ok: false, sizeBytes: size, error: e.message);
+      return BackupVerifyResult(
+        name: name,
+        ok: false,
+        sizeBytes: size,
+        error: e.message,
+      );
     } catch (e) {
-      return BackupVerifyResult(name: name, ok: false, sizeBytes: size, error: 'Ошибка проверки: ${e.runtimeType}');
+      return BackupVerifyResult(
+        name: name,
+        ok: false,
+        sizeBytes: size,
+        error: 'Ошибка проверки: ${e.runtimeType}',
+      );
     }
   }
 
@@ -286,9 +373,16 @@ class BackupService {
     final zipTmp = File(p.join(workDir.path, 'payload.zip'));
     final key = crypto.hkdf(dek, 'backup');
     try {
-      await DefaultCryptoService().decryptFile(encTmp, zipTmp, key, _backupUuid(vaultId));
+      await DefaultCryptoService().decryptFile(
+        encTmp,
+        zipTmp,
+        key,
+        _backupUuid(vaultId),
+      );
     } on CryptoException {
-      throw const BackupException('Не удалось расшифровать резервную копию: файл повреждён или изменён.');
+      throw const BackupException(
+        'Не удалось расшифровать резервную копию: файл повреждён или изменён.',
+      );
     } finally {
       key.fillRange(0, key.length, 0);
     }
@@ -311,17 +405,24 @@ class BackupService {
     final manifestFile = File(p.join(out.path, 'backup_manifest.json'));
     if (manifestFile.existsSync()) {
       try {
-        final man = (jsonDecode(manifestFile.readAsStringSync()) as Map).cast<String, dynamic>();
+        final man = (jsonDecode(manifestFile.readAsStringSync()) as Map)
+            .cast<String, dynamic>();
         final sums = man['files_sha256'];
         if (sums is Map) {
           for (final entry in sums.entries) {
             final target = File(p.join(out.path, entry.key.toString()));
             if (!target.existsSync()) {
-              throw const BackupException('Резервная копия неполная: отсутствует файл из манифеста.');
+              throw const BackupException(
+                'Резервная копия неполная: отсутствует файл из манифеста.',
+              );
             }
-            final actual = sha256.convert(await target.readAsBytes()).toString();
+            final actual = sha256
+                .convert(await target.readAsBytes())
+                .toString();
             if (actual != entry.value.toString()) {
-              throw const BackupException('Контрольная сумма SHA-256 файла копии не совпадает. Копия повреждена.');
+              throw const BackupException(
+                'Контрольная сумма SHA-256 файла копии не совпадает. Копия повреждена.',
+              );
             }
           }
         }
@@ -341,9 +442,19 @@ class BackupService {
     required Directory vaultDir,
     void Function(String stage)? onStage,
   }) async {
-    final workRoot = Directory(p.join(Directory.systemTemp.path, 'docradar_restore_${const Uuid().v4()}'));
+    final workRoot = Directory(
+      p.join(
+        AppPathsResolver.tempRoot.path,
+        'docradar_restore_${const Uuid().v4()}',
+      ),
+    );
     try {
-      final unpacked = await unpackBackup(backup: backup, dek: dek, workDir: workRoot, onStage: onStage);
+      final unpacked = await unpackBackup(
+        backup: backup,
+        dek: dek,
+        workDir: workRoot,
+        onStage: onStage,
+      );
       Directory? movedTo;
       if (vaultDir.existsSync()) {
         final stamp = DateTime.now().millisecondsSinceEpoch;
@@ -351,12 +462,17 @@ class BackupService {
         await vaultDir.rename(movedTo.path);
       }
       await _copyDir(unpacked, vaultDir);
-      final meta = (jsonDecode(File(p.join(vaultDir.path, 'vault_meta.json')).readAsStringSync()) as Map).cast<String, dynamic>();
+      final meta = (jsonDecode(
+        File(p.join(vaultDir.path, 'vault_meta.json')).readAsStringSync(),
+      ) as Map).cast<String, dynamic>();
       var docs = 0;
       try {
-        final manifestFile = File(p.join(unpacked.path, 'backup_manifest.json'));
+        final manifestFile = File(
+          p.join(unpacked.path, 'backup_manifest.json'),
+        );
         if (manifestFile.existsSync()) {
-          final man = (jsonDecode(manifestFile.readAsStringSync()) as Map).cast<String, dynamic>();
+          final man = (jsonDecode(manifestFile.readAsStringSync()) as Map)
+              .cast<String, dynamic>();
           docs = (man['documents'] as num?)?.toInt() ?? 0;
         }
       } catch (_) {}
@@ -388,10 +504,16 @@ class BackupService {
   }
 
   /// Copies a finished backup into `vault/backups` under a chosen name.
-  Future<File> keepLocalCopy(File backup, Directory vaultDir, {String? name}) async {
-    final outDir = Directory(p.join(vaultDir.path, 'backups'))..createSync(recursive: true);
+  Future<File> keepLocalCopy(
+    File backup,
+    Directory vaultDir, {
+    String? name,
+  }) async {
+    final outDir = Directory(p.join(vaultDir.path, 'backups'))
+      ..createSync(recursive: true);
     final target = File(p.join(outDir.path, name ?? p.basename(backup.path)));
-    if (target.existsSync() && target.path != backup.path) await target.delete();
+    if (target.existsSync() && target.path != backup.path)
+      await target.delete();
     if (target.path != backup.path) await backup.copy(target.path);
     return target;
   }
@@ -399,11 +521,21 @@ class BackupService {
   List<BackupFileInfo> listLocalBackups(Directory vaultDir) {
     final dir = Directory(p.join(vaultDir.path, 'backups'));
     if (!dir.existsSync()) return const [];
-    final items = dir.listSync().whereType<File>().where((f) => f.path.endsWith('.drbackup')).map((f) {
-      final st = f.statSync();
-      return BackupFileInfo(name: p.basename(f.path), sizeBytes: st.size, modifiedAt: st.modified);
-    }).toList()
-      ..sort((a, b) => b.name.compareTo(a.name));
+    final items =
+        dir
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.drbackup'))
+            .map((f) {
+              final st = f.statSync();
+              return BackupFileInfo(
+                name: p.basename(f.path),
+                sizeBytes: st.size,
+                modifiedAt: st.modified,
+              );
+            })
+            .toList()
+          ..sort((a, b) => b.name.compareTo(a.name));
     return items;
   }
 
@@ -447,7 +579,11 @@ class BackupService {
     return client;
   }
 
-  Future<bool> testWebDav({required String url, required String user, required String password}) async {
+  Future<bool> testWebDav({
+    required String url,
+    required String user,
+    required String password,
+  }) async {
     try {
       final client = _dav(url, user, password);
       await client.ping();
@@ -484,12 +620,13 @@ class BackupService {
       if (retention > 0) {
         try {
           final files = await client.readDir(remoteDir);
-          final backups = files.where((f) => (f.name ?? '').endsWith('.drbackup')).toList()
-            ..sort((a, b) {
-              final an = a.name ?? '';
-              final bn = b.name ?? '';
-              return bn.compareTo(an);
-            });
+          final backups =
+              files.where((f) => (f.name ?? '').endsWith('.drbackup')).toList()
+                ..sort((a, b) {
+                  final an = a.name ?? '';
+                  final bn = b.name ?? '';
+                  return bn.compareTo(an);
+                });
           for (final old in backups.skip(retention)) {
             final name = old.name;
             if (name == null || name.isEmpty) continue;
@@ -501,7 +638,9 @@ class BackupService {
       }
       SafeLog.info('Backup uploaded to WebDAV', name: 'backup');
     } catch (e) {
-      throw BackupException('WebDAV: не удалось загрузить копию (${e.runtimeType}). Проверьте адрес, логин и пароль приложения.');
+      throw BackupException(
+        'WebDAV: не удалось загрузить копию (${e.runtimeType}). Проверьте адрес, логин и пароль приложения.',
+      );
     }
   }
 
@@ -517,11 +656,19 @@ class BackupService {
       final files = await client.readDir(remoteDir);
       return files
           .where((f) => (f.name ?? '').endsWith('.drbackup'))
-          .map((f) => BackupFileInfo(name: f.name!, sizeBytes: f.size ?? 0, modifiedAt: f.mTime))
+          .map(
+            (f) => BackupFileInfo(
+              name: f.name!,
+              sizeBytes: f.size ?? 0,
+              modifiedAt: f.mTime,
+            ),
+          )
           .toList()
         ..sort((a, b) => b.name.compareTo(a.name));
     } catch (e) {
-      throw BackupException('WebDAV: не удалось получить список копий (${e.runtimeType}).');
+      throw BackupException(
+        'WebDAV: не удалось получить список копий (${e.runtimeType}).',
+      );
     }
   }
 
@@ -538,11 +685,18 @@ class BackupService {
     try {
       final bytes = await client.read('$remoteDir/${p.basename(name)}');
       targetDir.createSync(recursive: true);
-      final out = File(p.join(targetDir.path, 'webdav_${SyncAuth.sha256Hex(bytes).substring(0, 8)}_${p.basename(name)}'));
+      final out = File(
+        p.join(
+          targetDir.path,
+          'webdav_${SyncAuth.sha256Hex(bytes).substring(0, 8)}_${p.basename(name)}',
+        ),
+      );
       await out.writeAsBytes(Uint8List.fromList(bytes), flush: true);
       return out;
     } catch (e) {
-      throw BackupException('WebDAV: не удалось скачать копию (${e.runtimeType}).');
+      throw BackupException(
+        'WebDAV: не удалось скачать копию (${e.runtimeType}).',
+      );
     }
   }
 }

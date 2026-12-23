@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/app_version.dart';
 import '../core/archive/auto_router/auto_router_engine.dart';
 import '../core/archive/bulk_import_service.dart';
 import '../core/archive/incremental_backup_service.dart';
@@ -21,11 +22,24 @@ import '../core/archive/thumbnail_generator.dart';
 import '../core/archive/on_demand/blob_cache_manager.dart';
 import '../core/archive/on_demand/endpoint_resolver.dart';
 import '../core/archive/on_demand/pc_status_monitor.dart';
+import '../core/archive/on_demand/wake_on_lan.dart';
+import '../core/calendar/financial_calendar.dart';
 import '../core/calendar/traffic_light_evaluator.dart';
 import '../core/calendar/workday_calculator.dart';
 import '../core/crypto/blob_store.dart';
 import '../core/crypto/crypto_service.dart';
 import '../core/crypto/vault_manager.dart';
+import '../core/documents/cover_letter_generator.dart';
+import '../core/documents/requisites_formatter.dart';
+import '../core/import/eml_parser.dart';
+import '../core/platform/app_paths_resolver.dart';
+import '../core/security/biometric_auth_service.dart';
+import '../core/security/telegram_notifier.dart';
+import '../core/tunnel/cloudflared_downloader.dart';
+import '../core/tunnel/tunnel_manager.dart';
+import '../core/tunnel/tunnel_state.dart';
+import '../core/web_server/web_access_server.dart';
+import '../core/web_server/web_auth_middleware.dart' show WebAuthService;
 import '../core/database/app_database.dart';
 import '../core/ocr/ocr_field_parser.dart';
 import '../core/ocr/ocr_quality.dart';
@@ -54,6 +68,7 @@ import '../services/export_service.dart';
 import '../services/notification_service.dart';
 import '../services/ocr_service.dart';
 import '../services/pdf_render_service.dart';
+import '../services/recovery_key_service.dart';
 import '../services/report_service.dart';
 import '../features/reports/xlsx_exporter.dart' show ReportDocumentRow;
 import '../services/sync/sync_client.dart';
@@ -68,6 +83,7 @@ import '../services/vault_health_service.dart';
 import '../services/watch_folder_service.dart';
 import 'secure_key_store.dart';
 import 'settings.dart';
+import 'web_vault_backend.dart';
 
 enum VaultStage { loading, onboarding, locked, unlocked }
 
@@ -152,7 +168,12 @@ class AppController extends ChangeNotifier {
     this.kdfParams,
     this.useLocalAuth = true,
     UpdateService? updateService,
-  }) : _updateService = updateService {
+    this.pathsResolver,
+    BiometricAuthService? biometricAuth,
+    TelegramNotifier? telegramNotifier,
+  }) : _updateService = updateService,
+       _biometricAuth = biometricAuth,
+       telegramNotifier = telegramNotifier ?? TelegramNotifier() {
     cryptoService = crypto ?? DefaultCryptoService();
     this.secureStore = secureStore ?? FlutterSecureKeyStore();
   }
@@ -160,8 +181,23 @@ class AppController extends ChangeNotifier {
   final Directory? rootDirOverride;
   final KdfParams? kdfParams;
   final bool useLocalAuth;
+  final AppPathsResolver? pathsResolver;
+  BiometricAuthService? _biometricAuth;
+  final TelegramNotifier telegramNotifier;
   late final CryptoService cryptoService;
-  late final SecureKeyStore secureStore;
+  late SecureKeyStore secureStore;
+
+  bool get isPortable => pathsResolver?.portable ?? AppPathsResolver.isPortable;
+
+  BiometricAuthService? get _biometrics {
+    if (!useLocalAuth) return null;
+    return _biometricAuth ??= BiometricAuthService();
+  }
+
+  RecoveryKeyService get recoveryKeyService =>
+      RecoveryKeyService(vault: vault, crypto: cryptoService);
+
+  TelegramNotifier get telegram => telegramNotifier;
 
   VaultStage stage = VaultStage.loading;
   bool busy = false;
@@ -194,6 +230,7 @@ class AppController extends ChangeNotifier {
   bool ocrEngineAvailable = false;
   bool biometricsAvailable = false;
   bool biometricsEnabled = false;
+  bool _legacyBiometricBinding = false;
 
   AppDatabase? db;
   BlobStore? blobs;
@@ -288,6 +325,38 @@ class AppController extends ChangeNotifier {
   bool syncing = false;
   bool _syncingLive = false;
 
+  // Inspection / kiosk mode (E4.1).
+  bool _inspectionMode = false;
+  Set<String> _inspectionDocIds = const {};
+  String _inspectionTitle = '';
+  bool get inspectionMode => _inspectionMode;
+  Set<String> get inspectionDocIds => _inspectionDocIds;
+  String get inspectionTitle => _inspectionTitle;
+  List<DocumentView> get inspectionViews => [
+    for (final v in views)
+      if (_inspectionDocIds.contains(v.id) && v.doc.isDeleted == 0) v,
+  ];
+
+  // Embedded Web access + TunnelManager (W2/W3).
+  WebAccessServer? webAccessServer;
+  TunnelManager? tunnelManager;
+  WebAuthService? _webAuth;
+  StreamSubscription<TunnelState>? _tunnelSub;
+  bool webAccessBusy = false;
+  String? webAccessMessage;
+  final CloudflaredDownloader cloudflaredDownloader = CloudflaredDownloader();
+  bool get webAccessServerRunning => webAccessServer?.isRunning ?? false;
+  String? get webAccessLocalUrl =>
+      webAccessServer?.isRunning == true ? webAccessServer!.localUrl : null;
+  TunnelState get tunnelState =>
+      tunnelManager?.state ?? const TunnelState(status: TunnelStatus.offline);
+  String? get webAccessPublicUrl => tunnelState.publicUrl;
+
+  /// Whether the current session may open [docId] (always true outside
+  /// Inspection mode).
+  bool canViewDocument(String docId) =>
+      !_inspectionMode || _inspectionDocIds.contains(docId);
+
   // Import state
   bool importing = false;
 
@@ -299,6 +368,7 @@ class AppController extends ChangeNotifier {
   Timer? _refreshDebounce;
   Timer? _snoozeTimer;
   Timer? _notificationsDebounce;
+  Timer? _alertTimer;
   String? _notificationPlanSignature;
   bool _initialized = false;
   StreamSubscription<dynamic>? _linkSub;
@@ -321,12 +391,39 @@ class AppController extends ChangeNotifier {
     if (_initialized) return;
     _initialized = true;
     try {
-      final base = rootDirOverride ?? await getApplicationSupportDirectory();
-      appDir = Directory(p.join(base.path, 'DocRadar'));
-      appDir.createSync(recursive: true);
-      settingsFile = File(p.join(appDir.path, 'settings.json'));
+      if (rootDirOverride != null) {
+        final base = rootDirOverride!;
+        appDir = Directory(p.join(base.path, 'DocRadar'));
+        appDir.createSync(recursive: true);
+        settingsFile = File(p.join(appDir.path, 'settings.json'));
+        vaultDir = Directory(p.join(appDir.path, 'vault'));
+      } else if (pathsResolver != null) {
+        final resolver = pathsResolver!;
+        appDir = resolver.dataDir;
+        resolver.ensureDirectories();
+        settingsFile = resolver.configFile;
+        vaultDir = resolver.vaultDir;
+        AppPathsResolver.active = resolver;
+        if (resolver.portable && secureStore is FlutterSecureKeyStore) {
+          secureStore = PortableSecureKeyStore(
+            file: File(p.join(resolver.dataDir.path, 'secrets.enc')),
+            keyFile: File(p.join(resolver.dataDir.path, '.secrets.key')),
+            crypto: cryptoService,
+          );
+        }
+      } else {
+        final base = await getApplicationSupportDirectory();
+        appDir = Directory(p.join(base.path, 'DocRadar'));
+        appDir.createSync(recursive: true);
+        settingsFile = File(p.join(appDir.path, 'settings.json'));
+        vaultDir = Directory(p.join(appDir.path, 'vault'));
+      }
       settings = AppSettings.load(settingsFile);
-      vaultDir = Directory(p.join(appDir.path, 'vault'));
+      if (!settingsFile.existsSync()) {
+        try {
+          await settings.save(settingsFile);
+        } catch (_) {}
+      }
       syncLog = SyncLogStore(
         file: File(p.join(vaultDir.path, 'sync_log.json')),
       );
@@ -352,8 +449,21 @@ class AppController extends ChangeNotifier {
       } catch (_) {
         ocrEngineAvailable = false;
       }
-      biometricsAvailable = await _canUseBiometrics();
-      biometricsEnabled = await vault.biometricsEnabled;
+      final bio = _biometrics;
+      final mobileBiometrics =
+          !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+      if (bio != null && mobileBiometrics) {
+        biometricsAvailable = await bio.isAvailable();
+        biometricsEnabled = await bio.isEnabled();
+        if (!biometricsEnabled) {
+          // Legacy binding created by older builds; migrated on first unlock.
+          biometricsEnabled = await vault.biometricsEnabled;
+          _legacyBiometricBinding = biometricsEnabled;
+        }
+      } else {
+        biometricsAvailable = false;
+        biometricsEnabled = false;
+      }
       stage = vault.hasVault ? VaultStage.locked : VaultStage.onboarding;
       unawaited(applyDesktopSettings());
     } catch (e, st) {
@@ -570,20 +680,6 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> _canUseBiometrics() async {
-    if (!useLocalAuth) return false;
-    if (!Platform.isAndroid && !Platform.isIOS) return false;
-    try {
-      final auth = LocalAuthentication();
-      final supported = await auth.isDeviceSupported();
-      final canCheck = await auth.canCheckBiometrics;
-      final available = await auth.getAvailableBiometrics();
-      return supported && canCheck && available.isNotEmpty;
-    } catch (_) {
-      return false;
-    }
-  }
-
   Future<bool> _promptBiometrics(String reason) async {
     try {
       final auth = LocalAuthentication();
@@ -694,6 +790,48 @@ class AppController extends ChangeNotifier {
   Future<bool> unlockWithBiometrics() async {
     if (busy || !biometricsEnabled) return false;
     errorMessage = null;
+    final bio = _biometrics;
+    if (bio != null && await bio.isEnabled()) {
+      _setBusy(true, 'Биометрическая проверка');
+      try {
+        final result = await bio.unlock();
+        switch (result.status) {
+          case BiometricUnlockStatus.success:
+            await vault.unlockWithDek(result.dek!);
+            await _openVault();
+            return true;
+          case BiometricUnlockStatus.fallbackToPassword:
+            errorMessage =
+                'После 5 неудачных попыток биометрии введите мастер-пароль.';
+            notifyListeners();
+            return false;
+          case BiometricUnlockStatus.invalidated:
+            biometricsEnabled = false;
+            errorMessage = 'Биометрический ключ сброшен (изменён набор отпечатков/лица). Введите мастер-пароль и включите биометрию заново.';
+            notifyListeners();
+            return false;
+          case BiometricUnlockStatus.unavailable:
+            errorMessage = 'Биометрия недоступна. Введите мастер-пароль.';
+            notifyListeners();
+            return false;
+          case BiometricUnlockStatus.cancelled:
+          case BiometricUnlockStatus.failed:
+            errorMessage = 'Биометрическая проверка не пройдена.';
+            notifyListeners();
+            return false;
+        }
+      } catch (e) {
+        errorMessage = _friendlyError(e);
+        if (e is CryptoException) {
+          await bio.invalidate();
+          biometricsEnabled = false;
+        }
+        return false;
+      } finally {
+        _setBusy(false);
+      }
+    }
+    // Legacy path used on desktop/tests without the native biometric service.
     if (biometricsAvailable &&
         !await _promptBiometrics(
           'Подтвердите личность, чтобы открыть DocRadar',
@@ -742,7 +880,14 @@ class AppController extends ChangeNotifier {
     _setBusy(true, 'Смена мастер-пароля');
     try {
       await vault.changeMasterPassword(next, currentPassword: current);
-      if (biometricsEnabled) await vault.enableBiometrics();
+      if (biometricsEnabled) {
+        final bio = _biometrics;
+        if (bio != null) {
+          await bio.refresh(vault.dek);
+        } else {
+          await vault.enableBiometrics();
+        }
+      }
       return null;
     } catch (e) {
       return _friendlyError(e);
@@ -755,7 +900,7 @@ class AppController extends ChangeNotifier {
     errorMessage = null;
     _setBusy(true, 'Генерация нового ключа восстановления');
     try {
-      return await vault.regenerateRecoveryKey();
+      return await recoveryKeyService.rotate();
     } catch (e) {
       errorMessage = _friendlyError(e);
       return null;
@@ -764,15 +909,48 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<String?> enableBiometrics() async {
+  /// Builds the printable «Лист экстренного доступа в сейф» PDF with QR for a
+  /// freshly generated recovery phrase.
+  Future<Uint8List> buildRecoverySheetPdf(String recoveryKey) =>
+      recoveryKeyService.buildRecoverySheetPdf(recoveryKey);
+
+  Future<String?> enableBiometrics({String? masterPassword}) async {
+    final bio = _biometrics;
     if (!biometricsAvailable) return 'Биометрия недоступна на этом устройстве.';
-    final ok = await _promptBiometrics(
-      'Подтвердите личность, чтобы включить быстрый вход',
-    );
-    if (!ok) return 'Биометрическая проверка не пройдена.';
+    if (masterPassword != null && masterPassword.isNotEmpty) {
+      final ok = await vault.verifyPassword(masterPassword);
+      if (!ok) return 'Неверный мастер-пароль.';
+    } else if (bio != null) {
+      return 'Подтвердите мастер-пароль, чтобы включить биометрию.';
+    }
     try {
-      await vault.enableBiometrics();
+      if (bio != null) {
+        if (!bio.promptOnStorage) {
+          final ok = await bio.confirm(
+            'Подтвердите личность, чтобы включить быстрый вход',
+          );
+          if (!ok) {
+            return bio.fallbackToPasswordRequired
+                ? 'Слишком много неудачных попыток. Введите мастер-пароль.'
+                : 'Биометрическая проверка не пройдена.';
+          }
+        }
+        // On Android write itself shows the single hardware BiometricPrompt.
+        await bio.enable(vault.dek);
+      } else {
+        final ok = await _promptBiometrics(
+          'Подтвердите личность, чтобы включить быстрый вход',
+        );
+        if (!ok) return 'Биометрическая проверка не пройдена.';
+        await vault.enableBiometrics();
+      }
       biometricsEnabled = true;
+      _legacyBiometricBinding = false;
+      if (bio != null) {
+        try {
+          await vault.disableBiometrics();
+        } catch (_) {}
+      }
       notifyListeners();
       return null;
     } catch (e) {
@@ -781,9 +959,31 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> disableBiometrics() async {
-    await vault.disableBiometrics();
+    _legacyBiometricBinding = false;
+    final bio = _biometrics;
+    if (bio != null) {
+      await bio.disable();
+      await vault.disableBiometrics();
+    } else {
+      await vault.disableBiometrics();
+    }
     biometricsEnabled = false;
     notifyListeners();
+  }
+
+  /// Step-up confirmation through biometrics for dangerous actions (removing
+  /// Legal Hold, viewing the Recovery Key, bulk deletion, leaving Inspection
+  /// mode). Returns false when the caller should ask for the master password.
+  Future<bool> confirmStepUp(String reason) async {
+    final bio = _biometrics;
+    if (bio == null || !biometricsEnabled) return false;
+    final ok = await bio.confirm(reason);
+    if (!ok && bio.fallbackToPasswordRequired) {
+      errorMessage =
+          'После 5 неудачных попыток биометрии требуется мастер-пароль.';
+      notifyListeners();
+    }
+    return ok;
   }
 
   Future<void> _openVault() async {
@@ -852,13 +1052,33 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _afterUnlock() async {
-    // Auto-purge trash items older than 90 days (tombstones + orphan blobs).
+    // Auto-purge trash items according to the configured retention (30/90 or
+    // never = 0).
     try {
-      final purged = await repo.purgeExpiredTrash();
-      if (purged > 0) await refresh(notify: false);
+      if (settings.trashRetentionDays > 0) {
+        final purged = await repo.purgeExpiredTrash(
+          olderThanDays: settings.trashRetentionDays,
+        );
+        if (purged > 0) await refresh(notify: false);
+      }
     } catch (_) {}
+    // Migrate the legacy biometric binding to the hardware Keystore service.
+    if (_legacyBiometricBinding && _biometrics != null) {
+      try {
+        await _biometrics!.enable(vault.dek);
+        await vault.disableBiometrics();
+        _legacyBiometricBinding = false;
+      } catch (_) {}
+    }
+    _inspectionMode = false;
+    _inspectionDocIds = const {};
+    _inspectionTitle = '';
     NotificationService.instance.attachStateDir(appDir);
     await refreshNotifications();
+    _alertTimer?.cancel();
+    _alertTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      if (isUnlocked && !syncing) unawaited(refreshNotifications());
+    });
     unawaited(NotificationService.instance.registerBackgroundRefresh());
     unawaited(applyDesktopSettings());
     unawaited(
@@ -886,6 +1106,9 @@ class AppController extends ChangeNotifier {
     // Android: reschedule notifications after reboot when the app is opened.
     if (!kIsWeb && Platform.isAndroid && settings.notificationsEnabled) {
       unawaited(NotificationService.instance.registerBackgroundRefresh());
+    }
+    if (!kIsWeb && settings.webAccessEnabled) {
+      unawaited(startWebAccess());
     }
   }
 
@@ -1065,6 +1288,8 @@ class AppController extends ChangeNotifier {
     _snoozeTimer = null;
     _notificationsDebounce?.cancel();
     _notificationsDebounce = null;
+    _alertTimer?.cancel();
+    _alertTimer = null;
     _notificationPlanSignature = null;
     notificationsScheduled = 0;
     _updateTimer?.cancel();
@@ -1081,9 +1306,13 @@ class AppController extends ChangeNotifier {
     _live = null;
     _liveReconnect?.cancel();
     _liveReconnect = null;
+    await stopWebAccess(disableSetting: false);
     await syncServer?.stop();
     syncServer = null;
     pairingSession = null;
+    _inspectionMode = false;
+    _inspectionDocIds = const {};
+    _inspectionTitle = '';
     unawaited(_syncDiscovery.stopBroadcast());
     liveConnected = false;
     final repository = _repo;
@@ -1469,6 +1698,18 @@ class AppController extends ChangeNotifier {
       _unlockedPrivateWorkspaces.contains(workspaceId);
   bool isWorkspaceLocked(Workspace w) =>
       w.isPrivate == 1 && !isWorkspaceUnlocked(w.id);
+
+  /// Public visibility predicate shared with the Web access backend so locked
+  /// private workspaces are never exposed through `/api/v1`.
+  bool isViewAccessible(DocumentView v) => !isWorkspaceLocked(v.workspace);
+
+  bool isWorkspaceAccessible(String workspaceId) {
+    for (final w in workspaces) {
+      if (w.id == workspaceId) return !isWorkspaceLocked(w);
+    }
+    return true;
+  }
+
   bool hasWorkspacePin(String workspaceId) =>
       _workspacePins.containsKey(workspaceId);
 
@@ -1700,6 +1941,7 @@ class AppController extends ChangeNotifier {
     final autoUpdateWas = settings.autoUpdateEnabled;
     final autoUpdateFolderWas = settings.autoUpdateFolder;
     final autoInstallWas = settings.autoUpdateAutoInstall;
+    final trashRetentionWas = settings.trashRetentionDays;
     mutate(settings);
     _settingsWritesPending++;
     final write = _settingsWriteQueue
@@ -1717,6 +1959,17 @@ class AppController extends ChangeNotifier {
       );
       if (settings.autoArchiveAfterDays > 0) {
         unawaited(autoArchiveClosedDocuments());
+      }
+      if (settings.trashRetentionDays != trashRetentionWas &&
+          settings.trashRetentionDays > 0) {
+        unawaited(() async {
+          try {
+            final purged = await repo.purgeExpiredTrash(
+              olderThanDays: settings.trashRetentionDays,
+            );
+            if (purged > 0) await refresh();
+          } catch (_) {}
+        }());
       }
       unawaited(runArchiveCacheMaintenance());
       if (settings.autoUpdateEnabled != autoUpdateWas ||
@@ -1774,6 +2027,7 @@ class AppController extends ChangeNotifier {
     );
     notificationPlan = plan;
     _armSnoozeTimer();
+    unawaited(_maybeSendTelegramAlerts(plan));
     try {
       await NotificationService.instance.updateHomeWidget(plan);
     } catch (_) {}
@@ -1856,9 +2110,17 @@ class AppController extends ChangeNotifier {
     return base[0].toUpperCase() + base.substring(1);
   }
 
+  static bool _isEmlFile(File file) =>
+      p.basename(file.path).toLowerCase().endsWith('.eml');
+
+  static bool _isSignatureFile(File file) =>
+      ExportService.isSignatureFilename(p.basename(file.path));
+
   /// Imports files into the Inbox (or directly into the registry). Each file is
   /// stored as an encrypted attachment, hashed for duplicate detection and,
-  /// when possible, OCR'd to pre-fill card fields.
+  /// when possible, OCR'd to pre-fill card fields. `.eml` creates a
+  /// `correspondence` card with MIME attachments; `.sig`/`.p7s` pairs are
+  /// linked to their parent attachment (role `signature`).
   Future<List<ImportItemResult>> importFiles(
     List<File> files, {
     bool toInbox = true,
@@ -1867,51 +2129,357 @@ class AppController extends ChangeNotifier {
     if (!isUnlocked || files.isEmpty) return const [];
     importing = true;
     cancelRequested = false;
-    final results = <ImportItemResult>[];
+    final results = List<ImportItemResult?>.filled(files.length, null);
+    final docIdByFilename = <String, String>{};
     _setBusy(true, 'Обработка файлов: 0 из ${files.length}');
     try {
+      var processed = 0;
+      Future<ImportItemResult> importOne(
+        int i,
+        File file, {
+        String? targetDocumentId,
+        String? parentAttachmentId,
+        String? roleOverride,
+        bool skipOcr = false,
+      }) async {
+        final name = p.basename(file.path);
+        busyLabel =
+            'Обработка файлов: ${processed + 1} из ${files.length} · $name';
+        progress = processed / files.length;
+        notifyListeners();
+        return _importSingle(
+          file,
+          toInbox: toInbox,
+          workspaceId: workspaceId,
+          baseProgress: processed / files.length,
+          span: 1 / files.length,
+          targetDocumentId: targetDocumentId,
+          parentAttachmentId: parentAttachmentId,
+          roleOverride: roleOverride,
+          skipOcr: skipOcr,
+        );
+      }
+
+      // Pass 1: regular files and .eml messages (parents before signatures).
       for (var i = 0; i < files.length; i++) {
+        final file = files[i];
+        final name = p.basename(file.path);
+        if (_isSignatureFile(file)) continue;
+        processed++;
         if (cancelRequested) {
-          results.add(
-            ImportItemResult(
-              filename: p.basename(files[i].path),
-              status: 'cancelled',
-              message: 'Импорт отменён.',
-            ),
+          results[i] = ImportItemResult(
+            filename: name,
+            status: 'cancelled',
+            message: 'Импорт отменён.',
           );
           continue;
         }
-        final file = files[i];
-        final name = p.basename(file.path);
-        busyLabel = 'Обработка файлов: ${i + 1} из ${files.length} · $name';
-        progress = i / files.length;
-        notifyListeners();
         try {
-          final item = await _importSingle(
-            file,
-            toInbox: toInbox,
-            workspaceId: workspaceId,
-            baseProgress: i / files.length,
-            span: 1 / files.length,
-          );
-          results.add(item);
+          final item = _isEmlFile(file)
+              ? await _importEml(
+                  file,
+                  toInbox: toInbox,
+                  workspaceId: workspaceId,
+                  baseProgress: processed / files.length,
+                  span: 1 / files.length,
+                )
+              : await importOne(i, file);
+          results[i] = item;
+          final docId = item.documentId ?? item.existingDocumentId;
+          if (docId != null) docIdByFilename[name.toLowerCase()] = docId;
         } catch (e) {
           SafeLog.warn('Import failed: ${e.runtimeType}', name: 'import');
-          results.add(
-            ImportItemResult(
-              filename: name,
-              status: 'failed',
-              message: _friendlyError(e),
-            ),
+          results[i] = ImportItemResult(
+            filename: name,
+            status: 'failed',
+            message: _friendlyError(e),
+          );
+        }
+      }
+
+      // Pass 2: .sig / .p7s files attach to their parent document.
+      for (var i = 0; i < files.length; i++) {
+        final file = files[i];
+        if (!_isSignatureFile(file)) continue;
+        final name = p.basename(file.path);
+        processed++;
+        if (cancelRequested) {
+          results[i] = ImportItemResult(
+            filename: name,
+            status: 'cancelled',
+            message: 'Импорт отменён.',
+          );
+          continue;
+        }
+        try {
+          final baseName = ExportService.signatureParentName(name)
+              .toLowerCase();
+          String? targetDocId =
+              docIdByFilename[baseName] ??
+              docIdByFilename['${p.basenameWithoutExtension(baseName)}.pdf'];
+          if (targetDocId == null) {
+            final existingParent = await _findParentAttachmentByFilename(
+              baseName,
+            );
+            targetDocId = existingParent?.documentId;
+          }
+          String? parentAttId;
+          if (targetDocId != null) {
+            parentAttId = await _findParentAttachmentId(targetDocId, baseName);
+          }
+          final item = await importOne(
+            i,
+            file,
+            targetDocumentId: targetDocId,
+            parentAttachmentId: parentAttId,
+            roleOverride: 'signature',
+            skipOcr: true,
+          );
+          results[i] = item;
+          if (targetDocId != null && item.status == 'imported') {
+            await _auditSignatureLink(targetDocId, name);
+          }
+        } catch (e) {
+          SafeLog.warn(
+            'Signature import failed: ${e.runtimeType}',
+            name: 'import',
+          );
+          results[i] = ImportItemResult(
+            filename: name,
+            status: 'failed',
+            message: _friendlyError(e),
           );
         }
       }
       await refresh();
-      return results;
+      return [
+        for (final r in results)
+          r ??
+              ImportItemResult(
+                filename: '',
+                status: 'failed',
+                message: 'Не обработан.',
+              ),
+      ];
     } finally {
       importing = false;
       _setBusy(false);
     }
+  }
+
+  Future<void> _auditSignatureLink(String docId, String filename) async {
+    try {
+      await repo.patchDocument(
+        docId,
+        const DocumentsCompanion(),
+        auditEvent: 'signature_linked',
+        auditPayload: {'filename': filename},
+      );
+    } catch (_) {}
+  }
+
+  Future<({String documentId, String attachmentId})?>
+  _findParentAttachmentByFilename(String baseName) async {
+    final atts = await repo.db.select(repo.db.attachments).get();
+    final lower = baseName.toLowerCase();
+    for (final a in atts) {
+      if (a.isDeleted != 0) continue;
+      if (a.role == 'signature') continue;
+      if (a.originalFilename.toLowerCase() == lower) {
+        return (documentId: a.documentId, attachmentId: a.id);
+      }
+    }
+    // Fallback: compare without extension (dogovor.sig -> dogovor.pdf/docx).
+    final stem = p.basenameWithoutExtension(baseName).toLowerCase();
+    for (final a in atts) {
+      if (a.isDeleted != 0 || a.role == 'signature') continue;
+      if (p.basenameWithoutExtension(a.originalFilename).toLowerCase() ==
+          stem) {
+        return (documentId: a.documentId, attachmentId: a.id);
+      }
+    }
+    return null;
+  }
+
+  Future<String?> _findParentAttachmentId(String docId, String baseName) async {
+    final atts = await (repo.db.select(
+      repo.db.attachments,
+    )..where((t) => t.documentId.equals(docId) & t.isDeleted.equals(0))).get();
+    final lower = baseName.toLowerCase();
+    for (final a in atts) {
+      if (a.role == 'signature') continue;
+      if (a.originalFilename.toLowerCase() == lower) return a.id;
+    }
+    final stem = p.basenameWithoutExtension(baseName).toLowerCase();
+    for (final a in atts) {
+      if (a.role == 'signature') continue;
+      if (p.basenameWithoutExtension(a.originalFilename).toLowerCase() ==
+          stem) {
+        return a.id;
+      }
+    }
+    // Never attach a signature to an unrelated file by guessing.
+    return null;
+  }
+
+  /// Imports a `.eml` message as a `correspondence` card: From → issuer,
+  /// Date → issue date, Subject → title, text body → notes, and every MIME
+  /// attachment is stored encrypted (signatures linked to their parent) and
+  /// queued for OCR when auto-OCR is enabled.
+  Future<ImportItemResult> _importEml(
+    File file, {
+    required bool toInbox,
+    String? workspaceId,
+    required double baseProgress,
+    required double span,
+  }) async {
+    final name = p.basename(file.path);
+    final repository = repo;
+    final msg = await EmlParser.parseFile(file);
+    final fields = EmlParser.toDocumentFields(msg);
+    final title = (fields['title'] as String?) ?? 'Письмо без темы';
+    // Skip a repeated import of the same .eml (same subject/from/body).
+    try {
+      final existingRows =
+          await (repository.db.select(repository.db.documents)..where(
+                (t) =>
+                    t.isDeleted.equals(0) &
+                    t.docType.equals('correspondence') &
+                    t.title.equals(title),
+              ))
+              .get();
+      for (final row in existingRows) {
+        if ((row.issuer ?? '') == ((fields['issuer'] as String?) ?? '') &&
+            (row.notes ?? '') == ((fields['notes'] as String?) ?? '')) {
+          return ImportItemResult(
+            filename: name,
+            status: 'duplicate',
+            message: 'Это письмо уже импортировано в «${row.title}».',
+            existingDocumentId: row.id,
+          );
+        }
+      }
+    } catch (_) {}
+    final created = await repository.createDocument(
+      DocumentDraft(
+        workspaceId: workspaceId,
+        docType: 'correspondence',
+        title: title,
+        issuer: (fields['issuer'] as String?) ?? '',
+        issueDate: fields['issueDate'] as DateTime?,
+        notes: (fields['notes'] as String?) ?? '',
+        isInbox: toInbox,
+      ),
+      isInbox: toInbox,
+    );
+    final added = <({Attachment attachment, String filename})>[];
+    final sigs = <EmlAttachment>[];
+    for (final att in msg.attachments) {
+      if (att.isSignature || ExportService.isSignatureFilename(att.filename)) {
+        sigs.add(att);
+        continue;
+      }
+      final res = await repository.addAttachmentBytes(
+        created.id,
+        att.bytes,
+        filename: att.filename,
+        mimeType: att.mimeType,
+        role: 'primary',
+      );
+      final stored = res.attachment;
+      if (stored != null)
+        added.add((attachment: stored, filename: att.filename));
+    }
+    for (final sig in sigs) {
+      final base = ExportService.signatureParentName(sig.filename)
+          .toLowerCase();
+      String? parentId;
+      for (final a in added) {
+        if (a.filename.toLowerCase() == base) {
+          parentId = a.attachment.id;
+          break;
+        }
+      }
+      await repository.addAttachmentBytes(
+        created.id,
+        sig.bytes,
+        filename: sig.filename,
+        mimeType: sig.mimeType,
+        role: 'signature',
+        parentAttachmentId: parentId,
+      );
+    }
+    if (settings.ocrAutoOnImport && added.isNotEmpty) {
+      final store = blobs;
+      for (final entry in added) {
+        if (cancelRequested) break;
+        File? tmp;
+        try {
+          tmp = await store?.decryptToTemp(
+            entry.attachment.blobUuid,
+            repository.dek,
+            filename: entry.filename,
+            expectedSha256: entry.attachment.sha256Hash,
+          );
+          if (tmp == null) continue;
+          final outcome = await ocr.recognizeFile(
+            tmp,
+            filename: entry.filename,
+            mimeType: entry.attachment.mimeType,
+            options: settings.ocrOptions,
+            isCancelled: () => cancelRequested,
+          );
+          await repository.updateAttachmentOcr(
+            entry.attachment.id,
+            ocrText: outcome.text,
+            qualityScore: outcome.qualityScore,
+            status: outcome.dbStatus,
+            pageCount: outcome.pageCount > 0 ? outcome.pageCount : 1,
+          );
+          if (outcome.text.trim().isNotEmpty) {
+            final suggestions = OcrFieldParser(calendar: calendar)
+                .parse(outcome.text, today: repository.today);
+            await _applySuggestions(
+              created.id,
+              suggestions,
+              fallbackTitle: title,
+              onlyIfInbox: toInbox,
+            );
+          }
+          if (store != null) store.deleteTempFile(tmp);
+          tmp = null;
+        } catch (e) {
+          SafeLog.warn(
+            'EML attachment OCR failed: ${e.runtimeType}',
+            name: 'import',
+          );
+          try {
+            await repository.updateAttachmentOcr(
+              entry.attachment.id,
+              ocrText: '',
+              qualityScore: 0,
+              status: 'failed',
+            );
+          } catch (_) {}
+        } finally {
+          if (tmp != null) {
+            try {
+              if (tmp.existsSync()) tmp.deleteSync();
+            } catch (_) {}
+          }
+        }
+      }
+    }
+    await _autoRouteIfEnabled(created.id);
+    final sigCount = sigs.length;
+    final attCount = added.length;
+    return ImportItemResult(
+      filename: name,
+      status: 'imported',
+      message:
+          'Письмо импортировано: вложений $attCount${sigCount > 0 ? ', подписей ЭЦП $sigCount' : ''}.',
+      documentId: created.id,
+    );
   }
 
   Future<ImportItemResult> _importSingle(
@@ -1920,13 +2488,19 @@ class AppController extends ChangeNotifier {
     String? workspaceId,
     required double baseProgress,
     required double span,
+    String? targetDocumentId,
+    String? parentAttachmentId,
+    String? roleOverride,
+    bool skipOcr = false,
   }) async {
     final name = p.basename(file.path);
     final mime = VaultRepository.guessMimeType(name);
     final sha = await VaultRepository.hashFile(file);
     final existing = await attachmentsBySha(sha);
     final repository = repo;
-    if (existing.isNotEmpty) {
+    final title = titleFromFilename(name);
+    final role = roleOverride ?? 'primary';
+    if (existing.isNotEmpty && role != 'signature') {
       final dup = existing.first;
       final dupView = viewById(dup.documentId);
       final title = dupView?.title ?? 'другом документе';
@@ -1937,25 +2511,35 @@ class AppController extends ChangeNotifier {
         existingDocumentId: dup.documentId,
       );
     }
-    final title = titleFromFilename(name);
-    final created = await repository.createDocument(
-      DocumentDraft(
-        workspaceId: workspaceId,
-        docType: 'standard',
-        title: title,
+    DocumentView? created;
+    DocumentView? targetView;
+    if (targetDocumentId != null) {
+      targetView = await repository.loadView(targetDocumentId);
+      if (targetView == null) {
+        throw StateError('Документ для подписи не найден.');
+      }
+    } else {
+      created = await repository.createDocument(
+        DocumentDraft(
+          workspaceId: workspaceId,
+          docType: 'standard',
+          title: title,
+          isInbox: toInbox,
+        ),
         isInbox: toInbox,
-      ),
-      isInbox: toInbox,
-    );
+      );
+    }
+    final docId = targetDocumentId ?? created!.id;
     final res = await repository.addAttachmentFile(
-      created.id,
+      docId,
       file,
       filename: name,
       mimeType: mime,
-      role: 'primary',
+      role: role,
+      parentAttachmentId: parentAttachmentId,
     );
     if (res.isDuplicate && res.duplicateAttachment != null) {
-      await repository.purgeDocument(created.id);
+      if (created != null) await repository.purgeDocument(created.id);
       return ImportItemResult(
         filename: name,
         status: 'duplicate',
@@ -1964,15 +2548,36 @@ class AppController extends ChangeNotifier {
         existingDocumentId: res.duplicateAttachment!.documentId,
       );
     }
+    if (targetDocumentId != null) {
+      return ImportItemResult(
+        filename: name,
+        status: 'imported',
+        message: role == 'signature'
+            ? 'Подпись ЭЦП прикреплена к документу «${targetView?.title ?? ''}».'
+            : 'Файл добавлен к документу «${targetView?.title ?? ''}».',
+        documentId: targetDocumentId,
+      );
+    }
     final att =
         res.attachment ??
-        (await repository.loadView(created.id))?.attachments.firstOrNull;
+        (await repository.loadView(created!.id))?.attachments.firstOrNull;
     if (att == null) {
       return ImportItemResult(
         filename: name,
         status: 'imported',
         message: 'Файл добавлен.',
-        documentId: created.id,
+        documentId: created!.id,
+      );
+    }
+    if (skipOcr) {
+      return ImportItemResult(
+        filename: name,
+        status: 'imported',
+        message: role == 'signature'
+            ? 'Файл ЭЦП сохранён в зашифрованном виде.'
+            : 'Файл сохранён в зашифрованном виде.',
+        documentId: created!.id,
+        ocrStatus: 'pending',
       );
     }
     progress = baseProgress + span * 0.25;
@@ -2012,12 +2617,12 @@ class AppController extends ChangeNotifier {
           suggestions = OcrFieldParser(calendar: calendar)
               .parse(outcome.text, today: repository.today);
           await _applySuggestions(
-            created.id,
+            docId,
             suggestions,
             fallbackTitle: title,
             onlyIfInbox: toInbox,
           );
-          await _autoRouteIfEnabled(created.id);
+          await _autoRouteIfEnabled(docId);
         }
       } catch (e) {
         SafeLog.warn(
@@ -2060,7 +2665,7 @@ class AppController extends ChangeNotifier {
       filename: name,
       status: 'imported',
       message: msg,
-      documentId: created.id,
+      documentId: docId,
       ocrStatus: settings.ocrAutoOnImport ? outcome?.dbStatus : 'pending',
       qualityScore: outcome?.qualityScore,
       suggestions: suggestions,
@@ -2162,6 +2767,8 @@ class AppController extends ChangeNotifier {
       workdaysCount: d.Value(nextWorkdaysCount),
       estimatedCost: d.Value(fillAmount ? s.amount : existing.estimatedCost),
       currency: d.Value(nextCurrency),
+      costAmount: d.Value(fillAmount ? s.amount : existing.estimatedCost),
+      costCurrency: d.Value(nextCurrency),
       customFieldsJson: d.Value(mergedCustomFields),
     );
     final hasChanges =
@@ -2689,11 +3296,17 @@ class AppController extends ChangeNotifier {
     _setBusy(true, 'Добавление файлов: 0 из ${files.length}');
     try {
       final currentTitle = (await repository.loadView(docId))?.title ?? '';
-      for (var i = 0; i < files.length; i++) {
-        final file = files[i];
+      // Process regular files before .sig/.p7s so signatures find their parent.
+      final ordered = [
+        ...files.where((f) => !_isSignatureFile(f)),
+        ...files.where(_isSignatureFile),
+      ];
+      for (var i = 0; i < ordered.length; i++) {
+        final file = ordered[i];
         final name = p.basename(file.path);
-        busyLabel = 'Добавление файлов: ${i + 1} из ${files.length} · $name';
-        progress = i / files.length;
+        final isSig = _isSignatureFile(file);
+        busyLabel = 'Добавление файлов: ${i + 1} из ${ordered.length} · $name';
+        progress = i / ordered.length;
         notifyListeners();
         try {
           final mime = VaultRepository.guessMimeType(name);
@@ -2712,12 +3325,20 @@ class AppController extends ChangeNotifier {
             );
             continue;
           }
+          String? parentAttId;
+          if (isSig) {
+            parentAttId = await _findParentAttachmentId(
+              docId,
+              ExportService.signatureParentName(name).toLowerCase(),
+            );
+          }
           final res = await repository.addAttachmentFile(
             docId,
             file,
             filename: name,
             mimeType: mime,
-            role: role,
+            role: isSig ? 'signature' : role,
+            parentAttachmentId: parentAttId,
           );
           if (res.isDuplicate && res.duplicateAttachment != null) {
             results.add(
@@ -2734,7 +3355,7 @@ class AppController extends ChangeNotifier {
           final att = res.attachment;
           OcrOutcome? outcome;
           OcrSuggestions? suggestions;
-          if (att != null && settings.ocrAutoOnImport) {
+          if (att != null && settings.ocrAutoOnImport && !isSig) {
             try {
               final job = await runOcrForAttachment(att.id);
               outcome = job?.outcome;
@@ -2974,7 +3595,7 @@ class AppController extends ChangeNotifier {
         vaultId: vault.vaultId,
         vaultKcv: vault.kcv,
         syncKey: vault.syncKey,
-        schemaVersion: 4,
+        schemaVersion: 5,
         port: settings.syncPort,
         onChanged: () => _onRepoChanged(),
         onPairingCompleted: (_) {
@@ -3297,7 +3918,8 @@ class AppController extends ChangeNotifier {
       } catch (_) {}
     }
     // WebDAV sync fallback: fetch the encrypted blob from the WebDAV sync folder.
-    if (settings.webdavUrl.trim().isNotEmpty) {
+    if (settings.webdavUrl.trim().isNotEmpty &&
+        _portableWebDavError(settings.webdavUrl) == null) {
       try {
         final pwd = await secureStore.read('docradar.webdav.password');
         if (pwd != null && pwd.isNotEmpty) {
@@ -3433,6 +4055,12 @@ class AppController extends ChangeNotifier {
     if (url.isEmpty) {
       errorMessage =
           'Укажите WebDAV-сервер в разделе «Резервные копии» настроек.';
+      notifyListeners();
+      return null;
+    }
+    final portableErr = _portableWebDavError(url);
+    if (portableErr != null) {
+      errorMessage = portableErr;
       notifyListeners();
       return null;
     }
@@ -3873,6 +4501,11 @@ class AppController extends ChangeNotifier {
               certFingerprintSha256: fingerprint,
               lastKnownIp: d.Value(joined.host),
               lastKnownPort: d.Value(joined.port),
+              macAddress: d.Value(
+                joined.serverMacAddress.isEmpty
+                    ? existing?.macAddress
+                    : joined.serverMacAddress,
+              ),
               lastPulledHlc: d.Value(existing?.lastPulledHlc ?? ''),
               lastPushedHlc: d.Value(existing?.lastPushedHlc ?? ''),
               lastSyncAt: d.Value(existing?.lastSyncAt ?? 0),
@@ -3940,8 +4573,11 @@ class AppController extends ChangeNotifier {
       );
       if (uploadWebDav) {
         final pwd = await secureStore.read('docradar.webdav.password');
+        final portableErr = _portableWebDavError(settings.webdavUrl);
         if (settings.webdavUrl.isEmpty || pwd == null) {
           errorMessage = 'Локальная копия создана, но WebDAV не настроен (укажите сервер и пароль в разделе «Резервные копии»).';
+        } else if (portableErr != null) {
+          errorMessage = 'Локальная копия создана. $portableErr';
         } else {
           await backupService.uploadWebDav(
             backup: created,
@@ -3976,6 +4612,15 @@ class AppController extends ChangeNotifier {
     return f.isEmpty ? 'docradar-backups' : f;
   }
 
+  /// Portable mode prefers HTTPS/443 because corporate firewalls usually drop
+  /// plain HTTP; reject insecure WebDAV URLs before any credential is sent.
+  String? _portableWebDavError(String url) {
+    if (isPortable && url.trim().toLowerCase().startsWith('http://')) {
+      return 'В Portable-режиме WebDAV доступен только по HTTPS (443).';
+    }
+    return null;
+  }
+
   /// Lists encrypted backups stored on the user's WebDAV server.
   Future<List<BackupFileInfo>> listWebDavBackups({
     String? url,
@@ -3986,6 +4631,8 @@ class AppController extends ChangeNotifier {
     final urlIn = (url ?? settings.webdavUrl).trim();
     if (urlIn.isEmpty)
       throw const BackupException('Укажите адрес WebDAV в настройках.');
+    final portableErr = _portableWebDavError(urlIn);
+    if (portableErr != null) throw BackupException(portableErr);
     final userIn = (user ?? settings.webdavUser).trim();
     final pwdIn = password ?? (await readWebDavPassword()) ?? '';
     return backupService.listWebDav(
@@ -4007,6 +4654,8 @@ class AppController extends ChangeNotifier {
     final urlIn = (url ?? settings.webdavUrl).trim();
     if (urlIn.isEmpty)
       throw const BackupException('Укажите адрес WebDAV в настройках.');
+    final portableErr = _portableWebDavError(urlIn);
+    if (portableErr != null) throw BackupException(portableErr);
     final userIn = (user ?? settings.webdavUser).trim();
     final pwdIn = password ?? (await readWebDavPassword()) ?? '';
     final targetDir = Directory(p.join(vaultDir.path, 'backups'));
@@ -4849,15 +5498,18 @@ class AppController extends ChangeNotifier {
     String documentId,
     bool locked, {
     String? password,
+    bool stepUpVerified = false,
   }) async {
     if (!isUnlocked) return false;
     if (!locked) {
-      if (password == null ||
-          password.isEmpty ||
-          !await verifyMasterPassword(password)) {
-        errorMessage = 'Неверный мастер-пароль: снять Legal Hold нельзя.';
-        notifyListeners();
-        return false;
+      if (!stepUpVerified) {
+        if (password == null ||
+            password.isEmpty ||
+            !await verifyMasterPassword(password)) {
+          errorMessage = 'Неверный мастер-пароль: снять Legal Hold нельзя.';
+          notifyListeners();
+          return false;
+        }
       }
     }
     await repo.setDocumentLegalHold(documentId, locked);
@@ -5174,6 +5826,571 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Inspection mode (E4.1)
+  // ---------------------------------------------------------------------------
+
+  void enterInspectionMode(Iterable<String> docIds, {String title = ''}) {
+    final ids = <String>{};
+    for (final id in docIds) {
+      if (viewById(id) != null) ids.add(id);
+    }
+    if (ids.isEmpty) return;
+    _inspectionMode = true;
+    _inspectionDocIds = ids;
+    final trimmed = title.trim();
+    _inspectionTitle = trimmed.isEmpty ? 'Режим показа' : trimmed;
+    notifyListeners();
+  }
+
+  void enterInspectionForFolder(String folderId, {String? title}) {
+    final descendants = <String>{folderId};
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (final f in archiveFolders) {
+        final parent = f.parentId;
+        if (parent != null &&
+            descendants.contains(parent) &&
+            descendants.add(f.id)) {
+          changed = true;
+        }
+      }
+    }
+    final ids = <String>[
+      for (final v in visibleViews)
+        if (v.doc.folderId != null && descendants.contains(v.doc.folderId))
+          v.id,
+    ];
+    String folderName = title ?? '';
+    if (folderName.isEmpty) {
+      for (final f in archiveFolders) {
+        if (f.id == folderId) {
+          folderName = f.name;
+          break;
+        }
+      }
+    }
+    enterInspectionMode(
+      ids,
+      title: folderName.isEmpty ? 'Папка архива' : folderName,
+    );
+  }
+
+  void exitInspectionMode() {
+    if (!_inspectionMode) return;
+    _inspectionMode = false;
+    _inspectionDocIds = const {};
+    _inspectionTitle = '';
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Requisites / cover letter / OCR diff / financial calendar (E3/E4)
+  // ---------------------------------------------------------------------------
+
+  String requisitesFor(DocumentView view) => RequisitesFormatter.format(
+    docType: view.doc.docType,
+    title: view.title,
+    docNumber: view.doc.docNumber,
+    issueDate: view.issueDate,
+    issuer: view.doc.issuer,
+    dueDate: view.effectiveDueDate ?? view.dueDate,
+  );
+
+  CoverLetterContext coverLetterContextFor(
+    DocumentView view, {
+    String? addressee,
+    String? template,
+  }) => CoverLetterContext(
+    docTitle: view.title,
+    docType: view.doc.docType,
+    docNumber: view.doc.docNumber ?? '',
+    issueDate: view.issueDate,
+    issuer: view.doc.issuer ?? '',
+    ownerName: view.doc.ownerName ?? '',
+    dueDate: view.effectiveDueDate ?? view.dueDate,
+    executedItems: [
+      for (final a in view.actionItems)
+        if (a.isDeleted == 0 && a.status == 'done') a.description,
+    ],
+    attachments: [
+      for (final a in view.attachments)
+        if (a.isDeleted == 0) a.originalFilename,
+    ],
+    today: isUnlocked ? repo.today : DateTime.now(),
+    addressee: addressee,
+  );
+
+  Future<String> ocrTextForDocument(String docId) async {
+    if (!isUnlocked) return '';
+    final view = await repo.loadView(docId);
+    if (view == null) return '';
+    final parts = <String>[];
+    final atts = [...view.attachments]
+      ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    for (final a in atts) {
+      if (a.isDeleted != 0) continue;
+      final text = ((await repo.readOcrText(a)) ?? '').trim();
+      if (text.isNotEmpty) parts.add(text);
+    }
+    return parts.join('\n\n');
+  }
+
+  Future<({String oldText, String newText})?> versionOcrTexts(
+    String docId,
+  ) async {
+    if (!isUnlocked) return null;
+    final view = await repo.loadView(docId);
+    final parentId = view?.doc.parentVersionId;
+    if (view == null || parentId == null || parentId.isEmpty) return null;
+    return (
+      oldText: await ocrTextForDocument(parentId),
+      newText: await ocrTextForDocument(docId),
+    );
+  }
+
+  List<FinancialCalendarWindow> get financialWindows {
+    if (!isUnlocked)
+      return FinancialCalendar.compute(const [], today: DateTime.now());
+    final inputs = <FinancialCalendarInput>[];
+    for (final v in visibleViews) {
+      final due = v.effectiveDueDate ?? v.dueDate;
+      if (due == null) continue;
+      inputs.add(
+        FinancialCalendarInput(
+          documentId: v.id,
+          title: v.title,
+          category: v.doc.category ?? '',
+          dueDate: due,
+          costAmount: v.effectiveCost,
+          costCurrency: v.effectiveCurrency,
+          isDeleted: v.doc.isDeleted == 1,
+          isArchived: v.isArchived,
+          isDone: v.status == TrafficStatus.done,
+        ),
+      );
+    }
+    return FinancialCalendar.compute(inputs, today: repo.today);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Embedded Web access & TunnelManager (W2/W3, E2.3)
+  // ---------------------------------------------------------------------------
+
+  static const String _tunnelTokenKey = 'docradar.web.tunnel.token';
+  static const String _telegramTokenKey = 'docradar.telegram.bot_token';
+
+  String ensureWebPin() {
+    final current = settings.webAccessPin.trim();
+    if (RegExp(r'^\d{6}$').hasMatch(current)) return current;
+    final pin = WebAuthService.generatePin();
+    settings.webAccessPin = pin;
+    unawaited(_persistSettingsQuietly());
+    return pin;
+  }
+
+  String get currentWebAccessPin => ensureWebPin();
+
+  Future<void> _persistSettingsQuietly() async {
+    try {
+      await settings.save(settingsFile);
+    } catch (_) {}
+  }
+
+  Directory _resolveWebClientDir() {
+    final candidates = <Directory>[
+      if (pathsResolver != null)
+        Directory(p.join(pathsResolver!.executableDir.path, 'web_client')),
+      Directory(p.join(appDir.path, 'web_client')),
+      Directory(p.join(Directory.current.path, 'build', 'web')),
+    ];
+    for (final dir in candidates) {
+      if (dir.existsSync()) return dir;
+    }
+    return candidates.first;
+  }
+
+  TunnelMode _parseTunnelMode(String raw) => switch (raw.trim().toLowerCase()) {
+    'named' => TunnelMode.named,
+    'tailscale' => TunnelMode.tailscale,
+    _ => TunnelMode.quick,
+  };
+
+  Future<String?> startWebAccess({
+    TunnelMode? modeOverride,
+    String? tokenOverride,
+    String? domainOverride,
+    bool persistEnabled = true,
+  }) async {
+    if (!isUnlocked) return 'Хранилище заблокировано.';
+    if (kIsWeb ||
+        !(Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+      return 'Веб-доступ доступен только на ПК (Windows).';
+    }
+    if (webAccessBusy) return 'Настройка веб-доступа уже выполняется.';
+    webAccessBusy = true;
+    webAccessMessage = null;
+    notifyListeners();
+    try {
+      if (webAccessServer?.isRunning != true) {
+        ensureWebPin();
+        final auth = WebAuthService(
+          db: repo.db,
+          pinProvider: () => settings.webAccessPin,
+        );
+        final backend = WebVaultBackend(
+          repo: repo,
+          vault: vault,
+          deviceName: device.name,
+          schemaVersion: 5,
+          idleTimeoutMinutes: () => settings.webIdleTimeoutMinutes,
+          onImported: (docId, attId) {
+            unawaited(_onWebImported(docId, attId));
+          },
+          isVisible: isViewAccessible,
+          isWorkspaceAccessible: isWorkspaceAccessible,
+        );
+        final server = WebAccessServer(
+          webClientDir: _resolveWebClientDir(),
+          auth: auth,
+          backend: backend,
+          port: settings.webAccessPort,
+          version: appVersionName,
+        );
+        await server.start();
+        webAccessServer = server;
+        _webAuth = auth;
+      }
+
+      final mode = modeOverride ?? _parseTunnelMode(settings.webAccessMode);
+      final token =
+          tokenOverride ??
+          ((await secureStore.read(_tunnelTokenKey)) ?? '').trim();
+      final domain = (domainOverride ?? settings.webAccessDomain).trim();
+
+      var cloudflaredPath = 'cloudflared';
+      if (mode != TunnelMode.tailscale && Platform.isWindows) {
+        try {
+          final exe = await cloudflaredDownloader.ensureBinary(appDir: appDir);
+          cloudflaredPath = exe.path;
+        } catch (e) {
+          final message = 'Не удалось подготовить cloudflared: $e';
+          webAccessMessage = message;
+          notifyListeners();
+          return message;
+        }
+      }
+
+      await _tunnelSub?.cancel();
+      _tunnelSub = null;
+      final oldTunnel = tunnelManager;
+      tunnelManager = null;
+      if (oldTunnel != null) {
+        await oldTunnel.stop();
+        await oldTunnel.dispose();
+      }
+      final tunnel = TunnelManager(
+        localPort: webAccessServer!.actualPort,
+        cloudflaredPath: cloudflaredPath,
+        healthTimeout: const Duration(seconds: 25),
+      );
+      tunnelManager = tunnel;
+      _tunnelSub = tunnel.stream.listen((state) {
+        webAccessMessage = state.status == TunnelStatus.error
+            ? state.message
+            : null;
+        unawaited(
+          DesktopService.instance.updateWebAccessStatus(state.publicUrl),
+        );
+        notifyListeners();
+      });
+      final state = await tunnel.start(
+        mode: mode,
+        token: token.isEmpty ? null : token,
+        domain: domain.isEmpty ? null : domain,
+      );
+      if (state.status != TunnelStatus.online) {
+        webAccessMessage = state.message ?? 'tunnel_error';
+        notifyListeners();
+        return 'Туннель не запустился: ${state.message ?? 'неизвестная ошибка'}';
+      }
+      if (persistEnabled) {
+        settings.webAccessEnabled = true;
+        settings.webAccessMode = mode.name;
+        await _persistSettingsQuietly();
+      }
+      webAccessMessage = null;
+      unawaited(DesktopService.instance.updateWebAccessStatus(state.publicUrl));
+      notifyListeners();
+      return null;
+    } catch (e) {
+      webAccessMessage = _friendlyError(e);
+      notifyListeners();
+      return webAccessMessage;
+    } finally {
+      webAccessBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> stopWebAccess({bool disableSetting = true}) async {
+    await _tunnelSub?.cancel();
+    _tunnelSub = null;
+    final tunnel = tunnelManager;
+    tunnelManager = null;
+    if (tunnel != null) {
+      try {
+        await tunnel.stop();
+        await tunnel.dispose();
+      } catch (_) {}
+    }
+    final server = webAccessServer;
+    webAccessServer = null;
+    _webAuth = null;
+    if (server != null) {
+      try {
+        await server.stop();
+      } catch (e) {
+        SafeLog.warn('Web server stop failed: ${e.runtimeType}', name: 'web');
+      }
+    }
+    if (disableSetting && settings.webAccessEnabled) {
+      settings.webAccessEnabled = false;
+      await _persistSettingsQuietly();
+    }
+    webAccessMessage = null;
+    unawaited(DesktopService.instance.updateWebAccessStatus(null));
+    notifyListeners();
+  }
+
+  Future<void> saveTunnelToken(String token) async {
+    final trimmed = token.trim();
+    if (trimmed.isEmpty) {
+      await secureStore.delete(_tunnelTokenKey);
+    } else {
+      await secureStore.write(_tunnelTokenKey, trimmed);
+    }
+  }
+
+  Future<String> readTunnelToken() async =>
+      ((await secureStore.read(_tunnelTokenKey)) ?? '').trim();
+
+  Future<String> rotateWebAccessPin() async {
+    final pin = WebAuthService.generatePin();
+    await updateSettings((s) => s.webAccessPin = pin);
+    await revokeAllWebSessions();
+    return pin;
+  }
+
+  Future<List<WebSession>> webSessions({int limit = 20}) async {
+    final repository = _repo;
+    if (repository == null) return const [];
+    final auth =
+        _webAuth ??
+        WebAuthService(
+          db: repository.db,
+          pinProvider: () => settings.webAccessPin,
+        );
+    return auth.recentSessions(limit: limit);
+  }
+
+  Future<int> revokeAllWebSessions() async {
+    final repository = _repo;
+    if (repository == null) return 0;
+    final auth =
+        _webAuth ??
+        WebAuthService(
+          db: repository.db,
+          pinProvider: () => settings.webAccessPin,
+        );
+    final n = await auth.revokeAll();
+    if (isUnlocked) await refresh();
+    return n;
+  }
+
+  Future<void> _onWebImported(String docId, String attachmentId) async {
+    if (!isUnlocked) return;
+    await refresh();
+    unawaited(() async {
+      try {
+        final view = await repo.loadView(docId);
+        Attachment? att;
+        for (final a in view?.attachments ?? const <Attachment>[]) {
+          if (a.id == attachmentId) att = a;
+        }
+        if (att == null) return;
+        final store = blobs;
+        if (store == null) return;
+        File? tmp;
+        try {
+          tmp = await store.decryptToTemp(
+            att.blobUuid,
+            repo.dek,
+            filename: att.originalFilename,
+            expectedSha256: att.sha256Hash,
+          );
+          final outcome = await ocr.recognizeFile(
+            tmp,
+            filename: att.originalFilename,
+            mimeType: att.mimeType,
+            options: settings.ocrOptions,
+          );
+          await repo.updateAttachmentOcr(
+            att.id,
+            ocrText: outcome.text,
+            qualityScore: outcome.qualityScore,
+            status: outcome.dbStatus,
+            pageCount: outcome.pageCount > 0 ? outcome.pageCount : 1,
+          );
+          if (outcome.text.trim().isNotEmpty) {
+            final suggestions = OcrFieldParser(calendar: calendar)
+                .parse(outcome.text, today: repo.today);
+            await _applySuggestions(
+              docId,
+              suggestions,
+              fallbackTitle: att.originalFilename,
+            );
+          }
+          await _autoRouteIfEnabled(docId);
+        } finally {
+          if (tmp != null) store.deleteTempFile(tmp);
+        }
+        await refresh();
+      } catch (e) {
+        SafeLog.warn(
+          'Web import post-processing failed: ${e.runtimeType}',
+          name: 'web',
+        );
+      }
+    }());
+  }
+
+  // ---------------------------------------------------------------------------
+  // Telegram backup alerts & Wake-on-LAN (E5)
+  // ---------------------------------------------------------------------------
+
+  Future<String> telegramToken() async =>
+      ((await secureStore.read(_telegramTokenKey)) ?? '').trim();
+
+  Future<void> saveTelegramToken(String token) async {
+    final trimmed = token.trim();
+    if (trimmed.isEmpty) {
+      await secureStore.delete(_telegramTokenKey);
+    } else {
+      await secureStore.write(_telegramTokenKey, trimmed);
+    }
+  }
+
+  Future<bool> sendTelegramTest() async {
+    final token = await telegramToken();
+    return telegramNotifier.sendTest(
+      enabled: settings.telegramEnabled,
+      token: token,
+      chatId: settings.telegramChatId,
+    );
+  }
+
+  Future<void> _maybeSendTelegramAlerts(NotificationPlan plan) async {
+    if (kIsWeb ||
+        !(Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+      return;
+    }
+    if (!settings.telegramEnabled) return;
+    final chatId = settings.telegramChatId.trim();
+    if (chatId.isEmpty) return;
+    final token = await telegramToken();
+    if (token.isEmpty) return;
+    final now = DateTime.now();
+    final items = <TelegramAlertItem>[];
+    for (final v in visibleViews) {
+      if (v.isInbox || v.isArchived) continue;
+      if (v.status == TrafficStatus.done ||
+          v.status == TrafficStatus.archived) {
+        continue;
+      }
+      if (v.effectiveDueDate == null) continue;
+      final category = (v.doc.category ?? '').trim();
+      items.add(
+        TelegramAlertItem(
+          title: v.title,
+          category: category.isNotEmpty ? category : v.docTypeRu,
+          daysLeft: v.daysLeft,
+        ),
+      );
+    }
+    if (items.isEmpty) return;
+    items.sort(
+      (a, b) => (a.daysLeft ?? 999999).compareTo(b.daysLeft ?? 999999),
+    );
+    String two(int n) => n.toString().padLeft(2, '0');
+    final dayKey = '${now.year}-${two(now.month)}-${two(now.day)}';
+    if (settings.dailyDigestEnabled &&
+        now.hour >= settings.digestHour &&
+        settings.telegramLastDigestDate != dayKey) {
+      final sent = await telegramNotifier.sendDigest(
+        enabled: true,
+        token: token,
+        chatId: chatId,
+        items: items,
+        now: now,
+      );
+      if (sent) {
+        await updateSettings((s) => s.telegramLastDigestDate = dayKey);
+      }
+    }
+    final critical = items
+        .where((item) => item.daysLeft != null && item.daysLeft! <= 3)
+        .toList();
+    if (critical.isNotEmpty) {
+      final key = critical.map((e) => '${e.category}:${e.daysLeft}').join('|');
+      if (key != settings.telegramLastUrgentKey) {
+        final sent = await telegramNotifier.sendList(
+          enabled: true,
+          token: token,
+          chatId: chatId,
+          items: critical,
+          now: now,
+        );
+        if (sent) {
+          await updateSettings((s) => s.telegramLastUrgentKey = key);
+        }
+      }
+    }
+  }
+
+  Future<String?> wakePc() async {
+    final devices = await pairedDevices();
+    final macs = <String>[];
+    for (final d in devices) {
+      if (d.isRevoked != 0) continue;
+      final mac = (d.macAddress ?? '').trim();
+      if (mac.isNotEmpty && !macs.contains(mac)) macs.add(mac);
+    }
+    if (macs.isEmpty) {
+      return 'MAC-адрес ПК неизвестен. Перепривяжите ПК через QR-код в разделе «Синхронизация».';
+    }
+    final svc = WakeOnLanService();
+    var sent = false;
+    final broadcasts = <String>{'255.255.255.255'};
+    for (final d in devices) {
+      if (d.isRevoked != 0) continue;
+      final ip = (d.lastKnownIp ?? '').trim();
+      final parts = ip.split('.');
+      if (parts.length == 4 && parts.every((p) => int.tryParse(p) != null)) {
+        broadcasts.add('${parts[0]}.${parts[1]}.${parts[2]}.255');
+      }
+    }
+    for (final mac in macs) {
+      for (final b in broadcasts) {
+        if (await svc.send(mac, broadcastAddress: b)) sent = true;
+      }
+    }
+    return sent
+        ? null
+        : 'Не удалось отправить Magic Packet. Проверьте подключение к локальной сети.';
+  }
+
   Future<bool> _probeEndpoint(Uri uri, String? pinnedSha256) async {
     if (uri.scheme == 'file') {
       try {
@@ -5212,11 +6429,20 @@ class AppController extends ChangeNotifier {
     _snoozeTimer = null;
     _notificationsDebounce?.cancel();
     _notificationsDebounce = null;
+    _alertTimer?.cancel();
+    _alertTimer = null;
     _liveReconnect?.cancel();
     _linkSub?.cancel();
     _updateTimer?.cancel();
     _updateTimer = null;
     unawaited(_syncDiscovery.dispose());
+    unawaited(_tunnelSub?.cancel());
+    final tunnel = tunnelManager;
+    tunnelManager = null;
+    if (tunnel != null) unawaited(tunnel.dispose());
+    final server = webAccessServer;
+    webAccessServer = null;
+    if (server != null) unawaited(server.stop());
     super.dispose();
   }
 }

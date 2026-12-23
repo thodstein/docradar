@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../../../app/scope.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/utils/dr_date.dart';
+import '../../../../ui/widgets/step_up_auth.dart';
 import '../../../../data/models.dart';
 import '../../../../ui/widgets/common.dart';
 
@@ -104,50 +105,21 @@ class _PhysicalLocationCardState extends State<PhysicalLocationCard> {
   Future<void> _toggleLegalHold(bool locked) async {
     final controller = AppScope.read(context);
     if (!locked) {
-      final pwCtrl = TextEditingController();
-      final password = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Снять Legal Hold'),
-          content: SizedBox(
-            width: 340,
-            child: TextField(
-              controller: pwCtrl,
-              obscureText: true,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Мастер-пароль',
-                prefixIcon: Icon(Icons.lock_open_rounded),
-              ),
-              onSubmitted: (v) => Navigator.pop(ctx, v),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, pwCtrl.text),
-              child: const Text('Подтвердить'),
-            ),
-          ],
-        ),
+      final verified = await requestStepUp(
+        context,
+        reason: 'Подтвердите личность, чтобы снять Legal Hold',
+        title: 'Снять Legal Hold',
+        message: 'Снятие Legal Hold разрешает удаление и правку вложений. Подтвердите биометрией или мастер-паролем.',
       );
-      pwCtrl.dispose();
-      if (password == null || password.isEmpty || !mounted) return;
+      if (!verified || !mounted) return;
       final ok = await controller.setDocumentLegalHold(
         widget.view.id,
         false,
-        password: password,
+        stepUpVerified: true,
       );
       if (!mounted) return;
       if (!ok) {
-        showSnack(
-          context,
-          'Неверный мастер-пароль: Legal Hold не снят.',
-          error: true,
-        );
+        showSnack(context, 'Не удалось снять Legal Hold.', error: true);
       } else {
         showSnack(context, 'Legal Hold снят.');
       }

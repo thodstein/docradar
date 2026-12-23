@@ -96,6 +96,7 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
   final _cost = TextEditingController();
   final _notes = TextEditingController();
   String _docType = 'standard';
+  String _currency = 'RUB';
   String? _templateId;
   String? _recurrenceRule;
   String? _folderId;
@@ -188,6 +189,7 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
         estimatedCost: double.tryParse(
           _cost.text.replaceAll(',', '.').replaceAll(' ', ''),
         ),
+        currency: _currency,
       );
       final view = await controller.repo.createDocument(draft);
       await controller.refresh();
@@ -287,15 +289,34 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
                   value: _dueDate,
                   onChanged: (d) => setState(() => _dueDate = d),
                 );
-                final costField = TextField(
-                  controller: _cost,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: 'Оценочная стоимость, ₽',
-                    prefixIcon: Icon(Icons.payments_outlined, size: 18),
-                  ),
+                final costField = Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _cost,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Оценочная стоимость',
+                          prefixIcon: Icon(Icons.payments_outlined, size: 18),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    DropdownButton<String>(
+                      value: _currency,
+                      items: const [
+                        DropdownMenuItem(value: 'RUB', child: Text('₽ RUB')),
+                        DropdownMenuItem(value: 'USD', child: Text('\$ USD')),
+                        DropdownMenuItem(value: 'EUR', child: Text('€ EUR')),
+                        DropdownMenuItem(value: 'KZT', child: Text('₸ KZT')),
+                        DropdownMenuItem(value: 'CNY', child: Text('¥ CNY')),
+                        DropdownMenuItem(value: 'BYN', child: Text('Br BYN')),
+                      ],
+                      onChanged: (v) => setState(() => _currency = v ?? 'RUB'),
+                    ),
+                  ],
                 );
                 final activeWorkspaceId =
                     _workspaceId ?? controller.workspaces.firstOrNull?.id;

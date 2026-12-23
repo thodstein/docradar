@@ -53,11 +53,11 @@ void main() {
 
   group('A1 schema, folders, lifecycle and Legal Hold', () {
     test(
-      'schema v4 exposes archive tables, columns and FTS inventory fields',
+      'schema v5 exposes archive tables, columns and FTS inventory fields',
       () async {
         final t = await openTestRepo(name: 'archive_schema');
         addTearDown(t.dispose);
-        expect(t.db.schemaVersion, 4);
+        expect(t.db.schemaVersion, 5);
 
         final tables =
             (await t.db
@@ -73,6 +73,7 @@ void main() {
           'routing_rules',
           'folder_classifier_terms',
           'routing_batches',
+          'web_sessions',
         ]) {
           expect(tables, contains(name), reason: 'missing table $name');
         }
@@ -93,6 +94,8 @@ void main() {
           'auto_routed_rule_id',
           'routing_confidence',
           'routing_confirmed',
+          'cost_amount',
+          'cost_currency',
         ]) {
           expect(docCols, contains(col), reason: 'documents.$col missing');
         }
@@ -106,6 +109,7 @@ void main() {
           'is_cached_locally',
           'synced_to_primary',
           'last_accessed_at',
+          'parent_attachment_id',
         ]) {
           expect(attCols, contains(col), reason: 'attachments.$col missing');
         }
@@ -118,6 +122,7 @@ void main() {
           'vpn_host',
           'vpn_port',
           'fallback_mirror_enabled',
+          'mac_address',
         ]) {
           expect(pairCols, contains(col));
         }

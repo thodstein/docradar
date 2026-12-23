@@ -1,0 +1,606 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'tunnel_state.dart';
+
+/// Error raised by tunnel operations, including checksum-verified downloads.
+class TunnelException implements Exception {
+  TunnelException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'TunnelException: $message';
+}
+
+/// Minimal abstraction over a spawned tunnel process, injectable in tests.
+abstract class TunnelProcess {
+  Stream<String> get output;
+  Future<int> get exitCode;
+  void kill();
+}
+
+typedef TunnelProcessStarter = Future<TunnelProcess> Function(
+  String executable,
+  List<String> arguments,
+);
+
+/// Starts, health-checks and supervises a public tunnel
+/// (Cloudflare Quick Tunnel, Cloudflare Named Tunnel or Tailscale Funnel).
+class TunnelManager {
+  TunnelManager({
+    required this.localPort,
+    required this.cloudflaredPath,
+    this.tailscalePath = 'tailscale',
+    TunnelProcessStarter? processStarter,
+    Future<bool> Function(Uri uri)? healthChecker,
+    List<Duration> restartBackoff = const <Duration>[
+      Duration(seconds: 2),
+      Duration(seconds: 5),
+      Duration(seconds: 15),
+    ],
+    this.healthTimeout = const Duration(seconds: 20),
+  }) : _processStarter = processStarter ?? _defaultProcessStarter,
+       _healthChecker = healthChecker ?? _defaultHealthChecker,
+       _restartBackoff = List<Duration>.unmodifiable(restartBackoff);
+
+  final int localPort;
+  final String cloudflaredPath;
+  final String tailscalePath;
+  final TunnelProcessStarter _processStarter;
+  final Future<bool> Function(Uri uri) _healthChecker;
+  final List<Duration> _restartBackoff;
+  final Duration healthTimeout;
+
+  final StreamController<TunnelState> _controller =
+      StreamController<TunnelState>.broadcast();
+
+  TunnelState _state = const TunnelState(status: TunnelStatus.offline);
+  _TunnelRun? _run;
+  Timer? _restartTimer;
+  TunnelMode? _lastMode;
+  String? _lastToken;
+  String? _lastDomain;
+  int _restartCount = 0;
+  bool _active = false;
+  bool _disposed = false;
+
+  TunnelState get state => _state;
+
+  bool get isRunning =>
+      _state.status == TunnelStatus.starting ||
+      _state.status == TunnelStatus.online;
+
+  Stream<TunnelState> get stream => _controller.stream;
+
+  String get _localUrl => 'http://127.0.0.1:$localPort';
+
+  Future<TunnelState> start({
+    required TunnelMode mode,
+    String? token,
+    String? domain,
+  }) async {
+    if (_disposed) {
+      throw StateError('TunnelManager is disposed');
+    }
+    await stop();
+    final normalizedToken = token?.trim();
+    final normalizedDomain = domain?.trim();
+    if (mode == TunnelMode.named &&
+        ((normalizedToken == null || normalizedToken.isEmpty) ||
+            (normalizedDomain == null || normalizedDomain.isEmpty))) {
+      _emit(
+        TunnelState(
+          status: TunnelStatus.error,
+          mode: mode,
+          localUrl: _localUrl,
+          message: 'named_tunnel_requires_token_and_domain',
+          restartCount: _restartCount,
+        ),
+      );
+      return _state;
+    }
+    _restartCount = 0;
+    _lastMode = mode;
+    _lastToken = normalizedToken;
+    _lastDomain = normalizedDomain;
+    _active = true;
+    return _launch(
+      mode: mode,
+      token: normalizedToken,
+      domain: normalizedDomain,
+      isRestart: false,
+    );
+  }
+
+  /// Stops the tunnel and kills its process. Idempotent.
+  Future<void> stop() async {
+    _active = false;
+    _restartTimer?.cancel();
+    _restartTimer = null;
+    final run = _run;
+    _run = null;
+    if (run != null) {
+      run.stopping = true;
+      if (!run.stopCompleter.isCompleted) {
+        run.stopCompleter.complete();
+      }
+      final sub = run.outputSub;
+      run.outputSub = null;
+      if (sub != null) unawaited(sub.cancel());
+      await _terminateRun(run);
+    }
+    if (_state.status != TunnelStatus.offline ||
+        _state.publicUrl != null ||
+        _state.message != null) {
+      _emit(
+        TunnelState(
+          status: TunnelStatus.offline,
+          mode: _state.mode,
+          localUrl: _localUrl,
+          restartCount: _state.restartCount,
+        ),
+      );
+    }
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    await stop();
+    await _controller.close();
+  }
+
+  Future<TunnelState> _launch({
+    required TunnelMode mode,
+    required String? token,
+    required String? domain,
+    required bool isRestart,
+  }) async {
+    final run = _TunnelRun(mode: mode, localUrl: _localUrl);
+    _run = run;
+    _emit(
+      TunnelState(
+        status: TunnelStatus.starting,
+        mode: mode,
+        localUrl: run.localUrl,
+        message: isRestart ? 'restarting' : 'starting',
+        restartCount: _restartCount,
+      ),
+    );
+
+    final executable = mode == TunnelMode.tailscale
+        ? tailscalePath
+        : cloudflaredPath;
+    final arguments = switch (mode) {
+      TunnelMode.quick => <String>[
+        'tunnel',
+        '--url',
+        'http://127.0.0.1:$localPort',
+      ],
+      TunnelMode.named => <String>['tunnel', 'run', '--token', token ?? ''],
+      TunnelMode.tailscale => <String>['funnel', '$localPort'],
+    };
+
+    Future<TunnelProcess> startFuture;
+    try {
+      startFuture = _processStarter(executable, arguments);
+    } catch (_) {
+      return _fail(run, 'process_start_failed');
+    }
+    unawaited(
+      startFuture.then<void>((process) {
+        if (_disposed || !_active || run.stopping || !identical(_run, run)) {
+          process.kill();
+        }
+      }, onError: (Object _) {}),
+    );
+
+    TunnelProcess process;
+    try {
+      process = await _guard(run, startFuture);
+    } on _StopSignal {
+      return _finishStopped(run);
+    } catch (_) {
+      return _fail(run, 'process_start_failed');
+    }
+
+    if (_disposed || !_active || run.stopping || !identical(_run, run)) {
+      run.process = process;
+      await _terminateRun(run);
+      return _state;
+    }
+
+    run.process = process;
+    run.outputSub = process.output.listen(
+      (line) {
+        if (run.url != null || run.stopping) return;
+        final parsed = _extractUrl(mode, line);
+        if (parsed != null) {
+          final normalized = _stripTrailingSlash(parsed);
+          run.url = normalized;
+          if (!run.urlCompleter.isCompleted) {
+            run.urlCompleter.complete(normalized);
+          }
+        }
+      },
+      onError: (Object _) {},
+      onDone: () {},
+      cancelOnError: false,
+    );
+
+    unawaited(
+      process.exitCode.then<void>(
+        (code) => _onProcessExit(run, code),
+        onError: (Object _) => _onProcessExit(run, -1),
+      ),
+    );
+
+    final String publicUrl;
+    if (mode == TunnelMode.named) {
+      publicUrl = _normalizeDomain(domain ?? '');
+    } else {
+      try {
+        publicUrl = await _guard(run, _waitForUrl(run).timeout(healthTimeout));
+      } on _StopSignal {
+        return _finishStopped(run);
+      } on TimeoutException {
+        if (run.stopping || _disposed || !_active) {
+          return _finishStopped(run);
+        }
+        return _fail(run, 'url_timeout');
+      } catch (_) {
+        if (run.stopping || _disposed || !_active) {
+          return _finishStopped(run);
+        }
+        final keepRestart = run.restartScheduled && _active && !_disposed;
+        return _fail(
+          run,
+          run.exited ? 'process_exited_before_url' : 'url_not_found',
+          keepRestart: keepRestart,
+        );
+      }
+    }
+
+    if (_disposed || !_active || run.stopping || !identical(_run, run)) {
+      return _finishStopped(run);
+    }
+
+    // Retry the external health check until healthTimeout: a fresh quick
+    // tunnel URL often needs a few seconds for DNS/TLS propagation.
+    bool healthy = false;
+    final healthUri = Uri.parse(
+      '${_stripTrailingSlash(publicUrl)}/api/v1/health',
+    );
+    final deadline = DateTime.now().add(healthTimeout);
+    while (true) {
+      if (_disposed || !_active || run.stopping || !identical(_run, run)) {
+        return _finishStopped(run);
+      }
+      if (run.exited) break;
+      try {
+        final check = _healthChecker(healthUri)
+            .timeout(const Duration(seconds: 4));
+        healthy = await _guard(
+          run,
+          Future.any<bool>([
+            check,
+            run.exitCompleter.future.then<bool>((_) => false),
+          ]),
+        );
+      } on _StopSignal {
+        return _finishStopped(run);
+      } catch (_) {
+        healthy = false;
+      }
+      if (healthy || run.exited) break;
+      if (!DateTime.now().isBefore(deadline)) break;
+      try {
+        await _guard(
+          run,
+          Future<void>.delayed(const Duration(milliseconds: 500)),
+        );
+      } on _StopSignal {
+        return _finishStopped(run);
+      }
+    }
+
+    if (_disposed || !_active || run.stopping || !identical(_run, run)) {
+      return _finishStopped(run);
+    }
+    if (run.exited || !healthy) {
+      final keepRestart = _active && !_disposed;
+      return _fail(
+        run,
+        run.exited ? 'process_exited' : 'health_check_failed',
+        keepRestart: keepRestart,
+      );
+    }
+
+    _emit(
+      TunnelState(
+        status: TunnelStatus.online,
+        mode: mode,
+        publicUrl: publicUrl,
+        localUrl: run.localUrl,
+        restartCount: _restartCount,
+      ),
+    );
+    return _state;
+  }
+
+  Future<T> _guard<T>(_TunnelRun run, Future<T> future) {
+    if (run.stopCompleter.isCompleted) {
+      return Future<T>.error(const _StopSignal());
+    }
+    return Future.any<T>([
+      future,
+      run.stopCompleter.future.then<T>((_) => throw const _StopSignal()),
+    ]);
+  }
+
+  Future<String> _waitForUrl(_TunnelRun run) {
+    final completer = Completer<String>();
+    void onExit() {
+      if (!completer.isCompleted) {
+        completer.completeError(TunnelException('process_exited_before_url'));
+      }
+    }
+
+    unawaited(run.exitCompleter.future.then<void>((_) => onExit()));
+    unawaited(
+      run.urlCompleter.future.then<void>(
+        (url) {
+          if (!completer.isCompleted) completer.complete(url);
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (!completer.isCompleted) {
+            completer.completeError(error, stackTrace);
+          }
+        },
+      ),
+    );
+    return completer.future;
+  }
+
+  void _onProcessExit(_TunnelRun run, int code) {
+    if (_disposed || !_active || run.stopping) return;
+    if (!identical(_run, run)) return;
+    run.exited = true;
+    if (!run.exitCompleter.isCompleted) {
+      run.exitCompleter.complete();
+    }
+    if (run.restartScheduled) return;
+    run.restartScheduled = true;
+    _scheduleRestart(run);
+  }
+
+  void _scheduleRestart(_TunnelRun run, {bool announceStarting = true}) {
+    if (!_active || _disposed) return;
+    _restartTimer?.cancel();
+    if (announceStarting) {
+      _emit(
+        TunnelState(
+          status: TunnelStatus.starting,
+          mode: run.mode,
+          localUrl: run.localUrl,
+          message: 'reconnecting',
+          restartCount: _restartCount,
+        ),
+      );
+    }
+    _restartTimer = Timer(_backoffDelay(), () {
+      _restartTimer = null;
+      if (!_active || _disposed) return;
+      final mode = _lastMode;
+      if (mode == null) return;
+      _restartCount++;
+      final sub = run.outputSub;
+      run.outputSub = null;
+      if (sub != null) unawaited(sub.cancel());
+      if (identical(_run, run)) _run = null;
+      unawaited(
+        _launch(
+          mode: mode,
+          token: _lastToken,
+          domain: _lastDomain,
+          isRestart: true,
+        ).then<void>((_) {}, onError: (Object _) {}),
+      );
+    });
+  }
+
+  Duration _backoffDelay() {
+    if (_restartBackoff.isEmpty) return Duration.zero;
+    final index = _restartCount >= _restartBackoff.length
+        ? _restartBackoff.length - 1
+        : _restartCount;
+    return _restartBackoff[index];
+  }
+
+  Future<void> _terminateRun(_TunnelRun run) async {
+    final process = run.process;
+    run.process = null;
+    if (process == null) return;
+    try {
+      process.kill();
+    } catch (_) {}
+    try {
+      await process.exitCode.timeout(
+        const Duration(seconds: 3),
+        onTimeout: () {
+          try {
+            process.kill();
+          } catch (_) {}
+          return -1;
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future<TunnelState> _fail(
+    _TunnelRun run,
+    String message, {
+    bool keepRestart = false,
+  }) async {
+    if (_disposed || (!_active && !keepRestart)) {
+      return _state;
+    }
+    run.stopping = true;
+    if (!keepRestart) {
+      _active = false;
+      _restartTimer?.cancel();
+      _restartTimer = null;
+    }
+    if (identical(_run, run)) _run = null;
+    final sub = run.outputSub;
+    run.outputSub = null;
+    if (sub != null) unawaited(sub.cancel());
+    await _terminateRun(run);
+    _emit(
+      TunnelState(
+        status: TunnelStatus.error,
+        mode: run.mode,
+        localUrl: run.localUrl,
+        message: message,
+        restartCount: _restartCount,
+      ),
+    );
+    if (keepRestart && _active && !_disposed) {
+      run.restartScheduled = true;
+      _scheduleRestart(run, announceStarting: false);
+    }
+    return _state;
+  }
+
+  Future<TunnelState> _finishStopped(_TunnelRun run) async {
+    if (identical(_run, run)) _run = null;
+    final sub = run.outputSub;
+    run.outputSub = null;
+    if (sub != null) unawaited(sub.cancel());
+    await _terminateRun(run);
+    return _state;
+  }
+
+  void _emit(TunnelState next) {
+    _state = next.copyWith(updatedAt: DateTime.now());
+    if (!_controller.isClosed) {
+      _controller.add(_state);
+    }
+  }
+}
+
+class _StopSignal implements Exception {
+  const _StopSignal();
+}
+
+class _TunnelRun {
+  _TunnelRun({required this.mode, required this.localUrl});
+
+  final TunnelMode mode;
+  final String localUrl;
+  TunnelProcess? process;
+  StreamSubscription<String>? outputSub;
+  final Completer<String> urlCompleter = Completer<String>();
+  final Completer<void> exitCompleter = Completer<void>();
+  final Completer<void> stopCompleter = Completer<void>();
+  String? url;
+  bool stopping = false;
+  bool exited = false;
+  bool restartScheduled = false;
+}
+
+class _IoProcess implements TunnelProcess {
+  _IoProcess(this._process) {
+    _listen(_process.stdout);
+    _listen(_process.stderr);
+  }
+
+  final Process _process;
+  final StreamController<String> _outputController = StreamController<String>();
+  int _openStreams = 2;
+
+  void _listen(Stream<List<int>> stream) {
+    stream
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .transform(const LineSplitter())
+        .listen(
+          _outputController.add,
+          onError: (Object _) {},
+          onDone: _onStreamDone,
+          cancelOnError: false,
+        );
+  }
+
+  void _onStreamDone() {
+    _openStreams--;
+    if (_openStreams <= 0 && !_outputController.isClosed) {
+      unawaited(_outputController.close());
+    }
+  }
+
+  @override
+  Stream<String> get output => _outputController.stream;
+
+  @override
+  Future<int> get exitCode => _process.exitCode;
+
+  @override
+  void kill() {
+    try {
+      _process.kill();
+    } catch (_) {}
+  }
+}
+
+Future<TunnelProcess> _defaultProcessStarter(
+  String executable,
+  List<String> arguments,
+) async {
+  final process = await Process.start(executable, arguments);
+  return _IoProcess(process);
+}
+
+Future<bool> _defaultHealthChecker(Uri uri) async {
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+  try {
+    final request = await client
+        .getUrl(uri)
+        .timeout(const Duration(seconds: 5));
+    final response = await request.close().timeout(const Duration(seconds: 5));
+    await response.drain<void>();
+    return response.statusCode == 200;
+  } catch (_) {
+    return false;
+  } finally {
+    client.close(force: true);
+  }
+}
+
+String _stripTrailingSlash(String value) =>
+    value.replaceFirst(RegExp(r'/+$'), '');
+
+String _normalizeDomain(String raw) {
+  var value = raw.trim();
+  if (value.isEmpty) return value;
+  if (value.startsWith('http://')) {
+    value = 'https://${value.substring('http://'.length)}';
+  } else if (!value.startsWith('https://')) {
+    value = 'https://$value';
+  }
+  return _stripTrailingSlash(value);
+}
+
+String? _extractUrl(TunnelMode mode, String line) {
+  final RegExp pattern;
+  if (mode == TunnelMode.quick) {
+    pattern = RegExp(r'https://[a-zA-Z0-9-]+\.trycloudflare\.com');
+  } else if (mode == TunnelMode.tailscale) {
+    pattern = RegExp(r'https://[^\s"]+\.ts\.net');
+  } else {
+    return null;
+  }
+  final match = pattern.firstMatch(line);
+  return match?.group(0);
+}

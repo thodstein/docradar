@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 
+import '../../core/platform/app_paths_resolver.dart';
+
 /// Picks one or several files through the native dialog and returns local
 /// [File] handles. Files that only exist as content URIs are copied into the
 /// app's cache folder; callers must delete [temporary] copies after use.
@@ -26,7 +28,27 @@ Future<PickedFiles> pickFilesInteractive({
 }) async {
   final picked = await FilePicker.pickFiles(
     type: FileType.custom,
-    allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'bmp', 'tif', 'tiff'],
+    allowedExtensions: const [
+      'pdf',
+      'jpg',
+      'jpeg',
+      'png',
+      'webp',
+      'heic',
+      'heif',
+      'bmp',
+      'tif',
+      'tiff',
+      'txt',
+      'csv',
+      'doc',
+      'docx',
+      'xls',
+      'xlsx',
+      'eml',
+      'sig',
+      'p7s',
+    ],
     dialogTitle: dialogTitle,
   );
   final files = <File>[];
@@ -38,10 +60,14 @@ Future<PickedFiles> pickFilesInteractive({
       continue;
     }
     try {
-      final dir = Directory(p.join(Directory.systemTemp.path, 'docradar_pick'));
+      final dir = Directory(
+        p.join(AppPathsResolver.tempRoot.path, 'docradar_pick'),
+      );
       dir.createSync(recursive: true);
       final safe = f.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final tmp = File(p.join(dir.path, '${DateTime.now().microsecondsSinceEpoch}_$safe'));
+      final tmp = File(
+        p.join(dir.path, '${DateTime.now().microsecondsSinceEpoch}_$safe'),
+      );
       await tmp.writeAsBytes(await f.readAsBytes(), flush: true);
       files.add(tmp);
       temp.add(tmp);
@@ -107,10 +133,14 @@ Future<(String, Uint8List)?> pickAndReadFile({
 /// Writes picked/read bytes to a scratch file so services operating on [File]
 /// (backup restore, etc.) can consume it. Caller deletes the file.
 Future<File> writeScratchFile(String name, Uint8List bytes) async {
-  final dir = Directory(p.join(Directory.systemTemp.path, 'docradar_pick'));
+  final dir = Directory(
+    p.join(AppPathsResolver.tempRoot.path, 'docradar_pick'),
+  );
   dir.createSync(recursive: true);
   final safe = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-  final tmp = File(p.join(dir.path, '${DateTime.now().microsecondsSinceEpoch}_$safe'));
+  final tmp = File(
+    p.join(dir.path, '${DateTime.now().microsecondsSinceEpoch}_$safe'),
+  );
   await tmp.writeAsBytes(bytes, flush: true);
   return tmp;
 }

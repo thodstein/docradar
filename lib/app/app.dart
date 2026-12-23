@@ -37,6 +37,7 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
   bool _deepLinkScheduled = false;
   DateTime _lastActivity = DateTime.now();
   Timer? _idleTimer;
+  Timer? _backgroundLockTimer;
 
   @override
   void initState() {
@@ -79,6 +80,7 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     _idleTimer?.cancel();
+    _backgroundLockTimer?.cancel();
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_onControllerChanged);
@@ -111,6 +113,7 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
             await _controller.lock();
           }
         },
+        onWebStop: () => _controller.stopWebAccess(),
       );
     } catch (_) {}
     try {
@@ -125,6 +128,11 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _backgroundLockTimer?.cancel();
+      _backgroundLockTimer = null;
+      return;
+    }
     if (state != AppLifecycleState.hidden && state != AppLifecycleState.paused)
       return;
     if (!mounted) return;
@@ -136,7 +144,20 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
     } catch (_) {}
     if (s != null && s.lockOnHide) {
       unawaited(_controller.lock());
+      return;
     }
+    // E1: background auto-lock timeout (Сразу / 1 / 5 / 15 минут, default 1).
+    final delayMinutes = s?.pauseAutoLockMinutes ?? 1;
+    if (delayMinutes <= 0) {
+      unawaited(_controller.lock());
+      return;
+    }
+    _backgroundLockTimer?.cancel();
+    _backgroundLockTimer = Timer(Duration(minutes: delayMinutes), () {
+      if (!mounted || !_controller.isUnlocked) return;
+      if (_controller.onboardingRecoveryKey != null) return;
+      unawaited(_controller.lock());
+    });
   }
 
   void _onControllerChanged() {
@@ -158,6 +179,7 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
       if (router == null) return;
       if (!_controller.isUnlocked || _controller.onboardingRecoveryKey != null)
         return;
+      if (_controller.inspectionMode) return;
       final raw = _controller.consumePendingDeepLink();
       if (raw == null) return;
       final target = _routeForDeepLink(raw);

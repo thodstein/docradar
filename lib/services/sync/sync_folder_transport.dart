@@ -90,7 +90,7 @@ class SyncFolderTransport {
     }
   }
 
-  static const int schemaVersion = 4;
+  static const int schemaVersion = 5;
   static const int batchSize = 200;
   static const int _appliedCap = 600;
 

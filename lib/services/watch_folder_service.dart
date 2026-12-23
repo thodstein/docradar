@@ -21,8 +21,23 @@ class WatchFolderService {
   String? get folderPath => _folderPath;
 
   static const supportedExtensions = {
-    '.pdf', '.jpg', '.jpeg', '.png', '.tif', '.tiff', '.webp', '.bmp',
-    '.docx', '.xlsx', '.txt', '.rtf', '.odt', '.csv', '.eml',
+    '.pdf',
+    '.jpg',
+    '.jpeg',
+    '.png',
+    '.tif',
+    '.tiff',
+    '.webp',
+    '.bmp',
+    '.docx',
+    '.xlsx',
+    '.txt',
+    '.rtf',
+    '.odt',
+    '.csv',
+    '.eml',
+    '.sig',
+    '.p7s',
   };
 
   static bool isSupported(File file) {
@@ -42,7 +57,10 @@ class WatchFolderService {
       try {
         dir.createSync(recursive: true);
       } catch (e) {
-        SafeLog.warn('Watch folder create failed: ${e.runtimeType}', name: 'watch');
+        SafeLog.warn(
+          'Watch folder create failed: ${e.runtimeType}',
+          name: 'watch',
+        );
         return;
       }
     }
@@ -50,19 +68,36 @@ class WatchFolderService {
     _action = action;
     _onFile = onFile;
     try {
-      _sub = dir.watch(events: FileSystemEvent.create | FileSystemEvent.modify | FileSystemEvent.move, recursive: false).listen((event) {
-        if (event.path.isNotEmpty) {
-          final file = File(event.path);
-          if (!isSupported(file)) return;
-          _pending.add(file.path);
-          _debounce?.cancel();
-          _debounce = Timer(const Duration(milliseconds: 1200), _drain);
-        }
-      }, onError: (Object e) {
-        SafeLog.warn('Watch folder stream error: ${e.runtimeType}', name: 'watch');
-      });
+      _sub = dir
+          .watch(
+            events:
+                FileSystemEvent.create |
+                FileSystemEvent.modify |
+                FileSystemEvent.move,
+            recursive: false,
+          )
+          .listen(
+            (event) {
+              if (event.path.isNotEmpty) {
+                final file = File(event.path);
+                if (!isSupported(file)) return;
+                _pending.add(file.path);
+                _debounce?.cancel();
+                _debounce = Timer(const Duration(milliseconds: 1200), _drain);
+              }
+            },
+            onError: (Object e) {
+              SafeLog.warn(
+                'Watch folder stream error: ${e.runtimeType}',
+                name: 'watch',
+              );
+            },
+          );
     } catch (e) {
-      SafeLog.warn('Watch folder start failed: ${e.runtimeType}', name: 'watch');
+      SafeLog.warn(
+        'Watch folder start failed: ${e.runtimeType}',
+        name: 'watch',
+      );
       _sub = null;
       return;
     }
@@ -113,7 +148,10 @@ class WatchFolderService {
         try {
           consumed = await _onFile?.call(file) ?? false;
         } catch (e) {
-          SafeLog.warn('Watch folder import failed: ${e.runtimeType}', name: 'watch');
+          SafeLog.warn(
+            'Watch folder import failed: ${e.runtimeType}',
+            name: 'watch',
+          );
         }
         if (consumed) await _disposeSource(file);
       }
@@ -137,11 +175,19 @@ class WatchFolderService {
       if (target.existsSync()) {
         final base = p.basenameWithoutExtension(file.path);
         final ext = p.extension(file.path);
-        target = File(p.join(doneDir.path, '${base}_${DateTime.now().millisecondsSinceEpoch}$ext'));
+        target = File(
+          p.join(
+            doneDir.path,
+            '${base}_${DateTime.now().millisecondsSinceEpoch}$ext',
+          ),
+        );
       }
       await file.rename(target.path);
     } catch (e) {
-      SafeLog.warn('Watch folder post-import move failed: ${e.runtimeType}', name: 'watch');
+      SafeLog.warn(
+        'Watch folder post-import move failed: ${e.runtimeType}',
+        name: 'watch',
+      );
     }
   }
 

@@ -18,12 +18,14 @@ import '../../core/database/app_database.dart';
 import '../../core/ocr/ocr_options.dart';
 import '../../core/utils/clipboard_guard.dart';
 import '../../core/utils/dr_date.dart';
+import '../../data/models.dart';
 import '../../services/backup_service.dart';
 import '../../services/desktop_service.dart';
 import '../../services/update_service.dart';
 import '../../services/vault_health_service.dart';
 import '../widgets/common.dart';
 import '../widgets/pickers.dart';
+import '../widgets/step_up_auth.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -40,8 +42,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _davPwd = TextEditingController();
   final _watchFolder = TextEditingController();
   final _updateFolder = TextEditingController();
+  final _telegramChat = TextEditingController();
+  final _telegramToken = TextEditingController();
   int _davRetention = 7;
   bool _davPwdLoaded = false;
+  bool _telegramTokenLoaded = false;
   bool _initializedFromSettings = false;
 
   List<BackupFileInfo> _backups = const [];
@@ -66,8 +71,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _davRetention = s.webdavRetention.clamp(1, 60);
       _watchFolder.text = s.watchFolderPath;
       _updateFolder.text = s.autoUpdateFolder;
+      _telegramChat.text = s.telegramChatId;
       // ignore: discarded_futures
       _loadDavPassword();
+      // ignore: discarded_futures
+      _loadTelegramToken();
       // ignore: discarded_futures
       _loadBackups();
     }
@@ -82,7 +90,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _davPwd.dispose();
     _watchFolder.dispose();
     _updateFolder.dispose();
+    _telegramChat.dispose();
+    _telegramToken.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadTelegramToken() async {
+    try {
+      final token = await AppScope.read(context).telegramToken();
+      if (!mounted) return;
+      if (token.isNotEmpty) _telegramToken.text = token;
+      setState(() => _telegramTokenLoaded = true);
+    } catch (_) {
+      if (mounted) setState(() => _telegramTokenLoaded = true);
+    }
+  }
+
+  Future<void> _saveTelegramSettings({bool? enabledOverride}) async {
+    final controller = AppScope.read(context);
+    await controller.updateSettings((s) {
+      if (enabledOverride != null) s.telegramEnabled = enabledOverride;
+      s.telegramChatId = _telegramChat.text.trim();
+    });
+    await controller.saveTelegramToken(_telegramToken.text);
+    if (mounted)
+      _say('Настройки Telegram сохранены (токен — в защищённом хранилище ОС).');
+  }
+
+  Future<void> _sendTelegramTest() async {
+    final controller = AppScope.read(context);
+    await _saveTelegramSettings();
+    if (!controller.settings.telegramEnabled) {
+      _say('Сначала включите резервные уведомления Telegram.', error: true);
+      return;
+    }
+    if (_telegramChat.text.trim().isEmpty ||
+        _telegramToken.text.trim().isEmpty) {
+      _say('Укажите Bot Token и Chat ID.', error: true);
+      return;
+    }
+    final ok = await controller.sendTelegramTest();
+    if (mounted) {
+      _say(
+        ok ? 'Тестовое сообщение отправлено в Telegram.' : 'Не удалось отправить тестовое сообщение. Проверьте токен, Chat ID и интернет на ПК.',
+        error: !ok,
+      );
+    }
   }
 
   Future<void> _loadDavPassword() async {
@@ -616,13 +669,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _regenerateRecoveryKey() async {
-    final ok = await confirmAction(
+    final verified = await requestStepUp(
       context,
-      title: 'Создать новый код восстановления?',
-      message: 'Текущий код восстановления перестанет действовать. Убедитесь, что сможете сразу сохранить новый код в надёжном месте (бумага или менеджер паролей).',
-      confirmLabel: 'Создать новый код',
+      reason: 'Подтвердите личность, чтобы создать новый ключ восстановления',
+      title: 'Новый код восстановления',
+      message: 'Текущий код восстановления перестанет действовать. Сначала подтвердите биометрией или мастер-паролем.',
     );
-    if (!ok || !mounted) return;
+    if (!verified || !mounted) return;
     final controller = AppScope.read(context);
     await _guard(() async {
       final key = await controller.regenerateRecoveryKey();
@@ -646,14 +699,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _toggleBiometrics(bool enable) async {
     final controller = AppScope.read(context);
-    await _guard(() async {
-      if (enable) {
-        final err = await controller.enableBiometrics();
+    if (enable) {
+      final password = await requestMasterPassword(
+        context,
+        title: 'Включение входа по биометрии',
+        message: 'Подтвердите текущий мастер-пароль. Ключ DEK будет завёрнут аппаратным ключом Android Keystore.',
+        verify: false,
+      );
+      if (password == null || !mounted) return;
+      await _guard(() async {
+        final err = await controller.enableBiometrics(masterPassword: password);
         _say(err ?? 'Вход по биометрии включён.', error: err != null);
-      } else {
-        await controller.disableBiometrics();
-        _say('Вход по биометрии отключён.');
-      }
+      });
+      return;
+    }
+    await _guard(() async {
+      await controller.disableBiometrics();
+      _say('Вход по биометрии отключён.');
     });
   }
 
@@ -854,6 +916,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
         !(url.startsWith('https://') || url.startsWith('http://'))) {
       _say(
         'Адрес WebDAV должен начинаться с https:// или http://',
+        error: true,
+      );
+      return false;
+    }
+    if (controller.isPortable &&
+        url.isNotEmpty &&
+        !url.startsWith('https://')) {
+      _say(
+        'В Portable-режиме используйте WebDAV по HTTPS (порт 443): корпоративные файрволы обычно пропускают только его.',
         error: true,
       );
       return false;
@@ -1410,6 +1481,74 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 ),
                               ],
                             ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // ---------------- Telegram backup alerts ----------------
+                    SectionCard(
+                      title: 'Telegram (резервные уведомления, только ПК)',
+                      subtitle: 'Выключено по умолчанию. Отправляется только короткий обезличенный текст: категория и сколько дней осталось. Номера документов, OCR-текст и файлы не передаются.',
+                      icon: Icons.send_rounded,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'Отправлять сводку и критические алерты в Telegram',
+                            ),
+                            subtitle: Text(
+                              'По расписанию Daily Digest и при сроках ≤ 3 дней. Bot Token хранится в защищённом хранилище ОС, не в settings.json.',
+                              style: theme.textTheme.labelSmall,
+                            ),
+                            value: s.telegramEnabled,
+                            onChanged: _working
+                                ? null
+                                : (v) =>
+                                      _saveTelegramSettings(enabledOverride: v),
+                          ),
+                          const SizedBox(height: 6),
+                          TextField(
+                            controller: _telegramChat,
+                            enabled: !_working,
+                            decoration: const InputDecoration(
+                              labelText: 'Chat ID личного Telegram-бота',
+                              prefixIcon: Icon(
+                                Icons.chat_bubble_outline_rounded,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _telegramToken,
+                            obscureText: true,
+                            enabled: !_working && _telegramTokenLoaded,
+                            decoration: const InputDecoration(
+                              labelText: 'Bot Token (@BotFather)',
+                              prefixIcon: Icon(Icons.key_outlined),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: _working
+                                    ? null
+                                    : () => _saveTelegramSettings(),
+                                icon: const Icon(Icons.save_outlined, size: 17),
+                                label: const Text('Сохранить'),
+                              ),
+                              FilledButton.tonalIcon(
+                                onPressed: _working ? null : _sendTelegramTest,
+                                icon: const Icon(Icons.send_outlined, size: 17),
+                                label: const Text('Отправить тест'),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -2441,6 +2580,68 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                           const Divider(height: 1),
+                          _SettingRow(
+                            icon: Icons.delete_sweep_outlined,
+                            title: 'Корзина: автоочистка',
+                            subtitle: 'Через сколько дней безвозвратно удалять документы из корзины (включая зашифрованные файлы)',
+                            action: DropdownButton<int>(
+                              value:
+                                  TrashPolicy.retentionChoices.contains(
+                                    s.trashRetentionDays,
+                                  )
+                                  ? s.trashRetentionDays
+                                  : 90,
+                              items: [
+                                for (final d in TrashPolicy.retentionChoices)
+                                  DropdownMenuItem(
+                                    value: d,
+                                    child: Text(TrashPolicy.labelFor(d)),
+                                  ),
+                              ],
+                              onChanged: (v) => controller.updateSettings(
+                                (x) => x.trashRetentionDays = v ?? 90,
+                              ),
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          _SettingRow(
+                            icon: Icons.mobile_friendly_outlined,
+                            title: 'Блокировка при сворачивании',
+                            subtitle: 'Таймаут автоблокировки при сворачивании приложения (AppLifecycleState.paused)',
+                            action: DropdownButton<int>(
+                              value:
+                                  const {
+                                    0,
+                                    1,
+                                    5,
+                                    15,
+                                  }.contains(s.pauseAutoLockMinutes)
+                                  ? s.pauseAutoLockMinutes
+                                  : 1,
+                              items: const [
+                                DropdownMenuItem(
+                                  value: 0,
+                                  child: Text('Сразу'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 1,
+                                  child: Text('1 минута'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 5,
+                                  child: Text('5 минут'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 15,
+                                  child: Text('15 минут'),
+                                ),
+                              ],
+                              onChanged: (v) => controller.updateSettings(
+                                (x) => x.pauseAutoLockMinutes = v ?? 1,
+                              ),
+                            ),
+                          ),
+                          const Divider(height: 1),
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 8),
                             child: Row(
@@ -2559,6 +2760,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                               icon: const Icon(Icons.lock_rounded, size: 17),
                               label: const Text('Заблокировать'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // ---------------- Web access ----------------
+                    SectionCard(
+                      title: 'Веб-доступ (HTTPS, Zero-Knowledge)',
+                      subtitle: 'Встроенный сервер отдаёт Flutter Web-клиент и зашифрованный API; TunnelManager публикует HTTPS-ссылку и следит за туннелем. Мастер-пароль не покидает браузер.',
+                      icon: Icons.language_rounded,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                controller.webAccessServerRunning
+                                    ? Icons.circle
+                                    : Icons.circle_outlined,
+                                size: 12,
+                                color: controller.webAccessServerRunning
+                                    ? DocRadarColors.trafficOk
+                                    : theme.colorScheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  controller.webAccessServerRunning
+                                      ? 'Веб-доступ активен: ${controller.webAccessPublicUrl ?? controller.webAccessLocalUrl ?? ''}'
+                                      : 'Веб-доступ выключен',
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          FilledButton.icon(
+                            onPressed: () => context.go('/web-access'),
+                            icon: const Icon(
+                              Icons.settings_ethernet_rounded,
+                              size: 18,
+                            ),
+                            label: const Text(
+                              'Настроить веб-доступ, PIN и сессии',
                             ),
                           ),
                         ],
@@ -4050,6 +4297,27 @@ class _RecoveryKeyDialog extends StatefulWidget {
 class _RecoveryKeyDialogState extends State<_RecoveryKeyDialog> {
   bool _copied = false;
   bool _saved = false;
+  bool _savedPdf = false;
+
+  Future<void> _savePdf() async {
+    try {
+      final controller = AppScope.read(context);
+      final bytes = await controller.buildRecoverySheetPdf(widget.keyValue);
+      final ok = await saveBytesInteractive(
+        fileName: 'DocRadar-recovery-sheet.pdf',
+        bytes: bytes,
+        mimeType: 'application/pdf',
+        dialogTitle: 'Сохранить лист экстренного доступа (PDF + QR)',
+      );
+      if (ok && mounted) setState(() => _savedPdf = true);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Не удалось сформировать PDF-лист.')),
+        );
+      }
+    }
+  }
 
   Future<void> _save() async {
     final ok = await saveBytesInteractive(
@@ -4132,6 +4400,20 @@ class _RecoveryKeyDialogState extends State<_RecoveryKeyDialog> {
                       size: 17,
                     ),
                     label: Text(_saved ? 'Файл сохранён' : 'Сохранить в файл…'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _savePdf,
+                    icon: Icon(
+                      _savedPdf
+                          ? Icons.check_rounded
+                          : Icons.picture_as_pdf_outlined,
+                      size: 17,
+                    ),
+                    label: Text(
+                      _savedPdf
+                          ? 'PDF-лист сохранён'
+                          : 'PDF-лист с QR (для печати)…',
+                    ),
                   ),
                 ],
               ),
