@@ -51,7 +51,26 @@ class LocalClassifier {
     }
     ClassifierScore? bestTaxonomy;
     ClassifierScore? bestLearned;
-    final normalizedDoc = docTermCounts.keys.join(' ');
+    int repetitionsOf(ClassifierTerm term) {
+      final direct = docTermCounts[term.term];
+      if (direct != null && direct > 0) return direct;
+      // Multi-word preset phrases of 3+ tokens: only unigrams/bigrams are
+      // stored as counts, so require every component token and use the
+      // minimum frequency for the repetition boost. Two-word phrases keep
+      // exact bigram matching to avoid false positives.
+      final parts = term.term
+          .split(' ')
+          .where((e) => e.trim().isNotEmpty)
+          .toList();
+      if (parts.length < 3) return 0;
+      var minCount = 1 << 30;
+      for (final part in parts) {
+        final count = docTermCounts[part] ?? 0;
+        if (count <= 0) return 0;
+        if (count < minCount) minCount = count;
+      }
+      return minCount == (1 << 30) ? 0 : minCount;
+    }
 
     for (final entry in byFolder.entries) {
       var manualRaw = 0.0;
@@ -59,20 +78,18 @@ class LocalClassifier {
       final matchedManual = <String>[];
       final matchedLearned = <String>[];
       for (final term in entry.value) {
-        final found =
-            docTermCounts.containsKey(term.term) ||
-            (term.term.contains(' ') && normalizedDoc.contains(term.term));
-        if (!found) continue;
+        final repetitions = repetitionsOf(term);
+        if (repetitions == 0) continue;
         if (term.manualWeight != 0) {
-          final repetitions =
-              docTermCounts[term.term] ?? (term.term.contains(' ') ? 1 : 1);
           final boost = 1.0 + math.min(3, math.max(0, repetitions - 1)) * 0.15;
           manualRaw += term.manualWeight * boost;
           if (term.manualWeight > 0) matchedManual.add(term.term);
         }
         if (term.learnedCount > 0) {
-          // TF-IDF-ish smoothing over on-device counts.
-          learnedRaw += 1.0 + math.log(1.0 + term.learnedCount);
+          // TF-IDF-ish smoothing over on-device counts; phrases also get a
+          // small specificity bonus over single tokens.
+          final phraseBonus = term.term.contains(' ') ? 1.35 : 1.0;
+          learnedRaw += (1.0 + math.log(1.0 + term.learnedCount)) * phraseBonus;
           matchedLearned.add(term.term);
         }
       }

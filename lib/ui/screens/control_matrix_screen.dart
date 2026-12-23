@@ -36,6 +36,7 @@ class _ControlMatrixScreenState extends State<ControlMatrixScreen> {
     'standard',
     'prescription',
     'correspondence',
+    'contract',
     'recurring',
   ];
 

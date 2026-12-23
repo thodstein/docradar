@@ -736,6 +736,23 @@ class VaultRepository extends ChangeNotifier {
       ..sort((a, b) => (b.doc.deletedAt ?? 0).compareTo(a.doc.deletedAt ?? 0));
   }
 
+  /// Resolves an explicit due date or derives one from the production
+  /// calendar for workday-based deadlines (`issueDate + workdaysCount`).
+  DateTime? _effectiveDueDate(DocumentDraft draft) {
+    if (draft.dueDate != null) return draft.dueDate;
+    if (draft.isPerpetual) return null;
+    if (draft.deadlineMode == 'workdays' &&
+        draft.issueDate != null &&
+        (draft.workdaysCount ?? 0) > 0) {
+      return computeDueDate(
+        draft.issueDate,
+        mode: 'workdays',
+        workdaysCount: draft.workdaysCount,
+      );
+    }
+    return null;
+  }
+
   Future<DocumentView> createDocument(
     DocumentDraft draft, {
     bool isInbox = false,
@@ -744,6 +761,7 @@ class VaultRepository extends ChangeNotifier {
     final id = _uuid.v4();
     final ts = _nowMs;
     final hlc = _todayClock;
+    final effectiveDue = _effectiveDueDate(draft);
     final title = draft.title.trim().isEmpty
         ? 'Документ без названия'
         : draft.title.trim();
@@ -767,7 +785,7 @@ class VaultRepository extends ChangeNotifier {
               draft.issueDate == null ? null : dateToMs(draft.issueDate!),
             ),
             dueDate: d.Value(
-              draft.dueDate == null ? null : dateToMs(draft.dueDate!),
+              effectiveDue == null ? null : dateToMs(effectiveDue),
             ),
             leadTimeDays: d.Value(draft.leadTimeDays),
             isPerpetual: d.Value(draft.isPerpetual ? 1 : 0),
@@ -841,6 +859,7 @@ class VaultRepository extends ChangeNotifier {
         (draft.bufferDays.isEmpty ? defaultBuffers : [...draft.bufferDays])
           ..sort((a, b) => b.compareTo(a));
     final workspaceId = draft.workspaceId ?? existing.workspaceId;
+    final effectiveDue = _effectiveDueDate(draft);
     await (db.update(db.documents)..where((t) => t.id.equals(id))).write(
       DocumentsCompanion(
         workspaceId: d.Value(workspaceId),
@@ -856,9 +875,7 @@ class VaultRepository extends ChangeNotifier {
         issueDate: d.Value(
           draft.issueDate == null ? null : dateToMs(draft.issueDate!),
         ),
-        dueDate: d.Value(
-          draft.dueDate == null ? null : dateToMs(draft.dueDate!),
-        ),
+        dueDate: d.Value(effectiveDue == null ? null : dateToMs(effectiveDue)),
         leadTimeDays: d.Value(draft.leadTimeDays),
         isPerpetual: d.Value(draft.isPerpetual ? 1 : 0),
         deadlineMode: d.Value(draft.deadlineMode),
@@ -3450,6 +3467,19 @@ class VaultRepository extends ChangeNotifier {
           'vin',
           'vehicle_plate',
           'passport',
+          'counterparty',
+          'address',
+          'phone',
+          'email',
+          'vehicle_model',
+          'policy_number',
+          'cadastral_number',
+          'case_number',
+          'period_start',
+          'period_end',
+          'signatory',
+          'vat_rate',
+          'vat_amount',
         ]) {
           final value = custom[key];
           if (value != null && value.toString().trim().isNotEmpty) {

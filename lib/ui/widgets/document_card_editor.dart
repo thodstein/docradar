@@ -48,12 +48,22 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
   final _bik = TextEditingController();
   final _bankAccount = TextEditingController();
   final _birthDate = TextEditingController();
+  final _counterparty = TextEditingController();
+  final _address = TextEditingController();
+  final _phone = TextEditingController();
+  final _email = TextEditingController();
+  final _vehicleModel = TextEditingController();
+  final _policyNumber = TextEditingController();
+  final _caseNumber = TextEditingController();
+  final _cadastral = TextEditingController();
+  final _signatory = TextEditingController();
   final _recurrence = TextEditingController();
   final _buffers = TextEditingController();
   final _workdays = TextEditingController();
   final _leadTime = TextEditingController();
 
   late String _docType;
+  late String _currency;
   String? _workspaceId;
   late String _deadlineMode;
   late String _custodyStatus;
@@ -97,6 +107,10 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
     _tags.text = v.tags.map((t) => t.name).join(', ');
     _custodyHolder.text = d.custodyHolder ?? '';
     _docType = d.docType;
+    _currency =
+        const {'RUB', 'USD', 'EUR', 'KZT', 'CNY', 'BYN'}.contains(d.currency)
+        ? d.currency
+        : 'RUB';
     _workspaceId = d.workspaceId;
     _deadlineMode = d.deadlineMode == 'workdays' ? 'workdays' : 'calendar';
     _custodyStatus = d.custodyStatus;
@@ -125,6 +139,15 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
     _bik.text = s('bik');
     _bankAccount.text = s('bank_account');
     _birthDate.text = s('birth_date');
+    _counterparty.text = s('counterparty');
+    _address.text = s('address');
+    _phone.text = s('phone');
+    _email.text = s('email');
+    _vehicleModel.text = s('vehicle_model');
+    _policyNumber.text = s('policy_number');
+    _caseNumber.text = s('case_number');
+    _cadastral.text = s('cadastral_number');
+    _signatory.text = s('signatory');
     _error = null;
   }
 
@@ -152,6 +175,15 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
       _bik,
       _bankAccount,
       _birthDate,
+      _counterparty,
+      _address,
+      _phone,
+      _email,
+      _vehicleModel,
+      _policyNumber,
+      _caseNumber,
+      _cadastral,
+      _signatory,
       _recurrence,
       _buffers,
       _workdays,
@@ -267,7 +299,29 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
       put('bik', _bik.text);
       put('bank_account', _bankAccount.text);
       put('birth_date', _birthDate.text);
+      put('counterparty', _counterparty.text);
+      put('address', _address.text);
+      put('phone', _phone.text);
+      put('email', _email.text);
+      put('vehicle_model', _vehicleModel.text);
+      put('policy_number', _policyNumber.text);
+      put('case_number', _caseNumber.text);
+      put('cadastral_number', _cadastral.text);
+      put('signatory', _signatory.text);
 
+      final workdays = int.tryParse(_workdays.text.trim());
+      final derivedDue =
+          _deadlineMode == 'workdays' &&
+              !_isPerpetual &&
+              _issueDate != null &&
+              workdays != null &&
+              workdays > 0
+          ? controller.repo.computeDueDate(
+              _issueDate,
+              mode: 'workdays',
+              workdaysCount: workdays,
+            )
+          : null;
       final draft = DocumentDraft(
         workspaceId: _workspaceId,
         docType: _docType,
@@ -278,11 +332,11 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
         ownerName: _owner.text.trim(),
         category: _category.text.trim(),
         issueDate: _issueDate,
-        dueDate: _dueDate,
+        dueDate: derivedDue ?? _dueDate,
         leadTimeDays: int.tryParse(_leadTime.text.trim()) ?? 0,
         isPerpetual: _isPerpetual,
         deadlineMode: _deadlineMode,
-        workdaysCount: int.tryParse(_workdays.text.trim()),
+        workdaysCount: workdays,
         bufferDays: _parseBuffers(),
         statusOverride: existing.statusOverride,
         recurrenceRule: _recurrence.text.trim().isEmpty
@@ -291,7 +345,7 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
         estimatedCost: double.tryParse(
           _cost.text.replaceAll(',', '.').replaceAll(' ', ''),
         ),
-        currency: existing.currency,
+        currency: _currency,
         physicalLocation: _location.text.trim(),
         custodyStatus: _custodyStatus,
         custodyHolder: _custodyHolder.text.trim(),
@@ -335,10 +389,10 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
         workdaysCount: workdays,
       );
     }
-    final showCustom =
-        _docType == 'standard' ||
-        _docType == 'correspondence' ||
-        _docType == 'prescription';
+    // Requisites (ИНН, сумма, адрес, контрагент, паспорт, VIN...) are useful
+    // on any card type, including contracts/recurring rules produced by OCR
+    // and AutoRouter actions.
+    const showCustom = true;
     final weekendWarning = _deadlineMode == 'calendar'
         ? controller.calendar.weekendWarning(_dueDate)
         : null;
@@ -511,12 +565,34 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
                   ),
                   cell(
                     _field(
-                      'Оценочная стоимость, ₽',
+                      'Оценочная стоимость',
                       _cost,
                       Icons.payments_outlined,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
+                    ),
+                  ),
+                  cell(
+                    DropdownButtonFormField<String>(
+                      initialValue: _currency,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Валюта',
+                        prefixIcon: Icon(
+                          Icons.currency_exchange_rounded,
+                          size: 18,
+                        ),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'RUB', child: Text('RUB — ₽')),
+                        DropdownMenuItem(value: 'USD', child: Text(r'USD — $')),
+                        DropdownMenuItem(value: 'EUR', child: Text('EUR — €')),
+                        DropdownMenuItem(value: 'KZT', child: Text('KZT — ₸')),
+                        DropdownMenuItem(value: 'CNY', child: Text('CNY — ¥')),
+                        DropdownMenuItem(value: 'BYN', child: Text('BYN — Br')),
+                      ],
+                      onChanged: (v) => setState(() => _currency = v ?? 'RUB'),
                     ),
                   ),
                   cell(
@@ -835,6 +911,53 @@ class _DocumentCardEditorState extends State<DocumentCardEditor> {
                         Icons.contact_page_outlined,
                       ),
                     ),
+                    cell(
+                      _field(
+                        'Контрагент',
+                        _counterparty,
+                        Icons.business_rounded,
+                      ),
+                    ),
+                    cell(_field('Адрес', _address, Icons.location_on_outlined)),
+                    cell(
+                      _field(
+                        'Телефон',
+                        _phone,
+                        Icons.phone_outlined,
+                        keyboardType: TextInputType.phone,
+                      ),
+                    ),
+                    cell(
+                      _field(
+                        'E-mail',
+                        _email,
+                        Icons.alternate_email_rounded,
+                        keyboardType: TextInputType.emailAddress,
+                      ),
+                    ),
+                    cell(
+                      _field(
+                        'Марка / модель ТС',
+                        _vehicleModel,
+                        Icons.directions_car_filled_outlined,
+                      ),
+                    ),
+                    cell(_field('Полис', _policyNumber, Icons.shield_outlined)),
+                    cell(
+                      _field(
+                        'Номер дела / производства',
+                        _caseNumber,
+                        Icons.gavel_rounded,
+                      ),
+                    ),
+                    cell(
+                      _field(
+                        'Кадастровый номер',
+                        _cadastral,
+                        Icons.home_work_outlined,
+                      ),
+                    ),
+                    cell(_field('Подписант', _signatory, Icons.draw_outlined)),
                   ],
                 ),
               ),

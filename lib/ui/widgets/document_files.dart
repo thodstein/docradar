@@ -526,6 +526,7 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
   bool _loading = true;
   String _ocrText = '';
   OcrSuggestions? _suggestions;
+  final _excludedSuggestionFields = <String>{};
   bool _showOcr = false;
   bool _ocrBusy = false;
   String? _ocrMessage;
@@ -565,6 +566,7 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
     setState(() {
       _ocrText = text;
       _suggestions = _suggestionsFromText(controller, text);
+      _excludedSuggestionFields.clear();
     });
   }
 
@@ -602,6 +604,7 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
         _bytes = bytes;
         _ocrText = text;
         _suggestions = _suggestionsFromText(controller, text);
+        _excludedSuggestionFields.clear();
         _loading = false;
       });
     } catch (e) {
@@ -677,6 +680,7 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
         setState(() {
           _ocrText = o.text;
           _suggestions = job.suggestions;
+          _excludedSuggestionFields.clear();
           _showOcr = true;
           _ocrMessage = o.preservedExistingText
               ? (o.engineMessage ?? 'Сохранён прежний текст OCR.')
@@ -710,11 +714,28 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
   Future<void> _applySuggestions() async {
     final s = _suggestions;
     if (s == null) return;
+    final selected = s.chips
+        .map((c) => c.field)
+        .where((f) => !_excludedSuggestionFields.contains(f))
+        .toSet();
+    if (selected.isEmpty) {
+      showSnack(context, 'Не выбрано ни одной подсказки.', error: true);
+      return;
+    }
     final controller = AppScope.read(context);
-    await controller.applyOcrSuggestions(widget.attachment.documentId, s);
+    await controller.applyOcrSuggestions(
+      widget.attachment.documentId,
+      s.filterFields(selected),
+    );
     if (!mounted) return;
-    setState(() => _suggestions = null);
-    showSnack(context, 'Подсказки OCR применены к пустым полям карточки.');
+    setState(() {
+      _suggestions = null;
+      _excludedSuggestionFields.clear();
+    });
+    showSnack(
+      context,
+      'Выбранные подсказки OCR применены к пустым полям карточки.',
+    );
   }
 
   Future<void> _copyOcrText() async {
@@ -729,13 +750,24 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
 
   Future<void> _editOcrText() async {
     final controller = AppScope.read(context);
+    if (_loading) {
+      setState(
+        () => _ocrMessage =
+            'Дождитесь расшифровки вложения перед правкой текста OCR.',
+      );
+      return;
+    }
     if (controller.ocrRunningIds.isNotEmpty) {
       setState(
         () => _ocrMessage = 'Распознавание уже выполняется. Дождитесь завершения перед ручной правкой текста.',
       );
       return;
     }
-    final textCtrl = TextEditingController(text: _ocrText);
+    final currentText = await controller.ocrTextForAttachment(
+      widget.attachment,
+    );
+    if (!mounted) return;
+    final textCtrl = TextEditingController(text: currentText);
     final edited = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -778,6 +810,7 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
     setState(() {
       _ocrText = job.outcome.text;
       _suggestions = job.suggestions;
+      _excludedSuggestionFields.clear();
       _showOcr = true;
       _ocrMessage =
           'Текст OCR сохранён · качество ${job.outcome.qualityScore}%';
@@ -1086,18 +1119,17 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
                       ),
                       label: Text(_showOcr ? 'Скрыть текст OCR' : 'Текст OCR'),
                     ),
-                  if (_ocrText.trim().isNotEmpty) ...[
+                  if (_ocrText.trim().isNotEmpty)
                     OutlinedButton.icon(
                       onPressed: _copyOcrText,
                       icon: const Icon(Icons.copy_rounded, size: 17),
                       label: const Text('Копировать текст'),
                     ),
-                    OutlinedButton.icon(
-                      onPressed: _ocrBusy ? null : _editOcrText,
-                      icon: const Icon(Icons.edit_note_rounded, size: 17),
-                      label: const Text('Изменить текст'),
-                    ),
-                  ],
+                  OutlinedButton.icon(
+                    onPressed: (_ocrBusy || _loading) ? null : _editOcrText,
+                    icon: const Icon(Icons.edit_note_rounded, size: 17),
+                    label: const Text('Изменить текст'),
+                  ),
                   if (isPdf || isImage) ...[
                     OutlinedButton.icon(
                       onPressed: _loading || bytes == null
@@ -1217,12 +1249,12 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
           const SizedBox(height: 12),
           SectionCard(
             title: 'Подсказки по реквизитам',
-            subtitle: 'Будут заполнены только пустые поля карточки',
+            subtitle: 'Нажмите на чип, чтобы исключить или включить поле. Заполняются только пустые поля — введённые данные не перезаписываются.',
             icon: Icons.auto_awesome_rounded,
             trailing: FilledButton.tonalIcon(
               onPressed: _applySuggestions,
               icon: const Icon(Icons.done_rounded, size: 16),
-              label: const Text('Применить'),
+              label: const Text('Применить выбранное'),
               style: FilledButton.styleFrom(
                 minimumSize: const Size(0, 36),
                 padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1234,14 +1266,30 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
               runSpacing: 8,
               children: [
                 for (final c in _suggestions!.chips)
-                  Chip(
+                  FilterChip(
+                    key: ValueKey('ocr-chip-${c.field}'),
+                    selected: !_excludedSuggestionFields.contains(c.field),
+                    onSelected: (selected) => setState(() {
+                      if (selected) {
+                        _excludedSuggestionFields.remove(c.field);
+                      } else {
+                        _excludedSuggestionFields.add(c.field);
+                      }
+                    }),
                     avatar: Icon(
                       c.isDate
                           ? Icons.event_rounded
                           : Icons.label_important_outline_rounded,
                       size: 15,
                     ),
-                    label: Text('${c.label}: ${c.displayValue ?? c.value}'),
+                    label: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 230),
+                      child: Text(
+                        '${c.label}: ${c.displayValue ?? c.value}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   ),
               ],
             ),

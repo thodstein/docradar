@@ -1965,6 +1965,10 @@ class _SmartFolderBuilderDialogState extends State<_SmartFolderBuilderDialog> {
                           child: Text('Переписка'),
                         ),
                         DropdownMenuItem<String?>(
+                          value: 'contract',
+                          child: Text('Договор / контракт'),
+                        ),
+                        DropdownMenuItem<String?>(
                           value: 'recurring',
                           child: Text('Периодический'),
                         ),

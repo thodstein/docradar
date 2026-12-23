@@ -85,13 +85,19 @@ class DashboardScreen extends StatelessWidget {
                       ? 1
                       : a.effectiveDueDate!.compareTo(b.effectiveDueDate!)),
           );
-    final totalBudget = views
-        .where(
-          (v) =>
-              v.status != TrafficStatus.done &&
-              v.status != TrafficStatus.archived,
-        )
-        .fold<double>(0, (s, v) => s + (v.doc.estimatedCost ?? 0));
+    final budgetTotals = <String, double>{};
+    for (final v in views) {
+      if (v.status == TrafficStatus.done ||
+          v.status == TrafficStatus.archived) {
+        continue;
+      }
+      final cost = v.doc.estimatedCost;
+      if (cost == null || cost == 0) continue;
+      final code = v.doc.currency.trim().isEmpty
+          ? 'RUB'
+          : v.doc.currency.trim().toUpperCase();
+      budgetTotals[code] = (budgetTotals[code] ?? 0) + cost;
+    }
     final pinnedViews = controller.pinnedViews;
     final pendingOcr = controller.pendingOcrAttachments;
     final topUpcoming = upcoming.take(8).toList();
@@ -371,7 +377,7 @@ class DashboardScreen extends StatelessWidget {
                           _MiniStat(
                             icon: Icons.payments_outlined,
                             label: 'Оценочная стоимость активных',
-                            value: formatMoney(totalBudget),
+                            value: formatCurrencyTotals(budgetTotals),
                             color: theme.colorScheme.primary,
                           ),
                           _MiniStat(
@@ -1842,27 +1848,40 @@ class _HorizonCardState extends State<_HorizonCard> {
     final now = controller.repo.today;
     final buckets = List.generate(_months, (i) {
       final m = DateTime(now.year, now.month + i, 1);
-      return (month: m, count: 0, cost: 0.0);
+      return (month: m, count: 0, costs: <String, double>{});
     });
     for (final v in views) {
       final d = v.effectiveDueDate;
       if (d == null) continue;
       final idx = (d.year - now.year) * 12 + (d.month - now.month);
       if (idx < 0 || idx >= _months) continue;
+      final costs = Map<String, double>.of(buckets[idx].costs);
+      final cost = v.doc.estimatedCost ?? 0;
+      if (cost != 0) {
+        final code = v.doc.currency.trim().isEmpty
+            ? 'RUB'
+            : v.doc.currency.trim().toUpperCase();
+        costs[code] = (costs[code] ?? 0) + cost;
+      }
       buckets[idx] = (
         month: buckets[idx].month,
         count: buckets[idx].count + 1,
-        cost: buckets[idx].cost + (v.doc.estimatedCost ?? 0),
+        costs: costs,
       );
     }
     final maxCount = buckets.fold<int>(0, (m, b) => b.count > m ? b.count : m);
     final totalCount = buckets.fold<int>(0, (m, b) => m + b.count);
-    final totalCost = buckets.fold<double>(0, (m, b) => m + b.cost);
+    final totalCosts = <String, double>{};
+    for (final b in buckets) {
+      for (final entry in b.costs.entries) {
+        totalCosts[entry.key] = (totalCosts[entry.key] ?? 0) + entry.value;
+      }
+    }
     final primary = theme.colorScheme.primary;
     return SectionCard(
       title: 'Горизонт сроков и бюджета',
       subtitle:
-          'Документы со сроком в ближайшие $_months мес. · $totalCount шт. · ${formatMoney(totalCost)}',
+          'Документы со сроком в ближайшие $_months мес. · $totalCount шт. · ${formatCurrencyTotals(totalCosts)}',
       icon: Icons.bar_chart_rounded,
       trailing: SegmentedButton<int>(
         showSelectedIcon: false,
@@ -1954,29 +1973,30 @@ class _HorizonCardState extends State<_HorizonCard> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                if (totalCost > 0)
+                if (totalCosts.values.any((v) => v > 0))
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
                     children: [
                       for (final b in buckets)
-                        if (b.cost > 0)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.surfaceContainerHigh,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              '${_monthShort[b.month.month - 1]}: ${formatMoney(b.cost)}',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontSize: 10,
+                        for (final entry in b.costs.entries)
+                          if (entry.value > 0)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.surfaceContainerHigh,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '${_monthShort[b.month.month - 1]}: ${formatMoneyFor(entry.value, entry.key)}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontSize: 10,
+                                ),
                               ),
                             ),
-                          ),
                     ],
                   ),
               ],

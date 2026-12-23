@@ -34,6 +34,7 @@ const docTypeOptions = <String, String>{
   'standard': 'Документ со сроком',
   'prescription': 'Предписание',
   'correspondence': 'Письмо / запрос',
+  'contract': 'Договор / контракт',
   'recurring': 'Периодический регламент',
 };
 

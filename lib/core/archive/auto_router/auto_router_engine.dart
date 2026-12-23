@@ -178,7 +178,7 @@ class AutoRouterEngine {
 
   /// Applies approved decisions as one journaled batch. With `confirmed=false`
   /// this is a high-confidence automatic pass (`routing_confirmed = 0`).
-  Future<String> applyBatchSort(
+  Future<String?> applyBatchSort(
     List<RoutingDecision> approvedDecisions, {
     bool confirmed = true,
     bool learn = true,
@@ -189,10 +189,15 @@ class AutoRouterEngine {
     for (final decision in approvedDecisions) {
       final view = await repo.loadView(decision.documentId);
       if (view == null || view.doc.isDeleted == 1) continue;
+      final actions = decision.autoActions;
       var folderId = decision.targetFolderId;
       if (folderId != null) {
         final f = await archive.folderById(folderId);
-        if (f == null || f.isDeleted == 1) folderId = null;
+        if (f == null ||
+            f.isDeleted == 1 ||
+            f.workspaceId != view.doc.workspaceId) {
+          folderId = null;
+        }
       }
       if (folderId == null) {
         final segments = decision.resolvedPath
@@ -206,19 +211,30 @@ class AutoRouterEngine {
           );
         }
       }
-      if (folderId == null) continue;
-      final actions = decision.autoActions;
+      final hasActions = _hasAutoActions(actions);
+      if (folderId == null && !hasActions) continue;
       final oldFolderId = view.doc.folderId;
       final oldIsArchived = view.doc.isArchived;
       final oldArchivedAt = view.doc.archivedAt;
       final archivedAction = actions['is_archived'];
       final archived = archivedAction is bool ? archivedAction : null;
-      await archive.moveDocumentToFolder(
-        decision.documentId,
-        folderId,
-        archived: archived,
-        auditEvent: auto ? 'auto_routed' : 'routed',
-      );
+      if (folderId != null) {
+        await archive.moveDocumentToFolder(
+          decision.documentId,
+          folderId,
+          archived: archived,
+          auditEvent: auto ? 'auto_routed' : 'routed',
+        );
+      } else if (archived != null) {
+        // Action-only rules (tags/category/archive without a target folder)
+        // still work; keep the document in its current folder.
+        await archive.moveDocumentToFolder(
+          decision.documentId,
+          view.doc.folderId,
+          archived: archived,
+          auditEvent: auto ? 'auto_routed' : 'routed',
+        );
+      }
 
       final patch = DocumentsCompanion(
         autoRoutedRuleId: d.Value(decision.matchedRuleId ?? decision.source),
@@ -226,6 +242,11 @@ class AutoRouterEngine {
         routingConfirmed: d.Value(confirmed ? 1 : 0),
         docType: actions['doc_type'] is String
             ? d.Value(actions['doc_type'] as String)
+            : const d.Value.absent(),
+        category:
+            actions['category'] is String &&
+                (actions['category'] as String).trim().isNotEmpty
+            ? d.Value((actions['category'] as String).trim())
             : const d.Value.absent(),
         bufferDaysJson: actions['buffer_days'] is List
             ? d.Value(
@@ -262,7 +283,7 @@ class AutoRouterEngine {
         };
         await repo.setDocumentTags(decision.documentId, names.toList());
       }
-      if (learn) {
+      if (learn && folderId != null) {
         final input = await _inputFor(view, await _ocrTextFor(view));
         final counts = TextTokenizer.documentTermCounts(
           title: input.title,
@@ -278,10 +299,21 @@ class AutoRouterEngine {
         'old_is_archived': oldIsArchived,
         'old_archived_at': oldArchivedAt,
         'old_status_override': view.doc.statusOverride,
-        'to_folder_id': folderId,
+        'to_folder_id': folderId ?? oldFolderId,
         'old_resolved_path': decision.resolvedPath,
+        'old_doc_type': view.doc.docType,
+        'old_category': view.doc.category,
+        'old_buffer_days_json': view.doc.bufferDaysJson,
+        'old_retention_until': view.doc.retentionUntil,
+        'old_routing_confirmed': view.doc.routingConfirmed,
+        'old_routing_confidence': view.doc.routingConfidence,
+        'old_auto_routed_rule_id': view.doc.autoRoutedRuleId,
+        'old_tags': view.tags.map((t) => t.name).toList(),
+        if (learn && folderId != null) 'learned_folder_id': folderId,
+        if (folderId == null) 'action_only': true,
       });
     }
+    if (moves.isEmpty) return null;
     final batchId = _uuid.v4();
     if (moves.isNotEmpty) {
       if (auto) lastAutoBatchId = batchId;
@@ -320,7 +352,7 @@ class AutoRouterEngine {
     if (row == null || row.isReverted == 1) return;
     final decoded = jsonDecode(row.movesJson);
     final moves = decoded is List ? decoded.whereType<Map>() : const <Map>[];
-    for (final raw in moves) {
+    for (final raw in moves.toList().reversed) {
       final m = raw.cast<String, dynamic>();
       final docId = m['doc_id']?.toString();
       if (docId == null || docId.isEmpty) continue;
@@ -335,11 +367,53 @@ class AutoRouterEngine {
           isArchived: d.Value((m['old_is_archived'] as num?)?.toInt() ?? 0),
           archivedAt: d.Value((m['old_archived_at'] as num?)?.toInt()),
           statusOverride: d.Value(m['old_status_override']?.toString()),
-          routingConfirmed: const d.Value(1),
+          routingConfirmed: m.containsKey('old_routing_confirmed')
+              ? d.Value((m['old_routing_confirmed'] as num?)?.toInt() ?? 1)
+              : const d.Value(1),
+          routingConfidence: m.containsKey('old_routing_confidence')
+              ? d.Value((m['old_routing_confidence'] as num?)?.toDouble())
+              : const d.Value.absent(),
+          autoRoutedRuleId: m.containsKey('old_auto_routed_rule_id')
+              ? d.Value(m['old_auto_routed_rule_id']?.toString())
+              : const d.Value.absent(),
+          docType: m['old_doc_type'] is String
+              ? d.Value(m['old_doc_type'] as String)
+              : const d.Value.absent(),
+          category: m.containsKey('old_category')
+              ? d.Value(m['old_category']?.toString())
+              : const d.Value.absent(),
+          bufferDaysJson: m['old_buffer_days_json'] is String
+              ? d.Value(m['old_buffer_days_json'] as String)
+              : const d.Value.absent(),
+          retentionUntil: m.containsKey('old_retention_until')
+              ? d.Value((m['old_retention_until'] as num?)?.toInt())
+              : const d.Value.absent(),
         ),
         auditEvent: 'routing_undone',
         auditPayload: {'batch_id': batchId},
       );
+      if (m['old_tags'] is List) {
+        final tags = (m['old_tags'] as List)
+            .map((e) => e.toString())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        await repo.setDocumentTags(docId, tags, silent: true);
+      }
+      final learnedFolder = m['learned_folder_id']?.toString();
+      if (learnedFolder != null && learnedFolder.isNotEmpty) {
+        try {
+          final view = await repo.loadView(docId);
+          if (view != null) {
+            final counts = TextTokenizer.documentTermCounts(
+              title: view.doc.title,
+              issuer: view.doc.issuer ?? '',
+              ownerName: view.doc.ownerName ?? '',
+              ocrText: await _ocrTextFor(view),
+            );
+            await routing.learnDocumentTerms(learnedFolder, counts, sign: -1);
+          }
+        } catch (_) {}
+      }
     }
     await (repo.db.update(
       repo.db.routingBatches,
@@ -359,53 +433,180 @@ class AutoRouterEngine {
     );
   }
 
+  /// Dismisses a stored suggestion without moving the document and applies a
+  /// small negative signal to the suggested folder's learned terms.
+  Future<void> dismissRoutingSuggestion(String documentId) async {
+    final repo = archive.repo;
+    final view = await repo.loadView(documentId);
+    if (view == null) return;
+    final custom = Map<String, dynamic>.from(
+      _decodeJsonMap(view.doc.customFieldsJson),
+    );
+    final hadSuggestion = custom.keys.any(
+      (k) => k.startsWith('routing_suggestion_'),
+    );
+    final suggestedRaw = custom.remove('routing_suggestion_folder_id');
+    _clearSuggestionFields(custom);
+    final suggested = suggestedRaw?.toString();
+    if (!hadSuggestion && view.doc.routingConfirmed == 1) return;
+    if (suggested != null && suggested.isNotEmpty) {
+      final folder = await archive.folderById(suggested);
+      if (folder != null &&
+          folder.isDeleted == 0 &&
+          folder.workspaceId == view.doc.workspaceId) {
+        final counts = TextTokenizer.documentTermCounts(
+          title: view.doc.title,
+          issuer: view.doc.issuer ?? '',
+          ownerName: view.doc.ownerName ?? '',
+          ocrText: await _ocrTextFor(view),
+        );
+        await routing.learnDocumentTerms(suggested, counts, sign: -1);
+      }
+    }
+    await repo.patchDocument(
+      documentId,
+      DocumentsCompanion(
+        customFieldsJson: d.Value(jsonEncode(custom)),
+        routingConfirmed: const d.Value(1),
+      ),
+      auditEvent: 'routing_suggestion_dismissed',
+      auditPayload: {'folder_id': suggested},
+    );
+  }
+
+  static void _clearSuggestionFields(Map<String, dynamic> custom) {
+    for (final key in const [
+      'routing_suggestion_path',
+      'routing_suggestion_folder_id',
+      'routing_suggestion_rule_id',
+      'routing_suggestion_actions_json',
+      'routing_suggestion_action_only',
+    ]) {
+      custom.remove(key);
+    }
+  }
+
   /// Records a manual folder transfer / accepted suggestion and trains terms.
+  /// Passing a null/empty [chosenFolderId] accepts action-only suggestions:
+  /// their `autoActions` are applied without moving the document.
   Future<void> recordUserFeedback({
     required String documentId,
-    required String chosenFolderId,
+    String? chosenFolderId,
     String? rejectedFolderId,
   }) async {
     final repo = archive.repo;
     final view = await repo.loadView(documentId);
     if (view == null) return;
-    final chosen = await archive.folderById(chosenFolderId);
-    if (chosen == null || chosen.isDeleted == 1) {
-      throw const ArchiveException('Выбранная папка не найдена.');
-    }
-    final counts = TextTokenizer.documentTermCounts(
-      title: view.doc.title,
-      issuer: view.doc.issuer ?? '',
-      ownerName: view.doc.ownerName ?? '',
-      ocrText: await _ocrTextFor(view),
-    );
-    await routing.learnDocumentTerms(chosenFolderId, counts, sign: 1);
-    if (rejectedFolderId != null &&
-        rejectedFolderId.isNotEmpty &&
-        rejectedFolderId != chosenFolderId) {
-      await routing.learnDocumentTerms(rejectedFolderId, counts, sign: -1);
-    }
-    if (view.doc.folderId != chosenFolderId) {
-      await archive.moveDocumentToFolder(
-        documentId,
-        chosenFolderId,
-        auditEvent: 'manual_routed',
-      );
+    final hasFolder = chosenFolderId != null && chosenFolderId.isNotEmpty;
+    String? rejected;
+    if (hasFolder) {
+      final chosen = await archive.folderById(chosenFolderId);
+      if (chosen == null || chosen.isDeleted == 1) {
+        throw const ArchiveException('Выбранная папка не найдена.');
+      }
+      if (chosen.workspaceId != view.doc.workspaceId) {
+        throw const ArchiveException(
+          'Папка принадлежит другому пространству — перенос невозможен.',
+        );
+      }
+      if (rejectedFolderId != null &&
+          rejectedFolderId.isNotEmpty &&
+          rejectedFolderId != chosenFolderId) {
+        final rejectedFolder = await archive.folderById(rejectedFolderId);
+        if (rejectedFolder != null &&
+            rejectedFolder.isDeleted == 0 &&
+            rejectedFolder.workspaceId == view.doc.workspaceId) {
+          rejected = rejectedFolderId;
+        }
+      }
     }
     final custom = Map<String, dynamic>.from(
       _decodeJsonMap(view.doc.customFieldsJson),
     );
-    custom.remove('routing_suggestion_path');
-    custom.remove('routing_suggestion_folder_id');
-    custom.remove('routing_suggestion_rule_id');
+    final parsedActions = _decodeJsonMap(
+      custom['routing_suggestion_actions_json']?.toString(),
+    );
+    final actions = Map<String, dynamic>.from(parsedActions);
+    final counts = hasFolder
+        ? TextTokenizer.documentTermCounts(
+            title: view.doc.title,
+            issuer: view.doc.issuer ?? '',
+            ownerName: view.doc.ownerName ?? '',
+            ocrText: await _ocrTextFor(view),
+          )
+        : const <String, int>{};
+    if (hasFolder) {
+      await routing.learnDocumentTerms(chosenFolderId, counts, sign: 1);
+      if (rejected != null) {
+        await routing.learnDocumentTerms(rejected, counts, sign: -1);
+      }
+      if (view.doc.folderId != chosenFolderId) {
+        await archive.moveDocumentToFolder(
+          documentId,
+          chosenFolderId,
+          auditEvent: 'manual_routed',
+        );
+      }
+    }
+    final actionDocType =
+        actions['doc_type'] is String &&
+            (actions['doc_type'] as String).trim().isNotEmpty
+        ? (actions['doc_type'] as String).trim()
+        : null;
+    final actionCategory =
+        actions['category'] is String &&
+            (actions['category'] as String).trim().isNotEmpty
+        ? (actions['category'] as String).trim()
+        : null;
+    final actionBuffer = actions['buffer_days'] is List
+        ? jsonEncode(
+            (actions['buffer_days'] as List)
+                .map((e) => int.tryParse(e.toString()) ?? 0)
+                .where((e) => e > 0)
+                .toList(),
+          )
+        : null;
+    final actionRetention = actions['retention_years'] is num
+        ? dateToMs(
+            DateTime(
+              _now().year + (actions['retention_years'] as num).toInt(),
+              _now().month,
+              _now().day,
+            ),
+          )
+        : null;
+    _clearSuggestionFields(custom);
     await repo.patchDocument(
       documentId,
       DocumentsCompanion(
         routingConfirmed: const d.Value(1),
         routingConfidence: const d.Value(1.0),
         customFieldsJson: d.Value(jsonEncode(custom)),
+        docType: actionDocType != null
+            ? d.Value(actionDocType)
+            : const d.Value.absent(),
+        category: actionCategory != null
+            ? d.Value(actionCategory)
+            : const d.Value.absent(),
+        bufferDaysJson: actionBuffer != null
+            ? d.Value(actionBuffer)
+            : const d.Value.absent(),
+        retentionUntil: actionRetention != null
+            ? d.Value(actionRetention)
+            : const d.Value.absent(),
       ),
       auditEvent: 'routing_confirmed',
     );
+    final actionTags = actions['tags'];
+    if (actionTags is List && actionTags.isNotEmpty) {
+      final names = <String>{
+        ...view.tags.map((t) => t.name),
+        ...actionTags
+            .map((e) => e.toString().replaceAll('#', '').trim())
+            .where((e) => e.isNotEmpty),
+      };
+      await repo.setDocumentTags(documentId, names.toList(), silent: true);
+    }
   }
 
   /// Called after OCR/import: high confidence moves automatically (marked
@@ -435,6 +636,18 @@ class AutoRouterEngine {
       custom['routing_suggestion_folder_id'] = decision.targetFolderId;
       custom['routing_suggestion_rule_id'] =
           decision.matchedRuleId ?? decision.source;
+      final actionOnly =
+          decision.targetFolderId == null &&
+          decision.resolvedPath.trim().isEmpty &&
+          decision.autoActions.isNotEmpty;
+      custom['routing_suggestion_action_only'] = actionOnly;
+      if (decision.autoActions.isNotEmpty) {
+        custom['routing_suggestion_actions_json'] = jsonEncode(
+          decision.autoActions,
+        );
+      } else {
+        custom.remove('routing_suggestion_actions_json');
+      }
       await repo.patchDocument(
         documentId,
         DocumentsCompanion(
@@ -455,9 +668,10 @@ class AutoRouterEngine {
         final custom = Map<String, dynamic>.from(
           _decodeJsonMap(view.doc.customFieldsJson),
         );
-        final hadSuggestion = custom.remove('routing_suggestion_path') != null;
-        custom.remove('routing_suggestion_folder_id');
-        custom.remove('routing_suggestion_rule_id');
+        final hadSuggestion = custom.keys.any(
+          (k) => k.startsWith('routing_suggestion_'),
+        );
+        _clearSuggestionFields(custom);
         if (hadSuggestion) {
           await repo.patchDocument(
             documentId,
@@ -473,15 +687,54 @@ class AutoRouterEngine {
     return decision;
   }
 
-  Future<String> applySingle(
+  Future<String?> applySingle(
     RoutingDecision decision, {
     bool confirmed = true,
     bool learn = true,
   }) => applyBatchSort([decision], confirmed: confirmed, learn: learn);
 
+  /// Whether a rule's `actions_json` contains at least one supported action.
+  static bool _hasAutoActions(Map<String, dynamic> actions) {
+    if (actions.isEmpty) return false;
+    if (actions['doc_type'] is String &&
+        (actions['doc_type'] as String).trim().isNotEmpty) {
+      return true;
+    }
+    if (actions['category'] is String &&
+        (actions['category'] as String).trim().isNotEmpty) {
+      return true;
+    }
+    if (actions['tags'] is List && (actions['tags'] as List).isNotEmpty) {
+      return true;
+    }
+    if (actions['buffer_days'] is List &&
+        (actions['buffer_days'] as List).isNotEmpty) {
+      return true;
+    }
+    if (actions['retention_years'] is num) return true;
+    if (actions['is_archived'] is bool) return true;
+    return false;
+  }
+
   Future<RuleDocumentInput> _inputFor(DocumentView view, String ocrText) async {
     final atts = view.attachments.where((a) => a.isDeleted == 0).toList();
     final primary = atts.isEmpty ? null : atts.first;
+    int? ocrQuality;
+    for (final att in atts) {
+      final score = att.ocrQualityScore;
+      if (score != null && (ocrQuality == null || score > ocrQuality)) {
+        ocrQuality = score;
+      }
+    }
+    String ocrStatus;
+    if (atts.isEmpty) {
+      ocrStatus = 'pending';
+    } else if (atts.any((a) => a.ocrStatus == 'done')) {
+      ocrStatus = 'done';
+    } else {
+      final first = atts.first.ocrStatus;
+      ocrStatus = first.isEmpty ? 'pending' : first;
+    }
     return RuleDocumentInput(
       documentId: view.id,
       title: view.doc.title,
@@ -495,9 +748,16 @@ class AutoRouterEngine {
       originalFilename: primary?.originalFilename ?? '',
       tags: view.tags.map((t) => t.name).toList(),
       ocrText: ocrText,
+      estimatedCost: view.doc.estimatedCost,
+      currency: view.doc.currency,
+      ocrQuality: ocrQuality,
+      ocrStatus: ocrStatus,
+      isArchived: view.isArchived,
+      isInbox: view.isInbox,
       issueDate: msToDate(view.doc.issueDate),
       dueDate: msToDate(view.doc.dueDate),
       workspaceId: view.doc.workspaceId,
+      now: _now(),
     );
   }
 

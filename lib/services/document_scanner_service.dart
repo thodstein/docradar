@@ -38,6 +38,7 @@ class ScanPageOptions {
     this.autoStraighten = true,
     this.quarterTurns = 0,
     this.crop,
+    this.perspective,
     this.maxDimension = DocumentScannerService.maxCapturedDimension,
     this.jpegQuality = 90,
   });
@@ -52,6 +53,10 @@ class ScanPageOptions {
   /// Manual crop applied after the filter (normalized to processed page).
   final ScanCrop? crop;
 
+  /// Optional four-corner perspective correction (normalized to the oriented
+  /// and rotated source page, applied before deskew/auto-crop).
+  final ScanQuad? perspective;
+
   final int maxDimension;
   final int jpegQuality;
 
@@ -64,6 +69,8 @@ class ScanPageOptions {
     int? quarterTurns,
     ScanCrop? crop,
     bool clearCrop = false,
+    ScanQuad? perspective,
+    bool clearPerspective = false,
     int? maxDimension,
     int? jpegQuality,
   }) => ScanPageOptions(
@@ -72,6 +79,7 @@ class ScanPageOptions {
     autoStraighten: autoStraighten ?? this.autoStraighten,
     quarterTurns: quarterTurns ?? this.quarterTurns,
     crop: clearCrop ? null : (crop ?? this.crop),
+    perspective: clearPerspective ? null : (perspective ?? this.perspective),
     maxDimension: maxDimension ?? this.maxDimension,
     jpegQuality: jpegQuality ?? this.jpegQuality,
   );
@@ -236,6 +244,25 @@ class DocumentScannerService {
     );
   }
 
+  /// Detects a document quadrilateral on the original capture (for prefilling
+  /// the manual perspective dialog). Returns null when the scene is ambiguous
+  /// or the background is a plain scanner surface.
+  Future<ScanQuad?> detectPerspective(Uint8List source) async {
+    try {
+      return await Isolate.run(() {
+        final decoded = img.decodeImage(source);
+        if (decoded == null) return null;
+        final oriented = ScanFilters.orientAndResize(
+          decoded,
+          maxDimension: 1200,
+        );
+        return ScanFilters.detectDocumentQuad(oriented);
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
   static img.Image _finishPipeline(
     img.Image oriented,
     ScanPageOptions options,
@@ -243,6 +270,14 @@ class DocumentScannerService {
     var image = oriented;
     final turns = options.normalizedQuarterTurns;
     if (turns != 0) image = ScanFilters.rotate90(image, turns);
+    final quad = options.perspective;
+    if (quad != null && !quad.isFull) {
+      image = ScanFilters.rectifyPerspective(
+        image,
+        quad,
+        maxDimension: options.maxDimension,
+      );
+    }
     if (options.autoStraighten) image = ScanFilters.deskew(image);
     if (options.autoCrop) image = ScanFilters.autoCrop(image);
     var out = ScanFilters.apply(image, options.filter);

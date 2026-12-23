@@ -8,7 +8,11 @@ import '../../core/utils/dr_date.dart';
 
 /// Raw tabular data loaded from `.xlsx` or `.csv`.
 class ImportTable {
-  const ImportTable({required this.headers, required this.rows, this.sheetName = ''});
+  const ImportTable({
+    required this.headers,
+    required this.rows,
+    this.sheetName = '',
+  });
   final List<String> headers;
   final List<List<String>> rows;
   final String sheetName;
@@ -82,7 +86,9 @@ class ImportWizardParser {
     String? bestSheet;
     List<List<String>> bestRows = const [];
     for (final (name, rows) in sheets) {
-      final nonEmpty = rows.where((r) => r.any((c) => c.trim().isNotEmpty)).toList();
+      final nonEmpty = rows
+          .where((r) => r.any((c) => c.trim().isNotEmpty))
+          .toList();
       if (nonEmpty.length > bestRows.length) {
         bestRows = nonEmpty;
         bestSheet = name;
@@ -110,9 +116,13 @@ class ImportWizardParser {
     final shared = <String>[];
     final sharedXml = files['xl/sharedStrings.xml'];
     if (sharedXml != null) {
-      for (final m in RegExp(r'<si\b[^>]*>([\s\S]*?)</si>').allMatches(sharedXml)) {
+      for (final m in RegExp(
+        r'<si\b[^>]*>([\s\S]*?)</si>',
+      ).allMatches(sharedXml)) {
         final sb = StringBuffer();
-        for (final t in RegExp(r'<t\b[^>]*>([\s\S]*?)</t>').allMatches(m.group(1) ?? '')) {
+        for (final t in RegExp(
+          r'<t\b[^>]*>([\s\S]*?)</t>',
+        ).allMatches(m.group(1) ?? '')) {
           sb.write(_xmlUnescape(t.group(1) ?? ''));
         }
         shared.add(sb.toString());
@@ -149,7 +159,13 @@ class ImportWizardParser {
     }
     if (order.isEmpty) {
       // Fallback: worksheet files in archive order.
-      final ws = files.keys.where((k) => k.startsWith('xl/worksheets/') && k.endsWith('.xml')).toList()..sort();
+      final ws =
+          files.keys
+              .where(
+                (k) => k.startsWith('xl/worksheets/') && k.endsWith('.xml'),
+              )
+              .toList()
+            ..sort();
       for (var i = 0; i < ws.length; i++) {
         order.add(ws[i]);
         names[ws[i]] = 'Лист ${i + 1}';
@@ -160,10 +176,14 @@ class ImportWizardParser {
     for (final path in order) {
       final xml = files[path] ?? '';
       final rows = <List<String>>[];
-      for (final rm in RegExp(r'<row\b[^>]*>([\s\S]*?)</row>').allMatches(xml)) {
+      for (final rm in RegExp(
+        r'<row\b[^>]*>([\s\S]*?)</row>',
+      ).allMatches(xml)) {
         final cells = <String>[];
         var nextCol = 0;
-        for (final cm in RegExp(r'<c\b([^>]*?)(?:/>|>([\s\S]*?)</c>)').allMatches(rm.group(1) ?? '')) {
+        for (final cm in RegExp(
+          r'<c\b([^>]*?)(?:/>|>([\s\S]*?)</c>)',
+        ).allMatches(rm.group(1) ?? '')) {
           final attrs = _xmlAttrs(cm.group(1) ?? '');
           final ref = attrs['r'] ?? '';
           final col = _xlsxColIndex(ref);
@@ -175,20 +195,34 @@ class ImportWizardParser {
           final inner = cm.group(2) ?? '';
           String value;
           if (type == 's') {
-            final v = RegExp(r'<v\b[^>]*>([\s\S]*?)</v>').firstMatch(inner)?.group(1) ?? '';
+            final v =
+                RegExp(r'<v\b[^>]*>([\s\S]*?)</v>')
+                    .firstMatch(inner)
+                    ?.group(1) ??
+                '';
             final si = int.tryParse(v.trim());
-            value = si != null && si >= 0 && si < shared.length ? shared[si] : '';
+            value = si != null && si >= 0 && si < shared.length
+                ? shared[si]
+                : '';
           } else if (type == 'inlineStr') {
             final sb = StringBuffer();
-            for (final t in RegExp(r'<t\b[^>]*>([\s\S]*?)</t>').allMatches(inner)) {
+            for (final t in RegExp(
+              r'<t\b[^>]*>([\s\S]*?)</t>',
+            ).allMatches(inner)) {
               sb.write(_xmlUnescape(t.group(1) ?? ''));
             }
             value = sb.toString();
           } else if (type == 'b') {
-            final v = RegExp(r'<v\b[^>]*>([\s\S]*?)</v>').firstMatch(inner)?.group(1) ?? '';
+            final v =
+                RegExp(r'<v\b[^>]*>([\s\S]*?)</v>')
+                    .firstMatch(inner)
+                    ?.group(1) ??
+                '';
             value = v.trim() == '1' ? 'да' : 'нет';
           } else {
-            final v = RegExp(r'<v\b[^>]*>([\s\S]*?)</v>').firstMatch(inner)?.group(1);
+            final v = RegExp(r'<v\b[^>]*>([\s\S]*?)</v>')
+                .firstMatch(inner)
+                ?.group(1);
             if (v != null) {
               value = v.trim();
               final d = double.tryParse(value);
@@ -197,7 +231,9 @@ class ImportWizardParser {
               }
             } else {
               final sb = StringBuffer();
-              for (final t in RegExp(r'<t\b[^>]*>([\s\S]*?)</t>').allMatches(inner)) {
+              for (final t in RegExp(
+                r'<t\b[^>]*>([\s\S]*?)</t>',
+              ).allMatches(inner)) {
                 sb.write(_xmlUnescape(t.group(1) ?? ''));
               }
               value = sb.toString();
@@ -220,7 +256,9 @@ class ImportWizardParser {
 
   static Map<String, String> _xmlAttrs(String raw) {
     final out = <String, String>{};
-    for (final m in RegExp(r'''([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')''').allMatches(raw)) {
+    for (final m in RegExp(
+      r'''([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')''',
+    ).allMatches(raw)) {
       out[m.group(1)!] = _xmlUnescape(m.group(2) ?? m.group(3) ?? '');
     }
     return out;
@@ -228,30 +266,33 @@ class ImportWizardParser {
 
   static String _xmlUnescape(String input) {
     if (!input.contains('&')) return input;
-    return input.replaceAllMapped(RegExp(r'&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);'), (m) {
-      final e = m.group(1)!;
-      switch (e) {
-        case 'amp':
-          return '&';
-        case 'lt':
-          return '<';
-        case 'gt':
-          return '>';
-        case 'quot':
-          return '"';
-        case 'apos':
-          return "'";
-      }
-      if (e.startsWith('#x') || e.startsWith('#X')) {
-        final code = int.tryParse(e.substring(2), radix: 16);
-        return code == null ? m.group(0)! : String.fromCharCode(code);
-      }
-      if (e.startsWith('#')) {
-        final code = int.tryParse(e.substring(1));
-        return code == null ? m.group(0)! : String.fromCharCode(code);
-      }
-      return m.group(0)!;
-    });
+    return input.replaceAllMapped(
+      RegExp(r'&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);'),
+      (m) {
+        final e = m.group(1)!;
+        switch (e) {
+          case 'amp':
+            return '&';
+          case 'lt':
+            return '<';
+          case 'gt':
+            return '>';
+          case 'quot':
+            return '"';
+          case 'apos':
+            return "'";
+        }
+        if (e.startsWith('#x') || e.startsWith('#X')) {
+          final code = int.tryParse(e.substring(2), radix: 16);
+          return code == null ? m.group(0)! : String.fromCharCode(code);
+        }
+        if (e.startsWith('#')) {
+          final code = int.tryParse(e.substring(1));
+          return code == null ? m.group(0)! : String.fromCharCode(code);
+        }
+        return m.group(0)!;
+      },
+    );
   }
 
   /// Converts an A1-style cell reference ("B7") into a zero-based column index.
@@ -271,9 +312,16 @@ class ImportWizardParser {
 
   static ImportTable parseCsv(String content) {
     final text = content.startsWith('\uFEFF') ? content.substring(1) : content;
-    final firstLine = text.split(RegExp(r'\r?\n')).firstWhere((l) => l.trim().isNotEmpty, orElse: () => '');
-    final delimiter = firstLine.contains(';') ? ';' : (firstLine.contains('\t') ? '\t' : ',');
-    final parsed = CsvDecoder(fieldDelimiter: delimiter, dynamicTyping: false).convert(text);
+    final firstLine = text
+        .split(RegExp(r'\r?\n'))
+        .firstWhere((l) => l.trim().isNotEmpty, orElse: () => '');
+    final delimiter = firstLine.contains(';')
+        ? ';'
+        : (firstLine.contains('\t') ? '\t' : ',');
+    final parsed = CsvDecoder(
+      fieldDelimiter: delimiter,
+      dynamicTyping: false,
+    ).convert(text);
     final rows = parsed
         .map((row) => row.map((c) => c?.toString().trim() ?? '').toList())
         .where((r) => r.any((c) => c.isNotEmpty))
@@ -281,16 +329,29 @@ class ImportWizardParser {
     return _fromRawRows(rows);
   }
 
-  static ImportTable _fromRawRows(List<List<String>> raw, {String sheetName = ''}) {
-    if (raw.isEmpty) return ImportTable(headers: const [], rows: const [], sheetName: sheetName);
-    final width = raw.map((r) => r.length).fold<int>(0, (m, l) => l > m ? l : m);
+  static ImportTable _fromRawRows(
+    List<List<String>> raw, {
+    String sheetName = '',
+  }) {
+    if (raw.isEmpty)
+      return ImportTable(
+        headers: const [],
+        rows: const [],
+        sheetName: sheetName,
+      );
+    final width = raw
+        .map((r) => r.length)
+        .fold<int>(0, (m, l) => l > m ? l : m);
     final headers = List.generate(width, (i) {
       final h = i < raw.first.length ? raw.first[i].trim() : '';
       return h.isEmpty ? 'Колонка ${i + 1}' : h;
     });
     final rows = <List<String>>[];
     for (final r in raw.skip(1)) {
-      final padded = List.generate(width, (i) => i < r.length ? r[i].trim() : '');
+      final padded = List.generate(
+        width,
+        (i) => i < r.length ? r[i].trim() : '',
+      );
       if (padded.any((c) => c.isNotEmpty)) rows.add(padded);
     }
     return ImportTable(headers: headers, rows: rows, sheetName: sheetName);
@@ -302,35 +363,69 @@ class ImportWizardParser {
     for (final header in headers) {
       final h = header.toLowerCase().replaceAll('ё', 'е').trim();
       String? field;
-      if (h.contains('назван') || h == 'title' || h.contains('документ') && !h.contains('тип') && !h.contains('номер') && !h.contains('№')) {
+      if (h.contains('назван') ||
+          h == 'title' ||
+          h.contains('документ') &&
+              !h.contains('тип') &&
+              !h.contains('номер') &&
+              !h.contains('№')) {
         field = 'title';
       } else if (h.contains('тип') || h == 'type' || h.contains('вид')) {
         field = 'doc_type';
-      } else if (h.contains('исходящ') || h.contains('исх.') || h.contains('external_number') || h.contains('внешний номер')) {
+      } else if (h.contains('исходящ') ||
+          h.contains('исх.') ||
+          h.contains('external_number') ||
+          h.contains('внешний номер')) {
         field = 'external_number';
-      } else if (h.contains('номер') || h.contains('№') || h.contains('doc_number')) {
+      } else if (h.contains('номер') ||
+          h.contains('№') ||
+          h.contains('doc_number')) {
         field = 'doc_number';
-      } else if (h.contains('пространств') || h.contains('папк') || h.contains('workspace')) {
+      } else if (h.contains('пространств') ||
+          h.contains('папк') ||
+          h.contains('workspace')) {
         field = 'workspace';
       } else if (h.contains('валют') || h.contains('currency')) {
         field = 'currency';
-      } else if (h.contains('владел') || h.contains('сотрудник') || h.contains('фио') || h.contains('owner')) {
+      } else if (h.contains('владел') ||
+          h.contains('сотрудник') ||
+          h.contains('фио') ||
+          h.contains('owner')) {
         field = 'owner_name';
       } else if (h.contains('категор')) {
         field = 'category';
-      } else if (h.contains('выдач') || h.contains('получен') || h.contains('дата документа')) {
+      } else if (h.contains('выдач') ||
+          h.contains('получен') ||
+          h.contains('дата документа')) {
         field = 'issue_date';
-      } else if (h.contains('срок') || h.contains('действ') || h.contains('дедлайн') || h.contains('due')) {
+      } else if (h.contains('срок') ||
+          h.contains('действ') ||
+          h.contains('дедлайн') ||
+          h.contains('due')) {
         field = 'due_date';
       } else if (h.contains('тег') || h.contains('tag')) {
         field = 'tags';
-      } else if (h.contains('хранен') || h.contains('оригинал') || h.contains('место') || h.contains('location')) {
+      } else if (h.contains('хранен') ||
+          h.contains('оригинал') ||
+          h.contains('место') ||
+          h.contains('location')) {
         field = 'physical_location';
-      } else if (h.contains('примеч') || h.contains('замет') || h.contains('note') || h.contains('коммент')) {
+      } else if (h.contains('примеч') ||
+          h.contains('замет') ||
+          h.contains('note') ||
+          h.contains('коммент')) {
         field = 'notes';
-      } else if (h.contains('орган') || h.contains('контрагент') || h.contains('кем выдан') || h.contains('выдан') || h.contains('issuer')) {
+      } else if (h.contains('орган') ||
+          h.contains('контрагент') ||
+          h.contains('кем выдан') ||
+          h.contains('выдан') ||
+          h.contains('issuer')) {
         field = 'issuer';
-      } else if (h.contains('бюджет') || h.contains('стоим') || h.contains('стоимость') || h.contains('cost') || h.contains('пошлин')) {
+      } else if (h.contains('бюджет') ||
+          h.contains('стоим') ||
+          h.contains('стоимость') ||
+          h.contains('cost') ||
+          h.contains('пошлин')) {
         field = 'estimated_cost';
       } else if (h.contains('дата') || h == 'date') {
         field = 'issue_date';
@@ -344,11 +439,26 @@ class ImportWizardParser {
 
   static String normalizeDocType(String raw) {
     final v = raw.toLowerCase().replaceAll('ё', 'е').trim();
-    if (v.contains('предписан') || v.contains('приказ') || v.contains('prescription')) return 'prescription';
-    if (v.contains('письм') || v.contains('запрос') || v.contains('входящ') || v.contains('корреспонден') || v.contains('correspondence')) {
+    if (v.contains('предписан') ||
+        v.contains('приказ') ||
+        v.contains('prescription'))
+      return 'prescription';
+    if (v.contains('договор') ||
+        v.contains('контракт') ||
+        v.contains('contract'))
+      return 'contract';
+    if (v.contains('письм') ||
+        v.contains('запрос') ||
+        v.contains('входящ') ||
+        v.contains('корреспонден') ||
+        v.contains('correspondence')) {
       return 'correspondence';
     }
-    if (v.contains('период') || v.contains('регламент') || v.contains('поверк') || v.contains('recurring')) return 'recurring';
+    if (v.contains('период') ||
+        v.contains('регламент') ||
+        v.contains('поверк') ||
+        v.contains('recurring'))
+      return 'recurring';
     return 'standard';
   }
 
@@ -369,8 +479,13 @@ class ImportWizardParser {
     return null;
   }
 
-  static ImportPreview buildPreview(ImportTable table, Map<String, String> mapping) {
-    final headerIndex = {for (var i = 0; i < table.headers.length; i++) table.headers[i]: i};
+  static ImportPreview buildPreview(
+    ImportTable table,
+    Map<String, String> mapping,
+  ) {
+    final headerIndex = {
+      for (var i = 0; i < table.headers.length; i++) table.headers[i]: i,
+    };
     final rows = <ImportPreviewRow>[];
     for (var i = 0; i < table.rows.length; i++) {
       final raw = table.rows[i];
@@ -381,16 +496,28 @@ class ImportWizardParser {
         data[field] = idx == null || idx >= raw.length ? '' : raw[idx].trim();
       }
       final errors = <String>[];
-      if ((data['title'] ?? '').isEmpty) errors.add('Не указано название документа');
+      if ((data['title'] ?? '').isEmpty)
+        errors.add('Не указано название документа');
       final issueRaw = data['issue_date'] ?? '';
       final dueRaw = data['due_date'] ?? '';
       final issue = parseCellDate(issueRaw);
       final due = parseCellDate(dueRaw);
-      if (issueRaw.isNotEmpty && issue == null) errors.add('Не удалось разобрать дату выдачи: «$issueRaw»');
-      if (dueRaw.isNotEmpty && due == null) errors.add('Не удалось разобрать срок до: «$dueRaw»');
-      if (issue != null && due != null && due.isBefore(issue)) errors.add('Срок до раньше даты выдачи');
+      if (issueRaw.isNotEmpty && issue == null)
+        errors.add('Не удалось разобрать дату выдачи: «$issueRaw»');
+      if (dueRaw.isNotEmpty && due == null)
+        errors.add('Не удалось разобрать срок до: «$dueRaw»');
+      if (issue != null && due != null && due.isBefore(issue))
+        errors.add('Срок до раньше даты выдачи');
       data['doc_type'] = normalizeDocType(data['doc_type'] ?? '');
-      rows.add(ImportPreviewRow(rowNumber: i + 2, data: data, issueDate: issue, dueDate: due, errors: errors));
+      rows.add(
+        ImportPreviewRow(
+          rowNumber: i + 2,
+          data: data,
+          issueDate: issue,
+          dueDate: due,
+          errors: errors,
+        ),
+      );
     }
     return ImportPreview(rows: rows, mapping: Map.unmodifiable(mapping));
   }

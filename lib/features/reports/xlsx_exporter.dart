@@ -20,6 +20,7 @@ class ReportDocumentRow {
     this.category = '',
     this.physicalLocation = '',
     this.estimatedCost,
+    this.currency = 'RUB',
     this.tags = '',
     this.notes = '',
     this.workspaceName = '',
@@ -40,6 +41,7 @@ class ReportDocumentRow {
   final String category;
   final String physicalLocation;
   final double? estimatedCost;
+  final String currency;
   final String tags;
   final String notes;
   final String workspaceName;
@@ -49,17 +51,23 @@ class ReportDocumentRow {
   final DateTime? custodyReturnDue;
 
   String get docTypeRu => switch (docType) {
-        'standard' => 'Документ со сроком',
-        'correspondence' => 'Входящее письмо',
-        'prescription' => 'Предписание',
-        'recurring' => 'Периодический регламент',
-        _ => docType,
-      };
+    'standard' => 'Документ со сроком',
+    'correspondence' => 'Входящее письмо',
+    'prescription' => 'Предписание',
+    'contract' => 'Договор / контракт',
+    'recurring' => 'Периодический регламент',
+    _ => docType,
+  };
 }
 
 /// One cell of the Control Matrix (Pivot): owner × document type.
 class ReportMatrixCell {
-  const ReportMatrixCell({required this.status, this.dueDate, this.title = '', this.daysLeft});
+  const ReportMatrixCell({
+    required this.status,
+    this.dueDate,
+    this.title = '',
+    this.daysLeft,
+  });
 
   final TrafficStatus status;
   final DateTime? dueDate;
@@ -86,6 +94,7 @@ class XlsxExporter {
     ('Категория', 20),
     ('Место оригинала', 24),
     ('Бюджет', 13),
+    ('Валюта', 8),
     ('Теги', 22),
     ('Окно подачи', 13),
     ('Примечание', 32),
@@ -98,10 +107,7 @@ class XlsxExporter {
   }) {
     final now = generatedAt ?? DateTime.now();
     final sheet = _sheet(
-      rows: [
-        _headerRow(),
-        for (final r in rows) _documentRow(r),
-      ],
+      rows: [_headerRow(), for (final r in rows) _documentRow(r)],
       columnWidths: columns.map((c) => c.$2).toList(),
       freezeHeader: true,
       autoFilter: true,
@@ -111,25 +117,47 @@ class XlsxExporter {
       [_text(title), _text(''), _text(''), _text('')],
       [_text('Сформировано'), _date(now), _text(''), _text('')],
       [_text(''), _text(''), _text(''), _text('')],
-      [_header('Статус'), _header('Количество'), _text(''), _header('Категория')],
+      [
+        _header('Статус'),
+        _header('Количество'),
+        _text(''),
+        _header('Категория'),
+      ],
     ];
     // Category stats prepare separately; fill status rows first.
     final statusCounts = <TrafficStatus, int>{};
     for (final r in rows) {
       statusCounts[r.status] = (statusCounts[r.status] ?? 0) + 1;
     }
-    final categories = <String, ({int count, double budget})>{};
+    final categories = <String, ({int count, Map<String, double> budgets})>{};
+    final totalBudgets = <String, double>{};
+    String currencyCode(ReportDocumentRow r) =>
+        r.currency.trim().isEmpty ? 'RUB' : r.currency.trim().toUpperCase();
     for (final r in rows) {
-      final key = r.category.trim().isEmpty ? 'Без категории' : r.category.trim();
-      final prev = categories[key] ?? (count: 0, budget: 0);
-      categories[key] = (count: prev.count + 1, budget: prev.budget + (r.estimatedCost ?? 0));
+      final key = r.category.trim().isEmpty
+          ? 'Без категории'
+          : r.category.trim();
+      final prev = categories[key] ?? (count: 0, budgets: <String, double>{});
+      final budgets = Map<String, double>.of(prev.budgets);
+      final cost = r.estimatedCost ?? 0;
+      if (cost != 0) {
+        final code = currencyCode(r);
+        budgets[code] = (budgets[code] ?? 0) + cost;
+        totalBudgets[code] = (totalBudgets[code] ?? 0) + cost;
+      }
+      categories[key] = (count: prev.count + 1, budgets: budgets);
     }
-    final totalBudget = rows.fold<double>(0, (s, r) => s + (r.estimatedCost ?? 0));
-    final statusList = TrafficStatus.values.where((s) => statusCounts[s] != null).toList()
-      ..sort((a, b) => (statusCounts[b] ?? 0).compareTo(statusCounts[a] ?? 0));
-    final categoryList = categories.entries.toList()..sort((a, b) => b.value.count.compareTo(a.value.count));
+    final statusList =
+        TrafficStatus.values.where((s) => statusCounts[s] != null).toList()
+          ..sort(
+            (a, b) => (statusCounts[b] ?? 0).compareTo(statusCounts[a] ?? 0),
+          );
+    final categoryList = categories.entries.toList()
+      ..sort((a, b) => b.value.count.compareTo(a.value.count));
 
-    final maxLen = statusList.length > categoryList.length ? statusList.length : categoryList.length;
+    final maxLen = statusList.length > categoryList.length
+        ? statusList.length
+        : categoryList.length;
     for (var i = 0; i < maxLen; i++) {
       final row = <_XCell>[];
       if (i < statusList.length) {
@@ -144,15 +172,25 @@ class XlsxExporter {
         final e = categoryList[i];
         row.add(_text(e.key));
         row.add(_number(e.value.count, style: _S.textCenter));
-        row.add(_money(e.value.budget));
+        row.add(_text(_groupedMoney(e.value.budgets)));
       } else {
         row.addAll([_text(''), _text(''), _text('')]);
       }
       summaryRows.add(row);
     }
     summaryRows.add([_text(''), _text(''), _text(''), _text('')]);
-    summaryRows.add([_styled('Итого документов', _S.section), _number(rows.length, style: _S.sectionCenter), _text(''), _text('')]);
-    summaryRows.add([_styled('Плановый бюджет продлений, ₽', _S.section), _money(totalBudget), _text(''), _text('')]);
+    summaryRows.add([
+      _styled('Итого документов', _S.section),
+      _number(rows.length, style: _S.sectionCenter),
+      _text(''),
+      _text(''),
+    ]);
+    summaryRows.add([
+      _styled('Плановый бюджет продлений (по валютам)', _S.section),
+      _text(_groupedMoney(totalBudgets)),
+      _text(''),
+      _text(''),
+    ]);
 
     final summarySheet = _sheet(
       rows: summaryRows,
@@ -161,10 +199,7 @@ class XlsxExporter {
       autoFilter: false,
     );
 
-    return _workbook([
-      ('Реестр', sheet),
-      ('Сводка', summarySheet),
-    ]);
+    return _workbook([('Реестр', sheet), ('Сводка', summarySheet)]);
   }
 
   /// Generates an OOXML workbook for the Control Matrix (Pivot): rows are
@@ -188,14 +223,21 @@ class XlsxExporter {
     for (var r = 0; r < rowLabels.length; r++) {
       final row = <_XCell>[_styled(rowLabels[r], _S.text)];
       for (var c = 0; c < columnLabels.length; c++) {
-        final cell = r < cells.length && c < cells[r].length ? cells[r][c] : null;
+        final cell = r < cells.length && c < cells[r].length
+            ? cells[r][c]
+            : null;
         if (cell == null) {
           absent++;
           row.add(_styled('отсутствует', _S.statusNeutral));
         } else {
           statusCounts[cell.status] = (statusCounts[cell.status] ?? 0) + 1;
           final style = statusStyle(cell.status);
-          row.add(_styled(cell.dueDate == null ? 'бессрочно' : _fmtDate(cell.dueDate!), style));
+          row.add(
+            _styled(
+              cell.dueDate == null ? 'бессрочно' : _fmtDate(cell.dueDate!),
+              style,
+            ),
+          );
         }
       }
       rows.add(row);
@@ -233,7 +275,11 @@ class XlsxExporter {
       ]);
     }
     summaryRows.add([_text(''), _text(''), _text('')]);
-    summaryRows.add([_styled('Всего ячеек', _S.section), _number(total, style: _S.sectionCenter), _text('')]);
+    summaryRows.add([
+      _styled('Всего ячеек', _S.section),
+      _number(total, style: _S.sectionCenter),
+      _text(''),
+    ]);
 
     final summarySheet = _sheet(
       rows: summaryRows,
@@ -241,10 +287,7 @@ class XlsxExporter {
       freezeHeader: false,
       autoFilter: false,
     );
-    return _workbook([
-      ('Матрица', sheet),
-      ('Сводка', summarySheet),
-    ]);
+    return _workbook([('Матрица', sheet), ('Сводка', summarySheet)]);
   }
 
   /// Generic tabular workbook (used for the audit journal and other exports):
@@ -258,7 +301,8 @@ class XlsxExporter {
     String title = 'Отчёт',
     DateTime? generatedAt,
   }) {
-    final widths = columnWidths ??
+    final widths =
+        columnWidths ??
         [
           for (final h in headers)
             (h.length * 1.5 + 6).clamp(12.0, 48.0).toDouble(),
@@ -267,10 +311,16 @@ class XlsxExporter {
       [for (final h in headers) _header(h)],
       for (final r in rows)
         [
-          for (var i = 0; i < headers.length; i++) _text(i < r.length ? r[i] : ''),
+          for (var i = 0; i < headers.length; i++)
+            _text(i < r.length ? r[i] : ''),
         ],
     ];
-    final sheet = _sheet(rows: data, columnWidths: widths, freezeHeader: true, autoFilter: true);
+    final sheet = _sheet(
+      rows: data,
+      columnWidths: widths,
+      freezeHeader: true,
+      autoFilter: true,
+    );
     final meta = _sheet(
       rows: [
         [_text(title), _text('')],
@@ -281,47 +331,44 @@ class XlsxExporter {
       freezeHeader: false,
       autoFilter: false,
     );
-    return _workbook([
-      (sheetName, sheet),
-      ('Сводка', meta),
-    ]);
+    return _workbook([(sheetName, sheet), ('Сводка', meta)]);
   }
 
-  static String _fmtDate(DateTime d) => '${_d2(d.day)}.${_d2(d.month)}.${d.year}';
+  static String _fmtDate(DateTime d) =>
+      '${_d2(d.day)}.${_d2(d.month)}.${d.year}';
   static String _d2(int n) => n < 10 ? '0$n' : '$n';
 
   static int statusStyle(TrafficStatus s) => switch (s) {
-        TrafficStatus.overdue => _S.statusOverdue,
-        TrafficStatus.critical => _S.statusCritical,
-        TrafficStatus.warning => _S.statusWarning,
-        TrafficStatus.inProgress => _S.statusInProgress,
-        TrafficStatus.ok => _S.statusOk,
-        TrafficStatus.archived || TrafficStatus.done => _S.statusNeutral,
-      };
+    TrafficStatus.overdue => _S.statusOverdue,
+    TrafficStatus.critical => _S.statusCritical,
+    TrafficStatus.warning => _S.statusWarning,
+    TrafficStatus.inProgress => _S.statusInProgress,
+    TrafficStatus.ok => _S.statusOk,
+    TrafficStatus.archived || TrafficStatus.done => _S.statusNeutral,
+  };
 
   static _XCell _header(String v) => _styled(v, _S.header);
 
-  static List<_XCell> _headerRow() => [
-        for (final c in columns) _header(c.$1),
-      ];
+  static List<_XCell> _headerRow() => [for (final c in columns) _header(c.$1)];
 
   static List<_XCell> _documentRow(ReportDocumentRow r) => [
-        _styled(r.status.labelRu, statusStyle(r.status)),
-        _number(r.daysLeft ?? '', style: _S.textCenter),
-        _text(r.docTypeRu),
-        _text(r.title),
-        _text(r.docNumber),
-        r.issueDate == null ? _text('') : _date(r.issueDate!),
-        r.dueDate == null ? _text('') : _date(r.dueDate!),
-        _text(r.ownerName),
-        _text(r.issuer),
-        _text(r.category),
-        _text(r.physicalLocation),
-        r.estimatedCost == null ? _text('') : _money(r.estimatedCost!),
-        _text(r.tags),
-        r.submitByDate == null ? _text('') : _date(r.submitByDate!),
-        _text(r.notes),
-      ];
+    _styled(r.status.labelRu, statusStyle(r.status)),
+    _number(r.daysLeft ?? '', style: _S.textCenter),
+    _text(r.docTypeRu),
+    _text(r.title),
+    _text(r.docNumber),
+    r.issueDate == null ? _text('') : _date(r.issueDate!),
+    r.dueDate == null ? _text('') : _date(r.dueDate!),
+    _text(r.ownerName),
+    _text(r.issuer),
+    _text(r.category),
+    _text(r.physicalLocation),
+    r.estimatedCost == null ? _text('') : _money(r.estimatedCost!),
+    _text(r.currency),
+    _text(r.tags),
+    r.submitByDate == null ? _text('') : _date(r.submitByDate!),
+    _text(r.notes),
+  ];
 
   static Uint8List _workbook(List<(String, String)> sheets) {
     final archive = Archive();
@@ -331,21 +378,31 @@ class XlsxExporter {
     }
 
     final overrides = StringBuffer()
-      ..write('<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>')
-      ..write('<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>');
+      ..write(
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>',
+      )
+      ..write(
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>',
+      );
     for (var i = 0; i < sheets.length; i++) {
       overrides.write(
         '<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>',
       );
     }
-    add('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-        '<Default Extension="xml" ContentType="application/xml"/>$overrides</Types>');
-    add('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
-        '</Relationships>');
+    add(
+      '[Content_Types].xml',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+          '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+          '<Default Extension="xml" ContentType="application/xml"/>$overrides</Types>',
+    );
+    add(
+      '_rels/.rels',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+          '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+          '</Relationships>',
+    );
 
     final sheetTags = StringBuffer();
     final relTags = StringBuffer();
@@ -353,17 +410,27 @@ class XlsxExporter {
       final n = i + 1;
       final safeName = _xml(sheets[i].$1);
       sheetTags.write('<sheet name="$safeName" sheetId="$n" r:id="rId$n"/>');
-      relTags.write('<Relationship Id="rId$n" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet$n.xml"/>');
+      relTags.write(
+        '<Relationship Id="rId$n" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet$n.xml"/>',
+      );
       add('xl/worksheets/sheet$n.xml', sheets[i].$2);
     }
     final stylesRelId = sheets.length + 1;
-    relTags.write('<Relationship Id="rId$stylesRelId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>');
-    add('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
-        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-        '<sheets>$sheetTags</sheets></workbook>');
-    add('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">$relTags</Relationships>');
+    relTags.write(
+      '<Relationship Id="rId$stylesRelId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>',
+    );
+    add(
+      'xl/workbook.xml',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+          '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+          '<sheets>$sheetTags</sheets></workbook>',
+    );
+    add(
+      'xl/_rels/workbook.xml.rels',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">$relTags</Relationships>',
+    );
     add('xl/styles.xml', _stylesXml);
     final encoded = ZipEncoder().encodeBytes(archive);
     return encoded;
@@ -377,9 +444,13 @@ class XlsxExporter {
   }) {
     final b = StringBuffer()
       ..write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
-      ..write('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">');
+      ..write(
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+      );
     if (freezeHeader) {
-      b.write('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
+      b.write(
+        '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>',
+      );
     }
     if (autoFilter) {
       final lastCol = _colName(columnWidths.length);
@@ -388,11 +459,15 @@ class XlsxExporter {
     }
     b.write('<cols>');
     for (var i = 0; i < columnWidths.length; i++) {
-      b.write('<col min="${i + 1}" max="${i + 1}" width="${columnWidths[i]}" customWidth="1"/>');
+      b.write(
+        '<col min="${i + 1}" max="${i + 1}" width="${columnWidths[i]}" customWidth="1"/>',
+      );
     }
     b.write('</cols><sheetData>');
     for (var r = 0; r < rows.length; r++) {
-      b.write('<row r="${r + 1}"${r == 0 && freezeHeader ? ' ht="24" customHeight="1"' : ''}>');
+      b.write(
+        '<row r="${r + 1}"${r == 0 && freezeHeader ? ' ht="24" customHeight="1"' : ''}>',
+      );
       final row = rows[r];
       for (var c = 0; c < row.length; c++) {
         b.write(row[c].xml('${_colName(c + 1)}${r + 1}'));
@@ -430,12 +505,50 @@ class XlsxExporter {
   static _XCell _styled(String v, int style) => _XCell.string(v, style);
   static _XCell _number(Object v, {required int style}) => _XCell.raw(v, style);
   static _XCell _date(DateTime d) => _XCell.raw(
-        DateTime.utc(d.year, d.month, d.day).difference(DateTime.utc(1899, 12, 30)).inDays,
-        _S.date,
-      );
+    DateTime.utc(
+      d.year,
+      d.month,
+      d.day,
+    ).difference(DateTime.utc(1899, 12, 30)).inDays,
+    _S.date,
+  );
   static _XCell _money(double v) => _XCell.raw(v, _S.money);
 
-  static const _stylesXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+  /// Human-readable per-currency total for summary cards (never mixes currencies).
+  static String formatCurrencyTotals(Map<String, double> totals) =>
+      _groupedMoney(totals);
+
+  /// Per-currency total string for the summary sheet (never mixes currencies).
+  static String _groupedMoney(Map<String, double> totals) {
+    const symbols = {
+      'USD': r'$',
+      'EUR': '€',
+      'KZT': '₸',
+      'CNY': '¥',
+      'BYN': 'Br',
+    };
+    final parts = <String>[];
+    final entries = totals.entries.where((e) => e.value != 0).toList()
+      ..sort((a, b) {
+        if (a.key == b.key) return 0;
+        if (a.key == 'RUB') return -1;
+        if (b.key == 'RUB') return 1;
+        return a.key.compareTo(b.key);
+      });
+    for (final entry in entries) {
+      final s = entry.value.round().toString();
+      final b = StringBuffer();
+      for (var i = 0; i < s.length; i++) {
+        if (i > 0 && (s.length - i) % 3 == 0) b.write(' ');
+        b.write(s[i]);
+      }
+      parts.add('$b ${symbols[entry.key] ?? '₽'}');
+    }
+    return parts.isEmpty ? '—' : parts.join(' + ');
+  }
+
+  static const _stylesXml =
+      '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <numFmts count="2"><numFmt numFmtId="164" formatCode="dd.mm.yyyy"/><numFmt numFmtId="165" formatCode="#,##0.00"/></numFmts>
 <fonts count="4">

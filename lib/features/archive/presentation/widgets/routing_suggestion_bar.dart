@@ -32,11 +32,19 @@ class RoutingSuggestionBar extends StatelessWidget {
     String path = (custom['routing_suggestion_path'] ?? '').toString().trim();
     String? suggestionFolderId = custom['routing_suggestion_folder_id']
         ?.toString();
+    final actionOnlyFlag = custom['routing_suggestion_action_only'];
+    final actionOnlySuggestion =
+        (actionOnlyFlag == true ||
+            actionOnlyFlag == 'true' ||
+            actionOnlyFlag == 1) &&
+        view.doc.routingConfirmed == 0 &&
+        custom.keys.any((k) => k.startsWith('routing_suggestion_'));
     if (view.doc.routingConfirmed == 1 && path.isNotEmpty) {
       return const SizedBox.shrink();
     }
     var auto = false;
-    if (path.isEmpty &&
+    if (!actionOnlySuggestion &&
+        path.isEmpty &&
         view.doc.routingConfirmed == 0 &&
         (view.doc.autoRoutedRuleId ?? '').isNotEmpty) {
       final tree = controller.archiveFolderPath(view.doc.folderId);
@@ -46,18 +54,22 @@ class RoutingSuggestionBar extends StatelessWidget {
         auto = true;
       }
     }
-    if (path.isEmpty) return const SizedBox.shrink();
+    if (path.isEmpty && !actionOnlySuggestion) return const SizedBox.shrink();
     final confidence = ((view.doc.routingConfidence ?? 0.0) * 100).round();
     final folderId = suggestionFolderId ?? view.doc.folderId;
     final canAccept =
-        folderId != null &&
-        controller.archiveFolders.any(
-          (f) => f.id == folderId && f.isDeleted == 0,
-        );
+        actionOnlySuggestion ||
+        (folderId != null &&
+            controller.archiveFolders.any(
+              (f) => f.id == folderId && f.isDeleted == 0,
+            ));
 
     Future<void> accept() async {
       if (!canAccept) return;
-      await controller.acceptRoutingSuggestion(view.id, folderId);
+      await controller.acceptRoutingSuggestion(
+        view.id,
+        actionOnlySuggestion ? null : folderId,
+      );
     }
 
     Future<void> change() async {
@@ -70,6 +82,10 @@ class RoutingSuggestionBar extends StatelessWidget {
       );
       if (picked == null || picked == '__root__') return;
       await controller.acceptRoutingSuggestion(view.id, picked);
+    }
+
+    Future<void> dismiss() async {
+      await controller.dismissRoutingSuggestion(view.id);
     }
 
     final color = auto ? theme.colorScheme.primary : theme.colorScheme.tertiary;
@@ -92,7 +108,9 @@ class RoutingSuggestionBar extends StatelessWidget {
             color: color,
           ),
           Text(
-            auto
+            actionOnlySuggestion
+                ? 'Предложены автодействия правила${confidence > 0 ? ' ($confidence%)' : ''}'
+                : auto
                 ? 'Авто: $path${confidence > 0 ? ' ($confidence%)' : ''}'
                 : 'Предложено: $path${confidence > 0 ? ' ($confidence%)' : ''}',
             style: theme.textTheme.labelLarge?.copyWith(
@@ -108,13 +126,20 @@ class RoutingSuggestionBar extends StatelessWidget {
               ),
               child: const Text('Принять'),
             ),
-          OutlinedButton(
-            onPressed: controller.busy ? null : change,
-            style: OutlinedButton.styleFrom(
-              visualDensity: VisualDensity.compact,
+          if (!actionOnlySuggestion)
+            OutlinedButton(
+              onPressed: controller.busy ? null : change,
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+              ),
+              child: const Text('Изменить'),
             ),
-            child: const Text('Изменить'),
-          ),
+          if (!auto)
+            TextButton(
+              onPressed: controller.busy ? null : dismiss,
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+              child: const Text('Отклонить'),
+            ),
         ],
       ),
     );

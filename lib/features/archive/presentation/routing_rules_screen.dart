@@ -296,6 +296,10 @@ class RoutingRulesScreen extends StatelessWidget {
   static String _actionsSummary(Map<String, dynamic> actions) {
     final out = <String>[];
     if (actions['doc_type'] != null) out.add('тип ${actions['doc_type']}');
+    if (actions['category'] is String &&
+        (actions['category'] as String).trim().isNotEmpty) {
+      out.add('категория ${actions['category']}');
+    }
     if (actions['tags'] is List && (actions['tags'] as List).isNotEmpty) {
       out.add('теги ${(actions['tags'] as List).join(', ')}');
     }
@@ -381,12 +385,22 @@ class _ConditionRow {
 
 const _ruleFields = {
   'issuer': 'Отправитель / ведомство',
+  'owner_name': 'Владелец / ответственный',
+  'category': 'Категория',
   'ocr_text': 'OCR-текст',
   'title': 'Название',
   'doc_number': 'Номер документа',
   'original_filename': 'Имя файла',
   'tags': 'Теги',
   'doc_type': 'Тип документа',
+  'estimated_cost': 'Оценка стоимости',
+  'currency': 'Валюта',
+  'ocr_quality': 'Качество OCR (%)',
+  'ocr_status': 'Статус OCR',
+  'issue_date': 'Дата документа',
+  'due_date': 'Срок / дедлайн',
+  'is_archived': 'В архиве',
+  'is_inbox': 'В Inbox',
   'physical_location': 'Место хранения',
   'inventory_code': 'Инвентарный код',
 };
@@ -398,9 +412,24 @@ const _ruleOperators = {
   'not_contains': 'не содержит',
   'starts_with': 'начинается с',
   'ends_with': 'заканчивается на',
+  'has_tag': 'есть тег',
+  'not_has_tag': 'нет тега',
+  'in_list': 'входит в список',
+  'not_in_list': 'не входит в список',
+  'gt': 'больше',
+  'gte': 'больше или равно',
+  'lt': 'меньше',
+  'lte': 'меньше или равно',
+  'before': 'раньше даты',
+  'after': 'позже даты',
+  'on': 'в дату',
+  'within_days': 'в пределах N дней',
+  'overdue': 'просрочено',
   'not_empty': 'заполнено',
   'empty': 'пусто',
 };
+
+const _noValueOperators = {'not_empty', 'empty', 'overdue'};
 
 class _RuleDialog extends StatefulWidget {
   const _RuleDialog({required this.controller, this.existing});
@@ -416,6 +445,7 @@ class _RuleDialogState extends State<_RuleDialog> {
   late final TextEditingController _priority;
   late final TextEditingController _template;
   late final TextEditingController _tags;
+  late final TextEditingController _actionCategory;
   late final TextEditingController _buffer;
   late final TextEditingController _retention;
   bool _isArchived = false;
@@ -463,6 +493,9 @@ class _RuleDialogState extends State<_RuleDialog> {
     if (_conditions.isEmpty) _conditions.add(_ConditionRow());
     final actions = r?.actions ?? const <String, dynamic>{};
     _docType = (actions['doc_type'] ?? '').toString();
+    _actionCategory = TextEditingController(
+      text: (actions['category'] ?? '').toString(),
+    );
     final tags = actions['tags'];
     _tags = TextEditingController(text: tags is List ? tags.join(', ') : '');
     final buffer = actions['buffer_days'];
@@ -479,7 +512,15 @@ class _RuleDialogState extends State<_RuleDialog> {
 
   @override
   void dispose() {
-    for (final c in [_name, _priority, _template, _tags, _buffer, _retention]) {
+    for (final c in [
+      _name,
+      _priority,
+      _template,
+      _tags,
+      _actionCategory,
+      _buffer,
+      _retention,
+    ]) {
       c.dispose();
     }
     for (final c in _conditions) {
@@ -511,9 +552,13 @@ class _RuleDialogState extends State<_RuleDialog> {
     final rules = <Map<String, String>>[];
     for (final row in _conditions) {
       final value = row.value.text.trim();
-      final noValue = const {'not_empty', 'empty'}.contains(row.operator);
+      final noValue = _noValueOperators.contains(row.operator);
       if (value.isEmpty && !noValue) continue;
-      rules.add({'field': row.field, 'operator': row.operator, 'value': value});
+      rules.add({
+        'field': row.field,
+        'operator': row.operator,
+        'value': noValue ? '' : value,
+      });
     }
     if (rules.isEmpty) {
       setState(() => _error = 'Добавьте хотя бы одно условие со значением.');
@@ -522,6 +567,8 @@ class _RuleDialogState extends State<_RuleDialog> {
     final priority = int.tryParse(_priority.text.trim()) ?? 100;
     final actions = <String, dynamic>{};
     if (_docType.isNotEmpty) actions['doc_type'] = _docType;
+    final actionCategory = _actionCategory.text.trim();
+    if (actionCategory.isNotEmpty) actions['category'] = actionCategory;
     final tags = _tags.text
         .split(RegExp(r'[,\n]'))
         .map((e) => e.trim().replaceAll('#', ''))
@@ -540,6 +587,13 @@ class _RuleDialogState extends State<_RuleDialog> {
       actions['retention_years'] = retention;
     }
     if (_isArchived) actions['is_archived'] = true;
+    final templateText = _template.text.trim();
+    if (_targetFolderId == null && templateText.isEmpty && actions.isEmpty) {
+      setState(
+        () => _error = 'Укажите целевую папку или шаблон пути либо хотя бы одно автодействие.',
+      );
+      return;
+    }
     Navigator.pop(
       context,
       _RuleFormResult(
@@ -547,7 +601,7 @@ class _RuleDialogState extends State<_RuleDialog> {
         priority: priority,
         conditions: {'op': _logic, 'rules': rules},
         targetFolderId: _targetFolderId,
-        targetPathTemplate: _template.text.trim(),
+        targetPathTemplate: templateText,
         actions: actions,
         minConfidence: _minConfidence,
       ),
@@ -643,7 +697,7 @@ class _RuleDialogState extends State<_RuleDialog> {
                 decoration: const InputDecoration(
                   labelText: 'Шаблон пути (динамические папки)',
                   hintText: 'Пожарная безопасность / Предписания МЧС / {year}',
-                  helperText: 'Переменные: {year}, {month}, {issuer}, {owner}. Папка создаётся автоматически.',
+                  helperText: 'Переменные: {year}, {month}, {quarter}, {day}, {issuer}, {owner}, {doc_type}, {category}, {doc_number}. Папка создаётся автоматически.',
                 ),
               ),
               const SizedBox(height: 8),
@@ -717,11 +771,22 @@ class _RuleDialogState extends State<_RuleDialog> {
                           value: 'contract',
                           child: Text('Договор'),
                         ),
+                        DropdownMenuItem(
+                          value: 'recurring',
+                          child: Text('Периодический регламент'),
+                        ),
                       ],
                       onChanged: (v) => setState(() => _docType = v ?? ''),
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _actionCategory,
+                decoration: const InputDecoration(
+                  labelText: 'Категория (автодействие)',
+                ),
               ),
               const SizedBox(height: 8),
               Row(
@@ -791,7 +856,7 @@ class _RuleDialogState extends State<_RuleDialog> {
     final operator = _ruleOperators.containsKey(row.operator)
         ? row.operator
         : 'contains';
-    final noValue = const {'not_empty', 'empty'}.contains(operator);
+    final noValue = _noValueOperators.contains(operator);
     return Container(
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.all(8),

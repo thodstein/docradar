@@ -717,6 +717,31 @@ String formatMoney(double? value, {String currency = '₽'}) {
   return '$b $currency';
 }
 
+/// Maps a stored ISO currency code (RUB/USD/…) to its display symbol.
+String currencySymbolFor(String? code) =>
+    switch ((code ?? 'RUB').toUpperCase()) {
+      'USD' => r'$',
+      'EUR' => '€',
+      'KZT' => '₸',
+      'CNY' => '¥',
+      'BYN' => 'Br',
+      _ => '₽',
+    };
+
+/// Formats an amount using the document's currency code instead of always ₽.
+String formatMoneyFor(double? value, String? currencyCode) =>
+    formatMoney(value, currency: currencySymbolFor(currencyCode));
+
+/// Formats per-currency totals without silently adding USD/EUR to RUB.
+String formatCurrencyTotals(Map<String, double> totals) {
+  final parts = <String>[];
+  for (final entry in totals.entries) {
+    if (entry.value == 0) continue;
+    parts.add(formatMoneyFor(entry.value, entry.key));
+  }
+  return parts.isEmpty ? '—' : parts.join(' + ');
+}
+
 String shortText(String? s, {int max = 80}) {
   final t = (s ?? '').trim();
   if (t.isEmpty) return '—';

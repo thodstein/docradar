@@ -2120,7 +2120,10 @@ class _RegistryScreenState extends State<RegistryScreen> {
       case 'cost':
         return v.doc.estimatedCost == null
             ? text('')
-            : text(formatMoney(v.doc.estimatedCost), weight: FontWeight.w600);
+            : text(
+                formatMoneyFor(v.doc.estimatedCost, v.doc.currency),
+                weight: FontWeight.w600,
+              );
       case 'tags':
         if (v.tags.isEmpty) return text('');
         return Wrap(
@@ -3178,7 +3181,7 @@ class _DocTile extends StatelessWidget {
                     _chip(
                       theme,
                       Icons.payments_outlined,
-                      formatMoney(v.doc.estimatedCost),
+                      formatMoneyFor(v.doc.estimatedCost, v.doc.currency),
                     ),
                   const Spacer(),
                   if (v.daysLeft != 0 &&

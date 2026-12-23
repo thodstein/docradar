@@ -166,7 +166,8 @@ void main() {
       await tester.ensureVisible(restoreBtn);
       await tester.pump();
       await tester.tap(restoreBtn);
-      await idle(tester, rounds: 24);
+      await waitUntil(tester, () => controller.trashedViews.isEmpty);
+      await idle(tester, rounds: 8);
       expect(tester.takeException(), isNull);
       expect(controller.trashedViews, isEmpty);
       expect(

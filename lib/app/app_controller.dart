@@ -2017,6 +2017,7 @@ class AppController extends ChangeNotifier {
             fallbackTitle: title,
             onlyIfInbox: toInbox,
           );
+          await _autoRouteIfEnabled(created.id);
         }
       } catch (e) {
         SafeLog.warn(
@@ -2090,17 +2091,38 @@ class AppController extends ChangeNotifier {
         ? 'workdays'
         : existing.deadlineMode;
     final nextWorkdaysCount = existing.workdaysCount ?? s.workdaysCount;
+    final fillAmount = existing.estimatedCost == null && s.amount != null;
+    final nextCurrency = fillAmount && s.currency != null
+        ? s.currency!
+        : existing.currency;
     final extraFields = <String, Object?>{
       if (s.inn != null) 'inn': s.inn,
       if (s.ogrn != null) 'ogrn': s.ogrn,
       if (s.kpp != null) 'kpp': s.kpp,
       if (s.snils != null) 'snils': s.snils,
-      if (s.birthDate != null) 'birth_date': formatDate(s.birthDate),
+      if (s.birthDate != null) 'birth_date': formatDate(s.birthDate!),
       if (s.bik != null) 'bik': s.bik,
       if (s.bankAccount != null) 'bank_account': s.bankAccount,
       if (s.vin != null) 'vin': s.vin,
       if (s.vehiclePlate != null) 'vehicle_plate': s.vehiclePlate,
       if (s.passportSeriesNumber != null) 'passport': s.passportSeriesNumber,
+      if (s.counterparty != null) 'counterparty': s.counterparty,
+      if (s.address != null) 'address': s.address,
+      if (s.phone != null) 'phone': s.phone,
+      if (s.email != null) 'email': s.email,
+      if (s.vehicleModel != null) 'vehicle_model': s.vehicleModel,
+      if (s.policyNumber != null) 'policy_number': s.policyNumber,
+      if (s.cadastralNumber != null) 'cadastral_number': s.cadastralNumber,
+      if (s.caseNumber != null) 'case_number': s.caseNumber,
+      if (s.periodStart != null) 'period_start': formatDate(s.periodStart!),
+      if (s.periodEnd != null) 'period_end': formatDate(s.periodEnd!),
+      if (s.signatory != null) 'signatory': s.signatory,
+      if (s.vatRate != null)
+        'vat_rate': s.vatRate == s.vatRate!.roundToDouble()
+            ? '${s.vatRate!.round()}%'
+            : '${s.vatRate!.toStringAsFixed(1)}%',
+      if (s.vatAmount != null)
+        'vat_amount': OcrFieldParser.formatMoney(s.vatAmount!, s.currency),
       if (s.suggestedTemplateId != null) 'template_id': s.suggestedTemplateId,
     };
     final mergedCustomFields = _mergeCustomFields(
@@ -2110,12 +2132,23 @@ class AppController extends ChangeNotifier {
     final customFieldsChanged =
         extraFields.isNotEmpty &&
         mergedCustomFields != existing.customFieldsJson;
+    final autoTitle = () {
+      final t = existing.title.trim();
+      if (t.isEmpty) return true;
+      if (fallbackTitle.isNotEmpty && t == fallbackTitle) return true;
+      if (RegExp(
+        r'\.(pdf|jpe?g|png|tiff?|webp|bmp|gif|txt|md|csv|docx?|xlsx?)$',
+        caseSensitive: false,
+      ).hasMatch(t)) {
+        return true;
+      }
+      return current.attachments.any(
+        (a) => a.isDeleted == 0 && titleFromFilename(a.originalFilename) == t,
+      );
+    }();
+    final applyTitle = (s.title ?? '').trim().isNotEmpty && autoTitle;
     final changes = DocumentsCompanion(
-      title: d.Value(
-        (s.title ?? '').trim().isNotEmpty && existing.title == fallbackTitle
-            ? s.title!.trim()
-            : existing.title,
-      ),
+      title: d.Value(applyTitle ? s.title!.trim() : existing.title),
       docNumber: d.Value(_emptyToNull(pick(s.docNumber, existing.docNumber))),
       issuer: d.Value(_emptyToNull(pick(s.issuer, existing.issuer))),
       ownerName: d.Value(_emptyToNull(pick(s.ownerName, existing.ownerName))),
@@ -2127,6 +2160,8 @@ class AppController extends ChangeNotifier {
       dueDate: d.Value(due == null ? null : dateToMs(due)),
       deadlineMode: d.Value(nextDeadlineMode),
       workdaysCount: d.Value(nextWorkdaysCount),
+      estimatedCost: d.Value(fillAmount ? s.amount : existing.estimatedCost),
+      currency: d.Value(nextCurrency),
       customFieldsJson: d.Value(mergedCustomFields),
     );
     final hasChanges =
@@ -2141,6 +2176,8 @@ class AppController extends ChangeNotifier {
         (due != null && existing.dueDate == null) ||
         nextDeadlineMode != existing.deadlineMode ||
         nextWorkdaysCount != existing.workdaysCount ||
+        (fillAmount && existing.estimatedCost != s.amount) ||
+        nextCurrency != existing.currency ||
         customFieldsChanged;
     if (hasChanges) {
       await repository.patchDocument(docId, changes, auditEvent: 'ocr_applied');
@@ -2249,25 +2286,40 @@ class AppController extends ChangeNotifier {
       final pageCount = outcome.pageCount > 0
           ? outcome.pageCount
           : target.pageCount;
-      if (outcome.text.trim().isNotEmpty) {
-        await repository.updateAttachmentOcr(
-          target.id,
-          ocrText: outcome.text,
-          qualityScore: outcome.qualityScore,
-          status: outcome.dbStatus,
-          pageCount: pageCount,
-        );
-      }
+      // Always persist the terminal OCR status (including empty / failed /
+      // unavailable) so the attachment never stays stuck in `pending` and the
+      // background queue does not retry it forever.
+      await repository.updateAttachmentOcr(
+        target.id,
+        ocrText: outcome.text,
+        qualityScore: outcome.qualityScore,
+        status: outcome.dbStatus,
+        pageCount: pageCount,
+      );
       OcrSuggestions? suggestions;
       if (outcome.text.trim().isNotEmpty) {
         suggestions = OcrFieldParser(calendar: calendar)
             .parse(outcome.text, today: repository.today);
       }
-      if (autoRoute) await _autoRouteIfEnabled(target.documentId);
+      if (autoRoute && outcome.text.trim().isNotEmpty) {
+        await _autoRouteIfEnabled(target.documentId);
+      }
       return OcrJobOutcome(outcome: outcome, suggestions: suggestions);
     } catch (e) {
       SafeLog.warn('OCR rerun failed: ${e.runtimeType}', name: 'ocr');
       errorMessage = _friendlyError(e);
+      // Do not leave the attachment stuck in `pending` forever if decrypting
+      // or launching OCR failed: mark it failed while preserving old text.
+      try {
+        final oldText = await repository.readOcrText(target) ?? '';
+        await repository.updateAttachmentOcr(
+          target.id,
+          ocrText: oldText,
+          qualityScore: target.ocrQualityScore ?? 0,
+          status: 'failed',
+          pageCount: target.pageCount,
+        );
+      } catch (_) {}
       return null;
     } finally {
       if (tmp != null) {
@@ -4381,10 +4433,19 @@ class AppController extends ChangeNotifier {
     await refresh();
   }
 
+  /// Dismisses a medium-confidence routing suggestion without moving.
+  Future<void> dismissRoutingSuggestion(String documentId) async {
+    if (!isUnlocked) return;
+    await autoRouter.dismissRoutingSuggestion(documentId);
+    await refresh();
+  }
+
   /// Accepts a medium-confidence suggestion stored in custom fields.
+  /// Passing a null [folderId] accepts action-only suggestions (actions are
+  /// applied without moving the document).
   Future<void> acceptRoutingSuggestion(
     String documentId,
-    String folderId,
+    String? folderId,
   ) async {
     if (!isUnlocked) return;
     await autoRouter.recordUserFeedback(

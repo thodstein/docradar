@@ -255,10 +255,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
     for (final r in rows) {
       counts[r.status] = (counts[r.status] ?? 0) + 1;
     }
-    final totalCost = rows.fold<double>(
-      0,
-      (s, r) => s + (r.estimatedCost ?? 0),
-    );
+    final totalCosts = <String, double>{};
+    for (final r in rows) {
+      final cost = r.estimatedCost ?? 0;
+      if (cost == 0) continue;
+      final code = r.currency.trim().isEmpty
+          ? 'RUB'
+          : r.currency.trim().toUpperCase();
+      totalCosts[code] = (totalCosts[code] ?? 0) + cost;
+    }
     final withDue = rows.where((r) => r.dueDate != null).length;
     final overdue = counts[TrafficStatus.overdue] ?? 0;
     final active = rows
@@ -318,7 +323,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         ),
                         _MiniMetric(
                           label: 'Оценочная стоимость',
-                          value: formatMoney(totalCost),
+                          value: formatCurrencyTotals(totalCosts),
                           icon: Icons.payments_outlined,
                           color: DocRadarColors.petrol,
                         ),

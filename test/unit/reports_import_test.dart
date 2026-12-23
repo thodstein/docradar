@@ -35,12 +35,19 @@ void main() {
       issuer: 'ГИТ',
       daysLeft: 3,
     ),
-    const ReportDocumentRow(title: 'Без срока', docType: 'standard', status: TrafficStatus.ok),
+    const ReportDocumentRow(
+      title: 'Без срока',
+      docType: 'standard',
+      status: TrafficStatus.ok,
+    ),
   ];
 
   group('XlsxExporter', () {
     test('produces a valid OOXML zip with two worksheets and summary', () {
-      final bytes = XlsxExporter.buildDocumentsWorkbook(rows, generatedAt: DateTime(2026, 3, 10));
+      final bytes = XlsxExporter.buildDocumentsWorkbook(
+        rows,
+        generatedAt: DateTime(2026, 3, 10),
+      );
       expect(bytes.length, greaterThan(1000));
       // ZIP local file header signature.
       expect(bytes.sublist(0, 2), [0x50, 0x4B]);
@@ -51,20 +58,74 @@ void main() {
       expect(names, contains('xl/styles.xml'));
       expect(names.where((n) => n.startsWith('xl/worksheets/sheet')).length, 2);
 
-      final shared = archive.files.where((f) => f.name == 'xl/sharedStrings.xml').toList();
-      final sharedXml = shared.isEmpty ? '' : utf8.decode(shared.first.content as List<int>);
-      final sheet1 = utf8.decode(archive.files.firstWhere((f) => f.name == 'xl/worksheets/sheet1.xml').content as List<int>);
+      final shared = archive.files
+          .where((f) => f.name == 'xl/sharedStrings.xml')
+          .toList();
+      final sharedXml = shared.isEmpty
+          ? ''
+          : utf8.decode(shared.first.content as List<int>);
+      final sheet1 = utf8.decode(
+        archive.files
+                .firstWhere((f) => f.name == 'xl/worksheets/sheet1.xml')
+                .content
+            as List<int>,
+      );
       final combined = sharedXml + sheet1;
       expect(combined, contains('Загранпаспорт'));
       expect(combined, contains('Предписание ГИТ'));
-      final workbook = utf8.decode(archive.files.firstWhere((f) => f.name == 'xl/workbook.xml').content as List<int>);
+      final workbook = utf8.decode(
+        archive.files.firstWhere((f) => f.name == 'xl/workbook.xml').content
+            as List<int>,
+      );
       expect(workbook, contains('Сводка'));
     });
 
     test('empty document list still yields a readable workbook', () {
-      final bytes = XlsxExporter.buildDocumentsWorkbook(const [], generatedAt: DateTime(2026, 3, 10));
+      final bytes = XlsxExporter.buildDocumentsWorkbook(
+        const [],
+        generatedAt: DateTime(2026, 3, 10),
+      );
       final archive = ZipDecoder().decodeBytes(bytes);
       expect(archive.files.any((f) => f.name == 'xl/workbook.xml'), isTrue);
+    });
+
+    test('keeps currencies separate in the registry and summary', () {
+      final mixed = [
+        ...rows,
+        const ReportDocumentRow(
+          title: 'Контракт USD',
+          docType: 'contract',
+          status: TrafficStatus.ok,
+          estimatedCost: 1000,
+          currency: 'USD',
+        ),
+        const ReportDocumentRow(
+          title: 'Контракт RUB',
+          docType: 'contract',
+          status: TrafficStatus.ok,
+          estimatedCost: 5000,
+          currency: 'RUB',
+        ),
+      ];
+      final bytes = XlsxExporter.buildDocumentsWorkbook(
+        mixed,
+        generatedAt: DateTime(2026, 3, 10),
+      );
+      final archive = ZipDecoder().decodeBytes(bytes);
+      String read(String name) {
+        final f = archive.files.where((e) => e.name == name).toList();
+        return f.isEmpty ? '' : utf8.decode(f.first.content as List<int>);
+      }
+
+      final text =
+          read('xl/sharedStrings.xml') +
+          read('xl/worksheets/sheet1.xml') +
+          read('xl/worksheets/sheet2.xml');
+      expect(text, contains('Валюта'));
+      expect(text, contains('USD'));
+      expect(text, contains('5 000 ₽ + 1 000 \$'));
+      expect(XlsxExporter.formatCurrencyTotals(const {}), '—');
+      expect(XlsxExporter.formatCurrencyTotals(const {'EUR': 250}), '250 €');
     });
   });
 
@@ -85,7 +146,10 @@ void main() {
           ),
         rows[1],
       ];
-      final bytes = XlsxExporter.buildDocumentsWorkbook(many, generatedAt: DateTime(2026, 3, 10));
+      final bytes = XlsxExporter.buildDocumentsWorkbook(
+        many,
+        generatedAt: DateTime(2026, 3, 10),
+      );
       final table = ImportWizardParser.parseBytes(bytes, 'report.xlsx');
       expect(table.sheetName, isNotEmpty);
       expect(table.headers, contains('Название'));
@@ -108,10 +172,14 @@ void main() {
     });
 
     test('parses CSV with BOM, quoted fields and semicolons', () {
-      final csv = '\uFEFFНазвание;Тип;Номер документа;Дата выдачи;Срок до;Владелец\n'
+      final csv =
+          '\uFEFFНазвание;Тип;Номер документа;Дата выдачи;Срок до;Владелец\n'
           'Загранпаспорт;стандартный;75 1234567;06.05.2024;06.05.2026;"Иванов; Иван"\n'
           'Предписание;предписание;77-А;01.03.2026;20.03.2026;Петров\n';
-      final table = ImportWizardParser.parseBytes(Uint8List.fromList(utf8.encode(csv)), 'registry.csv');
+      final table = ImportWizardParser.parseBytes(
+        Uint8List.fromList(utf8.encode(csv)),
+        'registry.csv',
+      );
       expect(table.headers, contains('Название'));
       // Parser normalises UTF-8 BOM away.
       expect(table.headers.first, isNot(startsWith('\uFEFF')));
@@ -135,15 +203,24 @@ void main() {
     });
 
     test('preview flags missing titles, bad dates and due-before-issue', () {
-      final table = ImportWizardParser.parseCsv('Название,Срок до\n,10.10.2026\nДоговор,не-дата\nДоговор 2,01.01.2020\n');
+      final table = ImportWizardParser.parseCsv(
+        'Название,Срок до\n,10.10.2026\nДоговор,не-дата\nДоговор 2,01.01.2020\n',
+      );
       // Note: comma is not the parser's delimiter; build the table manually to
       // stay independent of CSV dialect heuristics.
-      final manual = ImportTable(headers: const ['Название', 'Срок до', 'Дата выдачи'], rows: const [
-        ['', '10.10.2026', ''],
-        ['Договор', 'не-дата', ''],
-        ['Договор 2', '01.01.2020', '01.02.2020'],
-      ]);
-      final preview = ImportWizardParser.buildPreview(manual, const {'title': 'Название', 'due_date': 'Срок до', 'issue_date': 'Дата выдачи'});
+      final manual = ImportTable(
+        headers: const ['Название', 'Срок до', 'Дата выдачи'],
+        rows: const [
+          ['', '10.10.2026', ''],
+          ['Договор', 'не-дата', ''],
+          ['Договор 2', '01.01.2020', '01.02.2020'],
+        ],
+      );
+      final preview = ImportWizardParser.buildPreview(manual, const {
+        'title': 'Название',
+        'due_date': 'Срок до',
+        'issue_date': 'Дата выдачи',
+      });
       expect(preview.rows[0].hasErrors, isTrue);
       expect(preview.rows[1].hasErrors, isTrue);
       expect(preview.rows[2].hasErrors, isTrue);
@@ -154,7 +231,11 @@ void main() {
 
   group('IcsExporter', () {
     test('emits VEVENT for rows with due date and VALARM reminder', () {
-      final ics = IcsExporter.build(rows, generatedAt: DateTime.utc(2026, 3, 10, 9, 30, 0), reminderDaysBefore: 3);
+      final ics = IcsExporter.build(
+        rows,
+        generatedAt: DateTime.utc(2026, 3, 10, 9, 30, 0),
+        reminderDaysBefore: 3,
+      );
       expect(ics, contains('BEGIN:VCALENDAR'));
       expect(ics, contains('VERSION:2.0'));
       expect(ics, contains('END:VCALENDAR'));
@@ -170,7 +251,10 @@ void main() {
     });
 
     test('line endings are CRLF and content is UTF-8 friendly', () {
-      final ics = IcsExporter.build(rows, generatedAt: DateTime.utc(2026, 3, 10));
+      final ics = IcsExporter.build(
+        rows,
+        generatedAt: DateTime.utc(2026, 3, 10),
+      );
       expect(ics, contains('\r\n'));
       expect(ics, contains('Загранпаспорт'));
     });

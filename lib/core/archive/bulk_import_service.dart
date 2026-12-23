@@ -213,6 +213,7 @@ class BulkImportService {
         if (token.isCancelled) break;
         await _maybeThrottle(options.throttleDelay);
         final file = File(info.path);
+        String? orphanDocId;
         try {
           final sha = await dedup.hashFile(file);
           final existing = await repo.db
@@ -248,11 +249,13 @@ class BulkImportService {
               isInbox: false,
               customFields: {
                 'imported_relative_path': info.relativePath,
-                if (options.toArchive) 'archive_folder_path': relDir,
+                if (options.toArchive && relDir != '.' && relDir.isNotEmpty)
+                  'archive_folder_path': relDir,
               },
             ),
             isInbox: false,
           );
+          orphanDocId = doc.id;
           final added = await repo.addAttachmentFile(
             doc.id,
             file,
@@ -260,8 +263,15 @@ class BulkImportService {
             mimeType: VaultRepository.guessMimeType(name),
           );
           if (added.attachment == null) {
+            try {
+              await repo.purgeDocument(doc.id);
+              orphanDocId = null;
+            } catch (_) {
+              rethrow;
+            }
             failed++;
           } else {
+            orphanDocId = null;
             imported++;
             createdDocIds.add(doc.id);
             try {
@@ -274,6 +284,11 @@ class BulkImportService {
             }
           }
         } catch (e) {
+          if (orphanDocId != null) {
+            try {
+              await repo.purgeDocument(orphanDocId);
+            } catch (_) {}
+          }
           SafeLog.warn(
             'Bulk import file failed: ${e.runtimeType}',
             name: 'archive',
@@ -373,8 +388,10 @@ Map<String, dynamic> _scanDirectoryPayload(
     if (entity is! File) continue;
     final rel = p.relative(entity.path, from: root).replaceAll('\\', '/');
     if (rel.startsWith('..')) continue;
+    // Skip hidden files and anything inside hidden service/system folders
+    // (.git, .svn, .Trash, .thumbnails, ...).
+    if (rel.split('/').any((segment) => segment.startsWith('.'))) continue;
     final name = p.basename(entity.path);
-    if (name.startsWith('.')) continue;
     final ext = p.extension(name).replaceFirst('.', '').toLowerCase();
     if (!BulkImportService.supportedExtensions.contains(ext)) {
       skipped++;

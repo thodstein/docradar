@@ -1125,6 +1125,7 @@ void main() {
           'Пожарная безопасность / Предписания МЧС / 2026',
         );
         final batchId = await engine.applyBatchSort([decision], learn: false);
+        expect(batchId, isNotNull);
         final view = await t.repo.loadView(doc.id);
         expect(view!.doc.folderId, isNotNull);
         expect(
@@ -1141,11 +1142,11 @@ void main() {
         expect(view.doc.autoRoutedRuleId, rule.id);
         final batch = await (t.db.select(
           t.db.routingBatches,
-        )..where((b) => b.id.equals(batchId))).getSingle();
+        )..where((b) => b.id.equals(batchId!))).getSingle();
         expect(batch.isReverted, 0);
 
         // Batch undo restores previous folder and archive status.
-        await engine.undoBatchSort(batchId);
+        await engine.undoBatchSort(batchId!);
         final reverted = await t.repo.loadView(doc.id);
         expect(reverted!.doc.folderId, isNull);
         expect(reverted.doc.isArchived, 0);

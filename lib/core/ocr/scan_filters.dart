@@ -154,10 +154,204 @@ class ScanCrop {
   );
 }
 
+/// A point in normalized page coordinates (0..1, origin top-left).
+class ScanPoint {
+  const ScanPoint(this.x, this.y);
+
+  final double x;
+  final double y;
+
+  ScanPoint clamped() =>
+      ScanPoint(x.clamp(0.0, 1.0).toDouble(), y.clamp(0.0, 1.0).toDouble());
+
+  Map<String, dynamic> toJson() => {'x': x, 'y': y};
+
+  factory ScanPoint.fromJson(Map<String, dynamic> json) => ScanPoint(
+    (json['x'] as num?)?.toDouble() ?? 0,
+    (json['y'] as num?)?.toDouble() ?? 0,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is ScanPoint &&
+      (other.x - x).abs() < 1e-6 &&
+      (other.y - y).abs() < 1e-6;
+
+  @override
+  int get hashCode => Object.hash((x * 10000).round(), (y * 10000).round());
+
+  @override
+  String toString() => 'ScanPoint($x, $y)';
+}
+
+/// Four normalized corners of the document for perspective (keystone)
+/// correction, ordered clockwise from the top-left corner.
+class ScanQuad {
+  const ScanQuad({
+    required this.topLeft,
+    required this.topRight,
+    required this.bottomRight,
+    required this.bottomLeft,
+  });
+
+  final ScanPoint topLeft;
+  final ScanPoint topRight;
+  final ScanPoint bottomRight;
+  final ScanPoint bottomLeft;
+
+  static const ScanQuad full = ScanQuad(
+    topLeft: ScanPoint(0, 0),
+    topRight: ScanPoint(1, 0),
+    bottomRight: ScanPoint(1, 1),
+    bottomLeft: ScanPoint(0, 1),
+  );
+
+  List<ScanPoint> get points => [topLeft, topRight, bottomRight, bottomLeft];
+
+  factory ScanQuad.fromPoints(Iterable<ScanPoint> points) {
+    final p = points.toList(growable: false);
+    if (p.length != 4) return full;
+    return ScanQuad(
+      topLeft: p[0],
+      topRight: p[1],
+      bottomRight: p[2],
+      bottomLeft: p[3],
+    ).clamped();
+  }
+
+  factory ScanQuad.fromNormalizedList(List<double> values) {
+    if (values.length != 8) return full;
+    return ScanQuad(
+      topLeft: ScanPoint(values[0], values[1]),
+      topRight: ScanPoint(values[2], values[3]),
+      bottomRight: ScanPoint(values[4], values[5]),
+      bottomLeft: ScanPoint(values[6], values[7]),
+    ).clamped();
+  }
+
+  List<double> toNormalizedList() => [
+    topLeft.x,
+    topLeft.y,
+    topRight.x,
+    topRight.y,
+    bottomRight.x,
+    bottomRight.y,
+    bottomLeft.x,
+    bottomLeft.y,
+  ];
+
+  bool get isFull =>
+      (topLeft.x).abs() < 0.01 &&
+      (topLeft.y).abs() < 0.01 &&
+      (topRight.x - 1).abs() < 0.01 &&
+      (topRight.y).abs() < 0.01 &&
+      (bottomRight.x - 1).abs() < 0.01 &&
+      (bottomRight.y - 1).abs() < 0.01 &&
+      (bottomLeft.x).abs() < 0.01 &&
+      (bottomLeft.y - 1).abs() < 0.01;
+
+  ScanQuad clamped() => ScanQuad(
+    topLeft: topLeft.clamped(),
+    topRight: topRight.clamped(),
+    bottomRight: bottomRight.clamped(),
+    bottomLeft: bottomLeft.clamped(),
+  );
+
+  /// Signed polygon area in normalized units (full clockwise frame = 1.0).
+  double get signedArea {
+    final p = points;
+    var sum = 0.0;
+    for (var i = 0; i < 4; i++) {
+      final a = p[i];
+      final b = p[(i + 1) % 4];
+      sum += a.x * b.y - b.x * a.y;
+    }
+    return sum / 2;
+  }
+
+  /// Polygon area magnitude in normalized units (full frame = 1.0).
+  double get area => signedArea.abs();
+
+  /// Valid clockwise convex quadrilateral (TL→TR→BR→BL) with believable area.
+  bool get isValid {
+    if (signedArea < 0.02) return false;
+    final p = points;
+    for (var i = 0; i < 4; i++) {
+      final a = p[i];
+      final b = p[(i + 1) % 4];
+      final c = p[(i + 2) % 4];
+      final cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+      if (cross <= 1e-6) return false;
+    }
+    return true;
+  }
+
+  /// Rotates the quad alongside a 90° clockwise page rotation.
+  ScanQuad rotatedCw() {
+    ScanPoint t(ScanPoint p) => ScanPoint(1 - p.y, p.x);
+    return ScanQuad(
+      topLeft: t(bottomLeft),
+      topRight: t(topLeft),
+      bottomRight: t(topRight),
+      bottomLeft: t(bottomRight),
+    ).clamped();
+  }
+
+  /// Rotates the quad alongside a 90° counter-clockwise page rotation.
+  ScanQuad rotatedCcw() {
+    ScanPoint t(ScanPoint p) => ScanPoint(p.y, 1 - p.x);
+    return ScanQuad(
+      topLeft: t(topRight),
+      topRight: t(bottomRight),
+      bottomRight: t(bottomLeft),
+      bottomLeft: t(topLeft),
+    ).clamped();
+  }
+
+  Map<String, dynamic> toJson() => {
+    'top_left': topLeft.toJson(),
+    'top_right': topRight.toJson(),
+    'bottom_right': bottomRight.toJson(),
+    'bottom_left': bottomLeft.toJson(),
+  };
+
+  factory ScanQuad.fromJson(Map<String, dynamic> json) {
+    final tl = json['top_left'];
+    final tr = json['top_right'];
+    final br = json['bottom_right'];
+    final bl = json['bottom_left'];
+    if (tl is Map && tr is Map && br is Map && bl is Map) {
+      return ScanQuad(
+        topLeft: ScanPoint.fromJson(tl.cast<String, dynamic>()),
+        topRight: ScanPoint.fromJson(tr.cast<String, dynamic>()),
+        bottomRight: ScanPoint.fromJson(br.cast<String, dynamic>()),
+        bottomLeft: ScanPoint.fromJson(bl.cast<String, dynamic>()),
+      ).clamped();
+    }
+    return full;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ScanQuad &&
+      other.topLeft == topLeft &&
+      other.topRight == topRight &&
+      other.bottomRight == bottomRight &&
+      other.bottomLeft == bottomLeft;
+
+  @override
+  int get hashCode => Object.hash(topLeft, topRight, bottomRight, bottomLeft);
+
+  @override
+  String toString() =>
+      'ScanQuad($topLeft, $topRight, $bottomRight, $bottomLeft)';
+}
+
 /// Pure-Dart offline image conditioning for the scanner and OCR pipeline.
 ///
 /// All operations are deterministic (no network, no native OpenCV):
 /// * EXIF orientation + size cap;
+/// * document quad detection and projective (perspective) rectification;
 /// * automatic white-margin crop after edge detection on a small preview;
 /// * small-angle deskew by projection-profile variance;
 /// * adaptive local threshold (integral image) for clean "Ч/Б документ" scans;
@@ -165,7 +359,9 @@ class ScanCrop {
 class ScanFilters {
   ScanFilters._();
 
-  static const int defaultMaxDimension = 3000;
+  /// ~300 dpi for an A4 page (2480×3508), matching Tesseract's recommended
+  /// input resolution for OCR while still fitting comfortably in memory.
+  static const int defaultMaxDimension = 3508;
 
   static img.Image? decodeNormalized(
     Uint8List bytes, {
@@ -302,6 +498,377 @@ class ScanFilters {
       source.height,
     );
     return img.copyCrop(source, x: x0, y: y0, width: x1 - x0, height: y1 - y0);
+  }
+
+  /// Projects a quadrilateral [quad] (normalized corners) onto a full
+  /// rectangular image, removing perspective keystone distortion. Returns
+  /// [source] for full/implausible quads or tiny images.
+  static img.Image rectifyPerspective(
+    img.Image source,
+    ScanQuad quad, {
+    int maxDimension = defaultMaxDimension,
+  }) {
+    if (source.width < 2 || source.height < 2) return source;
+    // Clamp coordinates and validate ordering when rendering.
+    final q = quad.clamped();
+    if (q.isFull || !q.isValid) return source;
+    // True projective (homography) warp from the unit square to the quad,
+    // working in normalized source coordinates. `image.copyRectify` is only
+    // bilinear and keeps straight perspective edges bent, so it is not used.
+    final x0 = q.topLeft.x.toDouble();
+    final y0 = q.topLeft.y.toDouble();
+    final x1 = q.topRight.x.toDouble();
+    final y1 = q.topRight.y.toDouble();
+    final x2 = q.bottomRight.x.toDouble();
+    final y2 = q.bottomRight.y.toDouble();
+    final x3 = q.bottomLeft.x.toDouble();
+    final y3 = q.bottomLeft.y.toDouble();
+    final dx1 = x1 - x2;
+    final dx2 = x3 - x2;
+    final dx3 = x0 - x1 + x2 - x3;
+    final dy1 = y1 - y2;
+    final dy2 = y3 - y2;
+    final dy3 = y0 - y1 + y2 - y3;
+    double a13 = 0;
+    double a23 = 0;
+    if (dx3.abs() > 1e-9 || dy3.abs() > 1e-9) {
+      final den = dx1 * dy2 - dx2 * dy1;
+      if (den.abs() < 1e-9) return source;
+      a13 = (dx3 * dy2 - dx2 * dy3) / den;
+      a23 = (dx1 * dy3 - dx3 * dy1) / den;
+    }
+    final a11 = x1 - x0 + a13 * x1;
+    final a21 = x3 - x0 + a23 * x3;
+    final a31 = x0;
+    final a12 = y1 - y0 + a13 * y1;
+    final a22 = y3 - y0 + a23 * y3;
+    final a32 = y0;
+
+    // Estimate a natural output aspect ratio from opposite edge lengths.
+    double edge(double ax, double ay, double bx, double by) {
+      final dx = (bx - ax) * (source.width - 1);
+      final dy = (by - ay) * (source.height - 1);
+      return math.sqrt(dx * dx + dy * dy);
+    }
+
+    var outW = ((edge(x0, y0, x1, y1) + edge(x3, y3, x2, y2)) / 2).round();
+    var outH = ((edge(x0, y0, x3, y3) + edge(x1, y1, x2, y2)) / 2).round();
+    if (outW < 16 || outH < 16) return source;
+    final cap = maxDimension < 320 ? 320 : maxDimension;
+    final longest = math.max(outW, outH);
+    if (longest > cap) {
+      final ratio = cap / longest;
+      outW = math.max(16, (outW * ratio).round());
+      outH = math.max(16, (outH * ratio).round());
+    }
+
+    final sw = source.width;
+    final sh = source.height;
+    final srcBytes = source.getBytes(order: img.ChannelOrder.rgba);
+    final outBytes = Uint8List(outW * outH * 3);
+    final maxX = (sw - 1).toDouble();
+    final maxY = (sh - 1).toDouble();
+    final outDenX = outW > 1 ? (outW - 1).toDouble() : 1.0;
+    final outDenY = outH > 1 ? (outH - 1).toDouble() : 1.0;
+    var o = 0;
+    for (var y = 0; y < outH; y++) {
+      final v = y / outDenY;
+      final numVx = a21 * v + a31;
+      final numVy = a22 * v + a32;
+      final denV = a23 * v + 1.0;
+      for (var x = 0; x < outW; x++) {
+        final u = x / outDenX;
+        final den = a13 * u + denV;
+        final sxN = (a11 * u + numVx) / den;
+        final syN = (a12 * u + numVy) / den;
+        if (!sxN.isFinite || !syN.isFinite) {
+          outBytes[o++] = 255;
+          outBytes[o++] = 255;
+          outBytes[o++] = 255;
+          continue;
+        }
+        final sx = sxN * maxX;
+        final sy = syN * maxY;
+        if (sx < -0.5 || sy < -0.5 || sx > maxX + 0.5 || sy > maxY + 0.5) {
+          outBytes[o++] = 255;
+          outBytes[o++] = 255;
+          outBytes[o++] = 255;
+          continue;
+        }
+        final cx = sx.clamp(0.0, maxX);
+        final cy = sy.clamp(0.0, maxY);
+        final ix = cx.floor();
+        final iy = cy.floor();
+        final ix1 = ix + 1 < sw ? ix + 1 : sw - 1;
+        final iy1 = iy + 1 < sh ? iy + 1 : sh - 1;
+        final fx = cx - ix;
+        final fy = cy - iy;
+        final i00 = (iy * sw + ix) * 4;
+        final i10 = (iy * sw + ix1) * 4;
+        final i01 = (iy1 * sw + ix) * 4;
+        final i11 = (iy1 * sw + ix1) * 4;
+        final w00 = (1 - fx) * (1 - fy);
+        final w10 = fx * (1 - fy);
+        final w01 = (1 - fx) * fy;
+        final w11 = fx * fy;
+        for (var c = 0; c < 3; c++) {
+          final value =
+              srcBytes[i00 + c] * w00 +
+              srcBytes[i10 + c] * w10 +
+              srcBytes[i01 + c] * w01 +
+              srcBytes[i11 + c] * w11;
+          outBytes[o++] = value.round().clamp(0, 255);
+        }
+      }
+    }
+    return img.Image.fromBytes(
+      width: outW,
+      height: outH,
+      bytes: outBytes.buffer,
+      numChannels: 3,
+      order: img.ChannelOrder.rgb,
+    );
+  }
+
+  /// Heuristically finds the bright document quadrilateral on a darker
+  /// background (phone photo of a sheet). Returns null for plain scanner
+  /// backgrounds, uniform images or ambiguous scenes; callers fall back to
+  /// automatic rectangular crop or manual four-corner adjustment.
+  static ScanQuad? detectDocumentQuad(img.Image source) {
+    if (source.width < 120 || source.height < 120) return null;
+    final preview = _resizeForPreview(source, 360);
+    final w = preview.width;
+    final h = preview.height;
+    if (w < 80 || h < 80) return null;
+    final lum = Uint8List(w * h);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        final p = preview.getPixel(x, y);
+        lum[y * w + x] = (0.299 * p.r + 0.587 * p.g + 0.114 * p.b)
+            .round()
+            .clamp(0, 255);
+      }
+    }
+    final border = <int>[];
+    for (var x = 0; x < w; x += 2) {
+      border
+        ..add(lum[x])
+        ..add(lum[(h - 1) * w + x]);
+    }
+    for (var y = 0; y < h; y += 2) {
+      border
+        ..add(lum[y * w])
+        ..add(lum[y * w + (w - 1)]);
+    }
+    border.sort();
+    final bg = border[border.length ~/ 2];
+    // Plain light scanner backgrounds are handled by autoCrop; only rectify
+    // bright paper placed on a noticeably darker/coloured surface.
+    if (bg > 205) return null;
+    final center = <int>[];
+    for (var y = h * 3 ~/ 10; y < h * 7 ~/ 10; y += 2) {
+      for (var x = w * 3 ~/ 10; x < w * 7 ~/ 10; x += 2) {
+        center.add(lum[y * w + x]);
+      }
+    }
+    center.sort();
+    final paper = center[center.length ~/ 2];
+    final contrast = paper - bg;
+    if (contrast < 35) return null;
+    final threshold = (bg + contrast * 0.42).clamp(20, 240).toInt();
+    bool fg(int x, int y) => lum[y * w + x] >= threshold;
+
+    final leftPts = <({double x, double y})>[];
+    final rightPts = <({double x, double y})>[];
+    final minY = (h * 0.04).floor();
+    final maxY = (h * 0.96).ceil();
+    for (var y = minY; y <= maxY; y++) {
+      var l = -1;
+      var r = -1;
+      for (var x = 0; x < w - 2; x++) {
+        if (fg(x, y) && (fg(x + 1, y) || fg(x + 2, y))) {
+          l = x;
+          break;
+        }
+      }
+      for (var x = w - 1; x >= 2; x--) {
+        if (fg(x, y) && (fg(x - 1, y) || fg(x - 2, y))) {
+          r = x;
+          break;
+        }
+      }
+      if (l >= 0 && r > l && r - l >= w * 0.3) {
+        leftPts.add((x: l.toDouble(), y: y.toDouble()));
+        rightPts.add((x: r.toDouble(), y: y.toDouble()));
+      }
+    }
+    final topPts = <({double x, double y})>[];
+    final bottomPts = <({double x, double y})>[];
+    final minX = (w * 0.04).floor();
+    final maxX = (w * 0.96).ceil();
+    for (var x = minX; x <= maxX; x++) {
+      var t = -1;
+      var b = -1;
+      for (var y = 0; y < h - 2; y++) {
+        if (fg(x, y) && (fg(x, y + 1) || fg(x, y + 2))) {
+          t = y;
+          break;
+        }
+      }
+      for (var y = h - 1; y >= 2; y--) {
+        if (fg(x, y) && (fg(x, y - 1) || fg(x, y - 2))) {
+          b = y;
+          break;
+        }
+      }
+      if (t >= 0 && b > t && b - t >= h * 0.3) {
+        topPts.add((x: x.toDouble(), y: t.toDouble()));
+        bottomPts.add((x: x.toDouble(), y: b.toDouble()));
+      }
+    }
+    final rowsCount = maxY - minY + 1;
+    final colsCount = maxX - minX + 1;
+    if (leftPts.length < math.max(20, rowsCount * 0.35) ||
+        topPts.length < math.max(20, colsCount * 0.35)) {
+      return null;
+    }
+    final leftFit = _fitLine(
+      leftPts,
+      xAsFunctionOfY: true,
+      tolerance: w * 0.025,
+    );
+    final rightFit = _fitLine(
+      rightPts,
+      xAsFunctionOfY: true,
+      tolerance: w * 0.025,
+    );
+    final topFit = _fitLine(
+      topPts,
+      xAsFunctionOfY: false,
+      tolerance: h * 0.025,
+    );
+    final bottomFit = _fitLine(
+      bottomPts,
+      xAsFunctionOfY: false,
+      tolerance: h * 0.025,
+    );
+    if (leftFit == null ||
+        rightFit == null ||
+        topFit == null ||
+        bottomFit == null) {
+      return null;
+    }
+    if (leftFit.slope.abs() > 0.75 ||
+        rightFit.slope.abs() > 0.75 ||
+        topFit.slope.abs() > 0.75 ||
+        bottomFit.slope.abs() > 0.75) {
+      return null;
+    }
+    final minInliers = math.max(12, (rowsCount * 0.3).round());
+    final minInliersX = math.max(12, (colsCount * 0.3).round());
+    if (leftFit.inliers < minInliers ||
+        rightFit.inliers < minInliers ||
+        topFit.inliers < minInliersX ||
+        bottomFit.inliers < minInliersX) {
+      return null;
+    }
+    final corners = <({double x, double y})>[];
+    for (final pair in [
+      _intersectFits(leftFit, topFit),
+      _intersectFits(rightFit, topFit),
+      _intersectFits(rightFit, bottomFit),
+      _intersectFits(leftFit, bottomFit),
+    ]) {
+      if (pair == null) return null;
+      corners.add(pair);
+    }
+    final normalized = <ScanPoint>[];
+    for (final c in corners) {
+      final nx = c.x / (w - 1);
+      final ny = c.y / (h - 1);
+      if (nx < -0.02 || nx > 1.02 || ny < -0.02 || ny > 1.02) return null;
+      normalized.add(ScanPoint(nx.clamp(0.0, 1.0), ny.clamp(0.0, 1.0)));
+    }
+    final quad = ScanQuad(
+      topLeft: normalized[0],
+      topRight: normalized[1],
+      bottomRight: normalized[2],
+      bottomLeft: normalized[3],
+    ).clamped();
+    if (quad.isFull || !quad.isValid) return null;
+    if (quad.area < 0.12 || quad.area > 0.995) return null;
+    return quad;
+  }
+
+  /// Robust line fit: Theil-Sen median slope + least-squares refinement on
+  /// inliers. For [xAsFunctionOfY] models x = slope*y + intercept, otherwise
+  /// y = slope*x + intercept.
+  static ({double slope, double intercept, int inliers})? _fitLine(
+    List<({double x, double y})> pts, {
+    required bool xAsFunctionOfY,
+    required double tolerance,
+  }) {
+    if (pts.length < 4) return null;
+    double u(({double x, double y}) p) => xAsFunctionOfY ? p.y : p.x;
+    double v(({double x, double y}) p) => xAsFunctionOfY ? p.x : p.y;
+    final ordered = List.of(pts)..sort((a, b) => u(a).compareTo(u(b)));
+    final step = math.max(1, ordered.length ~/ 70);
+    final sample = <({double x, double y})>[
+      for (var i = 0; i < ordered.length; i += step) ordered[i],
+    ];
+    final slopes = <double>[];
+    for (var i = 0; i < sample.length; i++) {
+      for (var j = i + 1; j < sample.length; j++) {
+        final du = u(sample[j]) - u(sample[i]);
+        if (du.abs() < 4) continue;
+        slopes.add((v(sample[j]) - v(sample[i])) / du);
+      }
+    }
+    if (slopes.isEmpty) return null;
+    slopes.sort();
+    var slope = slopes[slopes.length ~/ 2];
+    final intercepts = ordered.map((p) => v(p) - slope * u(p)).toList()..sort();
+    var intercept = intercepts[intercepts.length ~/ 2];
+
+    double residual(({double x, double y}) p) =>
+        (v(p) - (slope * u(p) + intercept)).abs();
+    final inliers = ordered.where((p) => residual(p) <= tolerance).toList();
+    if (inliers.length >= 4) {
+      var meanU = 0.0;
+      var meanV = 0.0;
+      for (final p in inliers) {
+        meanU += u(p);
+        meanV += v(p);
+      }
+      meanU /= inliers.length;
+      meanV /= inliers.length;
+      var cov = 0.0;
+      var varU = 0.0;
+      for (final p in inliers) {
+        final du = u(p) - meanU;
+        cov += du * (v(p) - meanV);
+        varU += du * du;
+      }
+      if (varU > 1e-6) {
+        slope = cov / varU;
+        intercept = meanV - slope * meanU;
+      }
+    }
+    final finalInliers = ordered.where((p) => residual(p) <= tolerance).length;
+    return (slope: slope, intercept: intercept, inliers: finalInliers);
+  }
+
+  /// Intersects x = aL*y + bL with y = aT*x + bT.
+  static ({double x, double y})? _intersectFits(
+    ({double slope, double intercept, int inliers}) xOfY,
+    ({double slope, double intercept, int inliers}) yOfX,
+  ) {
+    final denom = 1 - yOfX.slope * xOfY.slope;
+    if (denom.abs() < 1e-4) return null;
+    final y = (yOfX.slope * xOfY.intercept + yOfX.intercept) / denom;
+    final x = xOfY.slope * y + xOfY.intercept;
+    if (!x.isFinite || !y.isFinite) return null;
+    return (x: x, y: y);
   }
 
   /// Rotates away a small detected skew. Returns [source] when no correction

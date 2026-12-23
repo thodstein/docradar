@@ -258,16 +258,30 @@ class OcrService {
 
   /// Normalizes engine output: CRLF/CR/form-feed to LF, strips BOM and control
   /// characters, trims trailing spaces and collapses excess blank lines.
+  static final RegExp _hyphenBreak = RegExp(
+    r'([А-Яа-яЁёA-Za-z])[ \t]*[-‐‑\u00AD][ \t]*\n[ \t]*([а-яёa-z])',
+  );
+  static final RegExp _spaceBeforePunct = RegExp(r'[ \t]+([,.;:!?])');
+
   static String normalizeOcrText(String raw) {
     var text = raw
         .replaceAll('\r\n', '\n')
         .replaceAll('\r', '\n')
-        .replaceAll('\f', '\n');
+        .replaceAll('\f', '\n')
+        .replaceAll('\u00AD', '');
     if (text.startsWith('\uFEFF')) text = text.substring(1);
     text = text.replaceAll(
       RegExp(r'[\u0000-\u0008\u000B\u000C\u000E-\u001F]'),
       '',
     );
+    // Re-join words hyphenated across line breaks (common in scanned books and
+    // letters): «доку-\nменты» → «документы». Digits/uppercase not touched.
+    for (var i = 0; i < 3; i++) {
+      text = text.replaceAllMapped(_hyphenBreak, (m) => '${m[1]}${m[2]}');
+    }
+    // OCR inserts spaces before punctuation; remove them without touching
+    // decimal separators or ordinary word spacing.
+    text = text.replaceAllMapped(_spaceBeforePunct, (m) => m[1]!);
     final lines = text
         .split('\n')
         .map((line) => line.replaceAll(RegExp(r'[ \t]+$'), ''));
@@ -919,6 +933,12 @@ class OcrService {
     if (candidate.quality.score != current.quality.score) {
       return candidate.quality.score > current.quality.score;
     }
+    final cConf = candidate.confidence;
+    final curConf = current.confidence;
+    if (cConf != null && curConf != null && (cConf - curConf).abs() >= 3) {
+      return cConf > curConf;
+    }
+    if ((cConf != null) != (curConf != null)) return cConf != null;
     return _letterCount(candidate.text) > _letterCount(current.text);
   }
 

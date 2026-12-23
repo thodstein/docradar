@@ -36,7 +36,7 @@ class _ScanPage {
   ScanPageResult rendered;
 }
 
-enum _PageAction { rotateLeft, moveLeft, moveRight, crop, delete }
+enum _PageAction { rotateLeft, moveLeft, moveRight, crop, perspective, delete }
 
 /// Built-in offline multi-page scanner: capture pages with the camera or pick
 /// images/files/clipboard, apply one of the document filters, rotate, crop,
@@ -468,7 +468,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
       final x = await picker.pickImage(
         source: ImageSource.camera,
         imageQuality: 95,
-        maxWidth: 3000,
+        maxWidth: DocumentScannerService.maxCapturedDimension.toDouble(),
         preferredCameraDevice: CameraDevice.rear,
       );
       if (!mounted) {
@@ -497,7 +497,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
       final picker = ImagePicker();
       final picked = await picker.pickMultiImage(
         imageQuality: 95,
-        maxWidth: 3000,
+        maxWidth: DocumentScannerService.maxCapturedDimension.toDouble(),
         limit: 30,
       );
       if (picked.isEmpty) return;
@@ -737,8 +737,17 @@ class _ScannerScreenState extends State<ScannerScreen> {
     if (_working || index < 0 || index >= _pages.length) return;
     final page = _pages[index];
     final turns = (page.options.quarterTurns + (clockwise ? 1 : 3)) % 4;
-    final options = page.options.copyWith(quarterTurns: turns, clearCrop: true);
-    final hadCrop = page.options.crop != null;
+    final oldCrop = page.options.crop;
+    final oldQuad = page.options.perspective;
+    final options = page.options.copyWith(
+      quarterTurns: turns,
+      crop: oldCrop == null
+          ? null
+          : (clockwise ? oldCrop.rotatedCw() : oldCrop.rotatedCcw()),
+      perspective: oldQuad == null
+          ? null
+          : (clockwise ? oldQuad.rotatedCw() : oldQuad.rotatedCcw()),
+    );
     setState(() {
       _busy = true;
       _progressLabel = 'Поворот страницы';
@@ -757,8 +766,8 @@ class _ScannerScreenState extends State<ScannerScreen> {
           _undoIndex = null;
         });
         _say(
-          hadCrop
-              ? 'Страница повёрнута; кадрирование сброшено.'
+          oldCrop != null || oldQuad != null
+              ? 'Страница повёрнута; кадрирование и перспектива сохранены.'
               : 'Страница повёрнута.',
         );
       }
@@ -851,6 +860,98 @@ class _ScannerScreenState extends State<ScannerScreen> {
     } catch (e) {
       SafeLog.warn('Scanner crop apply failed: ${e.runtimeType}', name: 'scan');
       _say('Не удалось применить кадрирование.', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openPerspective(int index) async {
+    if (_working || index < 0 || index >= _pages.length) return;
+    final page = _pages[index];
+    final baseOptions = page.options.copyWith(
+      filter: ScanFilterMode.original,
+      autoCrop: false,
+      autoStraighten: false,
+      clearCrop: true,
+      clearPerspective: true,
+    );
+    setState(() {
+      _busy = true;
+      _progressLabel = 'Подготовка выравнивания перспективы';
+    });
+    ScanPageResult base;
+    try {
+      base = await _scanner.renderPage(
+        page.original.bytes,
+        options: baseOptions,
+      );
+    } catch (e) {
+      SafeLog.warn(
+        'Scanner perspective prepare failed: ${e.runtimeType}',
+        name: 'scan',
+      );
+      if (mounted) {
+        setState(() => _busy = false);
+        _say('Не удалось подготовить страницу к выравниванию.', error: true);
+      }
+      return;
+    }
+    ScanQuad? detected;
+    try {
+      detected = await _scanner.detectPerspective(base.bytes);
+    } catch (_) {
+      detected = null;
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    final quad = await showDialog<ScanQuad>(
+      context: context,
+      builder: (_) => _PerspectivePageDialog(
+        imageBytes: base.bytes,
+        imageWidth: base.width,
+        imageHeight: base.height,
+        initialQuad: page.options.perspective,
+        detectedQuad: detected,
+      ),
+    );
+    if (!mounted || quad == null || !_pages.contains(page)) return;
+    if (quad.isFull && page.options.perspective == null) {
+      _say('Перспектива не выбрана.');
+      return;
+    }
+    if (!quad.isFull && !quad.isValid) {
+      _say('Некорректные углы перспективы.', error: true);
+      return;
+    }
+    final clear = quad.isFull;
+    final newOptions = clear
+        ? page.options.copyWith(clearPerspective: true, clearCrop: true)
+        : page.options.copyWith(perspective: quad, clearCrop: true);
+    setState(() {
+      _busy = true;
+      _progressLabel = 'Применение перспективы';
+    });
+    try {
+      final rendered = await _scanner.renderPage(
+        page.original.bytes,
+        options: newOptions,
+      );
+      if (!mounted) return;
+      if (rendered.isValid) {
+        setState(() {
+          page.options = newOptions;
+          page.rendered = rendered;
+          _undoPage = null;
+          _undoIndex = null;
+        });
+        _say(clear ? 'Перспектива сброшена.' : 'Перспектива выровнена.');
+      }
+    } catch (e) {
+      SafeLog.warn(
+        'Scanner perspective apply failed: ${e.runtimeType}',
+        name: 'scan',
+      );
+      _say('Не удалось применить перспективу.', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1394,6 +1495,8 @@ class _ScannerScreenState extends State<ScannerScreen> {
                                           _move(i, 1);
                                         case _PageAction.crop:
                                           unawaited(_openCrop(i));
+                                        case _PageAction.perspective:
+                                          unawaited(_openPerspective(i));
                                         case _PageAction.delete:
                                           _remove(i);
                                       }
@@ -1687,6 +1790,14 @@ class _ScanPageCard extends StatelessWidget {
                         child: const _MenuRow(
                           icon: Icons.crop_rounded,
                           label: 'Кадрировать',
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: _PageAction.perspective,
+                        enabled: !busy,
+                        child: const _MenuRow(
+                          icon: Icons.crop_free_rounded,
+                          label: 'Выровнять перспективу',
                         ),
                       ),
                       PopupMenuItem(
@@ -2096,4 +2207,297 @@ class _CropOverlayPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CropOverlayPainter oldDelegate) =>
       oldDelegate.crop != crop;
+}
+
+/// Four-corner perspective correction dialog. Shows the oriented/rotated page
+/// (no filter applied) and prefills corners from automatic document detection
+/// or the previously applied quad. Dragging corners updates a live preview
+/// polygon with thirds guides; applying warps the page projectively.
+class _PerspectivePageDialog extends StatefulWidget {
+  const _PerspectivePageDialog({
+    required this.imageBytes,
+    required this.imageWidth,
+    required this.imageHeight,
+    this.initialQuad,
+    this.detectedQuad,
+  });
+
+  final Uint8List imageBytes;
+  final int imageWidth;
+  final int imageHeight;
+  final ScanQuad? initialQuad;
+  final ScanQuad? detectedQuad;
+
+  @override
+  State<_PerspectivePageDialog> createState() => _PerspectivePageDialogState();
+}
+
+class _PerspectivePageDialogState extends State<_PerspectivePageDialog> {
+  static const _hitRadiusPx = 34.0;
+  late List<Offset> _points;
+  int? _dragIndex;
+  Size _boxSize = Size.zero;
+  String? _error;
+
+  static List<Offset> _fromQuad(ScanQuad? quad) => quad == null
+      ? const [Offset(0, 0), Offset(1, 0), Offset(1, 1), Offset(0, 1)]
+      : [for (final p in quad.points) Offset(p.x, p.y)];
+
+  @override
+  void initState() {
+    super.initState();
+    final base = widget.initialQuad ?? widget.detectedQuad;
+    _points = _fromQuad(base);
+  }
+
+  int? _cornerAt(Offset local) {
+    if (_boxSize.width <= 0 || _boxSize.height <= 0) return null;
+    int? best;
+    var bestDist = double.infinity;
+    for (var i = 0; i < _points.length; i++) {
+      final pos = Offset(
+        _points[i].dx * _boxSize.width,
+        _points[i].dy * _boxSize.height,
+      );
+      final d = (pos - local).distance;
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    }
+    return bestDist <= _hitRadiusPx ? best : null;
+  }
+
+  void _onPanStart(DragStartDetails details) {
+    _dragIndex = _cornerAt(details.localPosition);
+  }
+
+  void _onPanUpdate(DragUpdateDetails details) {
+    final i = _dragIndex;
+    if (i == null || _boxSize.width <= 0 || _boxSize.height <= 0) return;
+    final dx = details.delta.dx / _boxSize.width;
+    final dy = details.delta.dy / _boxSize.height;
+    setState(() {
+      final next = List<Offset>.of(_points);
+      next[i] = Offset(
+        (_points[i].dx + dx).clamp(0.0, 1.0),
+        (_points[i].dy + dy).clamp(0.0, 1.0),
+      );
+      _points = next;
+      _error = null;
+    });
+  }
+
+  void _onPanEnd(DragEndDetails details) {
+    _dragIndex = null;
+  }
+
+  void _apply() {
+    final quad = ScanQuad(
+      topLeft: ScanPoint(_points[0].dx, _points[0].dy),
+      topRight: ScanPoint(_points[1].dx, _points[1].dy),
+      bottomRight: ScanPoint(_points[2].dx, _points[2].dy),
+      bottomLeft: ScanPoint(_points[3].dx, _points[3].dy),
+    ).clamped();
+    if (!quad.isFull && !quad.isValid) {
+      setState(
+        () => _error = 'Углы должны идти по часовой стрелке: верх-лево → верх-право → низ-право → низ-лево.',
+      );
+      return;
+    }
+    Navigator.of(context).pop(quad);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final media = MediaQuery.sizeOf(context);
+    final w = math.min(640.0, math.max(240.0, media.width - 32));
+    final h = math.min(780.0, math.max(340.0, media.height - 64));
+    final hasAuto = widget.detectedQuad != null;
+    return Dialog(
+      insetPadding: const EdgeInsets.all(12),
+      child: SizedBox(
+        width: w,
+        height: h,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Выравнивание перспективы',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Закрыть',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              Text(
+                hasAuto
+                    ? 'Углы листа определены автоматически. Перетащите маркеры к четырём углам документа и нажмите «Применить».'
+                    : 'Перетащите четыре маркера к углам листа на фото. Прямоугольная рамка станет ровной страницей.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    _error!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final aspect =
+                        widget.imageWidth > 0 && widget.imageHeight > 0
+                        ? widget.imageWidth / widget.imageHeight
+                        : 1.0;
+                    var dw = constraints.maxWidth;
+                    var dh = dw / aspect;
+                    if (dh > constraints.maxHeight) {
+                      dh = constraints.maxHeight;
+                      dw = dh * aspect;
+                    }
+                    _boxSize = Size(dw, dh);
+                    return Center(
+                      child: Semantics(
+                        label: 'Область выравнивания перспективы',
+                        hint: 'Перетаскивайте четыре угловых маркера к границам документа',
+                        child: SizedBox(
+                          width: dw,
+                          height: dh,
+                          child: GestureDetector(
+                            key: const ValueKey('perspective-canvas'),
+                            behavior: HitTestBehavior.opaque,
+                            onPanStart: _onPanStart,
+                            onPanUpdate: _onPanUpdate,
+                            onPanEnd: _onPanEnd,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  Image.memory(
+                                    widget.imageBytes,
+                                    fit: BoxFit.fill,
+                                    gaplessPlayback: true,
+                                  ),
+                                  CustomPaint(
+                                    painter: _PerspectiveOverlayPainter(
+                                      points: _points,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                children: [
+                  if (hasAuto)
+                    TextButton(
+                      onPressed: () => setState(
+                        () => _points = _fromQuad(widget.detectedQuad),
+                      ),
+                      child: const Text('По автоопределению'),
+                    ),
+                  TextButton(
+                    onPressed: () => setState(() => _points = _fromQuad(null)),
+                    child: const Text('Сбросить'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Отмена'),
+                  ),
+                  FilledButton(
+                    onPressed: _apply,
+                    child: const Text('Применить'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PerspectiveOverlayPainter extends CustomPainter {
+  _PerspectiveOverlayPainter({required this.points});
+  final List<Offset> points;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pts = [
+      for (final p in points) Offset(p.dx * size.width, p.dy * size.height),
+    ];
+    final polygon = Path()..addPolygon(pts, true);
+    final overlay = Path()
+      ..addRect(Offset.zero & size)
+      ..addPath(polygon, Offset.zero)
+      ..fillType = PathFillType.evenOdd;
+    canvas.drawPath(overlay, Paint()..color = Colors.black54);
+    final border = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5;
+    canvas.drawPath(polygon, border);
+    final grid = Paint()
+      ..color = Colors.white54
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    for (var i = 1; i < 3; i++) {
+      final t = i / 3;
+      final top = Offset.lerp(pts[0], pts[1], t)!;
+      final bottom = Offset.lerp(pts[3], pts[2], t)!;
+      canvas.drawLine(top, bottom, grid);
+      final left = Offset.lerp(pts[0], pts[3], t)!;
+      final right = Offset.lerp(pts[1], pts[2], t)!;
+      canvas.drawLine(left, right, grid);
+    }
+    final handleFill = Paint()..color = Colors.white;
+    final handleBorder = Paint()
+      ..color = Colors.black87
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    for (final p in pts) {
+      canvas.drawCircle(p, 9, handleFill);
+      canvas.drawCircle(p, 9, handleBorder);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PerspectiveOverlayPainter oldDelegate) {
+    if (oldDelegate.points.length != points.length) return true;
+    for (var i = 0; i < points.length; i++) {
+      if ((oldDelegate.points[i] - points[i]).distanceSquared > 1e-8) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
