@@ -73,7 +73,9 @@ class _WebClientHomeState extends State<WebClientHome> {
   bool _inboxOnly = false;
   int _idleMinutes = 10;
   int _idleMinutesChoice = 10;
+  bool _idleChoiceTouched = false;
   DateTime _lastActivity = DateTime.now();
+  int _sessionEpoch = 0;
   Timer? _idleTimer;
   bool _busy = false;
   String? _error;
@@ -97,6 +99,9 @@ class _WebClientHomeState extends State<WebClientHome> {
       final token = _token;
       if (token != null) WebDom.sendLogoutBeacon(token);
       _wipeKeys();
+      _pin.clear();
+      _password.clear();
+      WebDom.scrubTextInputs();
     });
     _disposeDrop = WebDom.installFileDrop(
       (name, mime, bytes) async {
@@ -125,6 +130,8 @@ class _WebClientHomeState extends State<WebClientHome> {
     _disposeDrop?.call();
     _revokeAllPreviews();
     _wipeKeys();
+    _pin.clear();
+    _password.clear();
     _pin.dispose();
     _password.dispose();
     _search.dispose();
@@ -160,26 +167,59 @@ class _WebClientHomeState extends State<WebClientHome> {
   }
 
   Future<void> _lock({String? message}) async {
+    _sessionEpoch++;
     final token = _token;
     _revokeAllPreviews();
     _wipeKeys();
-    await _api.logout(token);
+    // Drop focus so Flutter Web removes/clears its hidden editing <input>
+    // elements that could otherwise retain the typed PIN/password in DOM RAM.
+    FocusManager.instance.primaryFocus?.unfocus();
+    _pin.clear();
+    _password.clear();
+    WebDom.scrubTextInputs();
+    // Hide decrypted UI material immediately; network logout is best-effort
+    // and must never keep the unlocked screen visible while timing out.
+    if (mounted) {
+      setState(() {
+        _meta = null;
+        _documents = const [];
+        _folders = const [];
+        _stats = const {};
+        _searchResults = const [];
+        _query = '';
+        _detail = null;
+        _detailLoading = false;
+        _selectedFolderId = null;
+        _inboxOnly = false;
+        _idleMinutes = 10;
+        _idleMinutesChoice = 10;
+        _idleChoiceTouched = false;
+        _busy = false;
+        _searching = false;
+        _error = null;
+        _info = message;
+        _previewUrls = {};
+        _loadingPreviews.clear();
+        _search.clear();
+        _password.clear();
+        _pin.clear();
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        WebDom.scrubTextInputs();
+      });
+    }
+    if (token != null && token.isNotEmpty) {
+      unawaited(_api.logout(token));
+    }
+  }
+
+  Future<void> _handleApiError(WebApiException e, {String? fallback}) async {
     if (!mounted) return;
-    setState(() {
-      _meta = null;
-      _documents = const [];
-      _folders = const [];
-      _stats = const {};
-      _searchResults = const [];
-      _query = '';
-      _detail = null;
-      _selectedFolderId = null;
-      _inboxOnly = false;
-      _error = null;
-      _info = message;
-      _search.clear();
-      _password.clear();
-    });
+    if (e.status == 401) {
+      await _lock(message: 'Сессия истекла. Войдите заново.');
+    } else {
+      setState(() => _error = fallback ?? e.message);
+    }
   }
 
   Future<void> _login() async {
@@ -200,28 +240,67 @@ class _WebClientHomeState extends State<WebClientHome> {
       _info = null;
     });
     Uint8List? dek;
+    final epoch = ++_sessionEpoch;
     try {
       final meta = await _api.prepare(pin);
+      if (!mounted || epoch != _sessionEpoch) return;
       // Argon2id derivation and DEK unwrapping stay entirely in browser RAM.
       dek = await WebApiClient.unlockDek(masterPassword: password, meta: meta);
+      if (!mounted || epoch != _sessionEpoch) {
+        dek.fillRange(0, dek.length, 0);
+        return;
+      }
       final token = await _api.login(pin);
+      if (!mounted || epoch != _sessionEpoch) {
+        dek.fillRange(0, dek.length, 0);
+        return;
+      }
       final webKey = _cryptoWebKey(dek);
+      final serverIdle = meta.idleTimeoutMinutes;
+      final allowedIdle = [
+        for (final v in const [3, 5, 10, 30])
+          if (v <= serverIdle) v,
+      ];
+      final fallbackIdle = allowedIdle.isEmpty ? serverIdle : allowedIdle.last;
+      if (!_idleChoiceTouched || !allowedIdle.contains(_idleMinutesChoice)) {
+        _idleMinutesChoice = fallbackIdle;
+      }
+      FocusManager.instance.primaryFocus?.unfocus();
+      _password.clear();
+      _pin.clear();
+      WebDom.scrubTextInputs();
       setState(() {
         _meta = meta;
         _dek = dek;
         _webKey = webKey;
         _token = token;
-        // Honour the user's explicit tab auto-lock choice (3/5/10/30 min).
+        // Honour the user's explicit tab choice, else the PC web setting.
         _idleMinutes = _idleMinutesChoice;
         _lastActivity = DateTime.now();
         _password.clear();
+        _pin.clear();
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        WebDom.scrubTextInputs();
       });
       await _loadBootstrap();
     } on WebApiException catch (e) {
-      if (dek != null) dek.fillRange(0, dek.length, 0);
+      if (dek != null && !identical(dek, _dek)) {
+        dek.fillRange(0, dek.length, 0);
+      }
+      if (_token != null) {
+        await _lock(message: e.message);
+        return;
+      }
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
-      if (dek != null) dek.fillRange(0, dek.length, 0);
+      if (dek != null && !identical(dek, _dek)) {
+        dek.fillRange(0, dek.length, 0);
+      }
+      if (_token != null) {
+        await _lock(message: 'Не удалось загрузить хранилище. Войдите заново.');
+        return;
+      }
       if (mounted) {
         setState(() => _error = 'Не удалось войти. Проверьте PIN и пароль.');
       }
@@ -232,13 +311,24 @@ class _WebClientHomeState extends State<WebClientHome> {
 
   Uint8List _cryptoWebKey(Uint8List dek) => WebCrypto.webApiKeyFromDek(dek);
 
+  List<int> get _allowedIdleChoices {
+    final serverMax = _meta?.idleTimeoutMinutes ?? 10;
+    final out = <int>[
+      for (final v in const [3, 5, 10, 30])
+        if (v <= serverMax) v,
+    ];
+    if (out.isEmpty) out.add(serverMax);
+    return out;
+  }
+
   Future<void> _loadBootstrap() async {
     final webKey = _webKey;
     final token = _token;
     if (webKey == null || token == null) return;
+    final epoch = _sessionEpoch;
     try {
       final data = await _api.getEncrypted('/api/v1/vault', webKey, token);
-      if (!mounted) return;
+      if (!mounted || epoch != _sessionEpoch) return;
       final map = (data as Map).cast<String, dynamic>();
       setState(() {
         _documents = [
@@ -259,6 +349,9 @@ class _WebClientHomeState extends State<WebClientHome> {
       } else {
         setState(() => _error = e.message);
       }
+    } catch (_) {
+      if (!mounted) return;
+      await _lock(message: 'Не удалось загрузить данные. Войдите заново.');
     }
   }
 
@@ -278,6 +371,7 @@ class _WebClientHomeState extends State<WebClientHome> {
     final webKey = _webKey;
     final token = _token;
     if (webKey == null || token == null) return;
+    final epoch = _sessionEpoch;
     try {
       final data = await _api.getEncrypted(
         '/api/v1/search',
@@ -285,7 +379,7 @@ class _WebClientHomeState extends State<WebClientHome> {
         token,
         query: {'q': query},
       );
-      if (!mounted) return;
+      if (!mounted || epoch != _sessionEpoch) return;
       setState(() {
         _searchResults = [
           for (final raw in ((data as Map)['items'] as List? ?? const []))
@@ -293,7 +387,7 @@ class _WebClientHomeState extends State<WebClientHome> {
         ];
       });
     } on WebApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      await _handleApiError(e);
     } finally {
       if (mounted) setState(() => _searching = false);
     }
@@ -333,6 +427,7 @@ class _WebClientHomeState extends State<WebClientHome> {
     final webKey = _webKey;
     final token = _token;
     if (webKey == null || token == null) return;
+    final epoch = _sessionEpoch;
     _revokeAllPreviews();
     setState(() {
       _detailLoading = true;
@@ -347,7 +442,7 @@ class _WebClientHomeState extends State<WebClientHome> {
         webKey,
         token,
       );
-      if (!mounted) return;
+      if (!mounted || epoch != _sessionEpoch) return;
       setState(() => _detail = (data as Map).cast<String, dynamic>());
     } on WebApiException catch (e) {
       if (!mounted) return;
@@ -369,9 +464,10 @@ class _WebClientHomeState extends State<WebClientHome> {
     final blobUuid = (att['blob_uuid'] ?? '').toString();
     final pages = ((att['page_count'] as num?)?.toInt() ?? 1).clamp(1, 40);
     if (_loadingPreviews.contains(id)) return;
+    final epoch = _sessionEpoch;
     setState(() => _loadingPreviews.add(id));
+    final urls = <String>[];
     try {
-      final urls = <String>[];
       for (var page = 0; page < pages; page++) {
         final bytes = await _api.pagePreview(
           blobUuid: blobUuid,
@@ -379,10 +475,18 @@ class _WebClientHomeState extends State<WebClientHome> {
           webKey: webKey,
           token: token,
         );
+        if (epoch != _sessionEpoch) {
+          bytes.fillRange(0, bytes.length, 0);
+          for (final u in urls) {
+            WebDom.revokeUrl(u);
+          }
+          return;
+        }
         // The embedded server always renders encrypted previews as WebP.
         urls.add(WebDom.createBlobUrl(bytes, 'image/webp'));
+        bytes.fillRange(0, bytes.length, 0);
       }
-      if (!mounted) {
+      if (!mounted || epoch != _sessionEpoch) {
         for (final u in urls) {
           WebDom.revokeUrl(u);
         }
@@ -392,8 +496,22 @@ class _WebClientHomeState extends State<WebClientHome> {
       for (final u in old) {
         WebDom.revokeUrl(u);
       }
-      setState(() => _previewUrls = {..._previewUrls, id: urls});
-    } catch (e) {
+      setState(
+        () => _previewUrls = {..._previewUrls, id: List<String>.of(urls)},
+      );
+      urls.clear();
+    } on WebApiException catch (e) {
+      for (final u in urls) {
+        WebDom.revokeUrl(u);
+      }
+      await _handleApiError(
+        e,
+        fallback: 'Не удалось расшифровать страницы в браузере.',
+      );
+    } catch (_) {
+      for (final u in urls) {
+        WebDom.revokeUrl(u);
+      }
       if (mounted) {
         setState(() => _error = 'Не удалось расшифровать страницы в браузере.');
       }
@@ -406,16 +524,26 @@ class _WebClientHomeState extends State<WebClientHome> {
     final dek = _dek;
     final token = _token;
     if (dek == null || token == null) return;
+    final epoch = _sessionEpoch;
     try {
       final bytes = await _api.originalDecrypted(
         blobUuid: (att['blob_uuid'] ?? '').toString(),
         dek: dek,
         token: token,
       );
+      if (epoch != _sessionEpoch) {
+        bytes.fillRange(0, bytes.length, 0);
+        return;
+      }
       final name = (att['filename'] ?? 'document.bin').toString();
       final mime = (att['mime_type'] ?? 'application/octet-stream').toString();
       WebDom.downloadBytes(name, bytes, mime);
       bytes.fillRange(0, bytes.length, 0);
+    } on WebApiException catch (e) {
+      await _handleApiError(
+        e,
+        fallback: 'Не удалось расшифровать файл в браузере.',
+      );
     } catch (_) {
       if (mounted) {
         setState(() => _error = 'Не удалось расшифровать файл в браузере.');
@@ -431,6 +559,7 @@ class _WebClientHomeState extends State<WebClientHome> {
       _busy = true;
       _error = null;
     });
+    final epoch = _sessionEpoch;
     try {
       final file = await _api.exportBundle(
         documentIds: ids,
@@ -438,6 +567,10 @@ class _WebClientHomeState extends State<WebClientHome> {
         webKey: webKey,
         token: token,
       );
+      if (!mounted || epoch != _sessionEpoch) {
+        file.bytes.fillRange(0, file.bytes.length, 0);
+        return;
+      }
       final now = DateTime.now();
       String two(int n) => n.toString().padLeft(2, '0');
       final stamp =
@@ -447,15 +580,10 @@ class _WebClientHomeState extends State<WebClientHome> {
         file.bytes,
         file.mimeType,
       );
+      file.bytes.fillRange(0, file.bytes.length, 0);
       if (mounted) setState(() => _info = 'Пакет сформирован и скачан.');
     } on WebApiException catch (e) {
-      if (mounted) {
-        setState(
-          () => _error = e.status == 401
-              ? 'Сессия истекла. Войдите заново.'
-              : e.message,
-        );
-      }
+      await _handleApiError(e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -467,15 +595,19 @@ class _WebClientHomeState extends State<WebClientHome> {
       if (picked.isEmpty) return;
       for (final f in picked) {
         final bytes = await f.readAsBytes();
-        final ext = (f.extension ?? '').toLowerCase();
-        final mime = ext == 'pdf'
-            ? 'application/pdf'
-            : ext == 'png'
-            ? 'image/png'
-            : (ext == 'jpg' || ext == 'jpeg')
-            ? 'image/jpeg'
-            : 'application/octet-stream';
-        await _uploadFile(f.name, mime, bytes);
+        try {
+          final ext = (f.extension ?? '').toLowerCase();
+          final mime = ext == 'pdf'
+              ? 'application/pdf'
+              : ext == 'png'
+              ? 'image/png'
+              : (ext == 'jpg' || ext == 'jpeg')
+              ? 'image/jpeg'
+              : 'application/octet-stream';
+          await _uploadFile(f.name, mime, bytes);
+        } finally {
+          bytes.fillRange(0, bytes.length, 0);
+        }
       }
     } catch (_) {
       if (mounted) setState(() => _error = 'Не удалось выбрать файл.');
@@ -486,12 +618,16 @@ class _WebClientHomeState extends State<WebClientHome> {
     final dek = _dek;
     final webKey = _webKey;
     final token = _token;
-    if (dek == null || webKey == null || token == null) return;
+    if (dek == null || webKey == null || token == null) {
+      bytes.fillRange(0, bytes.length, 0);
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
       _info = 'Шифрование и загрузка: $name…';
     });
+    final epoch = _sessionEpoch;
     try {
       // The file is encrypted in browser RAM before it leaves the computer.
       await _api.uploadEncrypted(
@@ -503,20 +639,17 @@ class _WebClientHomeState extends State<WebClientHome> {
         webKey: webKey,
         token: token,
       );
-      bytes.fillRange(0, bytes.length, 0);
+      if (!mounted || epoch != _sessionEpoch) return;
       await _loadBootstrap();
-      if (mounted) setState(() => _info = 'Файл зашифрован и добавлен: $name');
-    } on WebApiException catch (e) {
-      if (mounted) {
-        setState(
-          () => _error = e.status == 401
-              ? 'Сессия истекла. Войдите заново.'
-              : e.message,
-        );
+      if (mounted && epoch == _sessionEpoch) {
+        setState(() => _info = 'Файл зашифрован и добавлен: $name');
       }
+    } on WebApiException catch (e) {
+      await _handleApiError(e);
     } catch (_) {
       if (mounted) setState(() => _error = 'Не удалось загрузить файл.');
     } finally {
+      bytes.fillRange(0, bytes.length, 0);
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -655,17 +788,27 @@ class _WebClientHomeState extends State<WebClientHome> {
                       labelText: 'Автоблокировка вкладки',
                       border: OutlineInputBorder(),
                     ),
-                    items: const [
-                      DropdownMenuItem(value: 3, child: Text('3 минуты')),
-                      DropdownMenuItem(value: 5, child: Text('5 минут')),
-                      DropdownMenuItem(value: 10, child: Text('10 минут')),
-                      DropdownMenuItem(value: 30, child: Text('30 минут')),
+                    items: [
+                      for (final v in _allowedIdleChoices)
+                        DropdownMenuItem(
+                          value: v,
+                          child: Text(switch (v) {
+                            3 => '3 минуты',
+                            5 => '5 минут',
+                            10 => '10 минут',
+                            30 => '30 минут',
+                            _ => '$v мин.',
+                          }),
+                        ),
                     ],
                     onChanged: _busy
                         ? null
                         : (v) {
                             if (v != null) {
-                              setState(() => _idleMinutesChoice = v);
+                              setState(() {
+                                _idleMinutesChoice = v;
+                                _idleChoiceTouched = true;
+                              });
                             }
                           },
                   ),
@@ -1015,7 +1158,9 @@ class _WebClientHomeState extends State<WebClientHome> {
                           if ((d['folder_name'] ?? '').toString().isNotEmpty)
                             '📁 ${d['folder_name']}',
                           'срок ${_docDate(d['due_date'])}',
-                          if (d['days_left'] is num)
+                          if (d['due_date'] != null &&
+                              d['days_left'] is num &&
+                              (d['days_left'] as num) < 900000)
                             (d['days_left'] as num) < 0
                                 ? 'просрочено на ${-(d['days_left'] as num)} дн.'
                                 : 'осталось ${d['days_left']} дн.',

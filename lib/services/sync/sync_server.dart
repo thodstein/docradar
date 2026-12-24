@@ -69,6 +69,10 @@ class SyncServerException implements Exception {
   String toString() => message;
 }
 
+class _SyncBodyTooLarge implements Exception {
+  const _SyncBodyTooLarge();
+}
+
 /// LAN sync host (runs on the desktop). Serves the HLC-ordered changelog,
 /// accepts merged changes from paired devices, exchanges E2E-encrypted blobs
 /// (the DRB1 files are already encrypted with vault subkeys) and performs the
@@ -104,6 +108,8 @@ class SyncServer {
   HttpServer? _server;
   Timer? _broadcastTimer;
   PairingSession? _pairing;
+  int _pairFailures = 0;
+  DateTime? _pairLockedUntil;
   SyncTlsIdentity? _tls;
   final Set<WebSocketChannel> _sockets = {};
   late final Handler _wsConnectionHandler = sws.webSocketHandler((
@@ -145,7 +151,9 @@ class SyncServer {
     if (_server != null) return;
     try {
       final identity = await ensureTlsIdentity();
-      final handler = Pipeline().addMiddleware(_cors()).addHandler(_handle);
+      // Native paired clients do not need permissive cross-origin headers;
+      // omitting CORS prevents random web pages from reading LAN metadata.
+      final handler = _handle;
       _server = await shelf_io.serve(
         handler,
         InternetAddress.anyIPv4,
@@ -200,32 +208,28 @@ class SyncServer {
     }
   }
 
-  Middleware _cors() =>
-      (inner) => (request) async {
-        if (request.method == 'OPTIONS') {
-          return Response.ok('', headers: _corsHeaders);
-        }
-        final response = await inner(request);
-        return response.change(headers: _corsHeaders);
-      };
-
-  static const _corsHeaders = {
-    'access-control-allow-origin': '*',
-    'access-control-allow-methods': 'GET, POST, PUT, OPTIONS',
-    'access-control-allow-headers': 'content-type, x-docradar-device, x-docradar-ts, x-docradar-sig, range, content-range, x-content-sha256',
-    'access-control-expose-headers':
-        'x-content-sha256, content-range, accept-ranges, content-length',
-  };
-
   Response _json(Object body, {int status = 200}) => Response(
     status,
     body: jsonEncode(body),
     headers: {'content-type': 'application/json; charset=utf-8'},
   );
 
-  static Future<Uint8List> _readBody(Request request) async {
+  static const int maxSyncBodyBytes = 32 * 1024 * 1024;
+  static const int maxPairBodyBytes = 32 * 1024;
+
+  static Future<Uint8List> _readBody(
+    Request request, {
+    int maxBytes = maxSyncBodyBytes,
+  }) async {
+    final declared = int.tryParse(request.headers['content-length'] ?? '');
+    if (declared != null && declared > maxBytes) {
+      throw const _SyncBodyTooLarge();
+    }
     final builder = BytesBuilder(copy: false);
     await for (final chunk in request.read()) {
+      if (builder.length + chunk.length > maxBytes) {
+        throw const _SyncBodyTooLarge();
+      }
       builder.add(chunk);
     }
     return builder.takeBytes();
@@ -244,12 +248,17 @@ class SyncServer {
         return _json(await buildHandshake());
       }
       if (method == 'POST' && path == '/api/v1/pair/complete') {
-        return await _pairComplete(await _readBody(request));
+        return await _pairComplete(
+          await _readBody(request, maxBytes: maxPairBodyBytes),
+        );
       }
 
+      final int maxBody = method == 'PUT' && path.startsWith('/api/v1/blobs/')
+          ? 8 * 1024 * 1024
+          : maxSyncBodyBytes;
       final Uint8List body = method == 'GET' || method == 'HEAD'
           ? Uint8List(0)
-          : await _readBody(request);
+          : await _readBody(request, maxBytes: maxBody);
       final auth = await _authenticate(
         request,
         method: method,
@@ -299,6 +308,8 @@ class SyncServer {
         }
       }
       return _json({'error': 'not_found'}, status: 404);
+    } on _SyncBodyTooLarge {
+      return _json({'error': 'payload_too_large'}, status: 413);
     } catch (e, st) {
       SafeLog.error(
         'Sync server request failed',
@@ -346,6 +357,14 @@ class SyncServer {
     final mac = await detectLocalMac(host: host);
     final actual = _server?.port ?? port;
     final identity = await ensureTlsIdentity();
+    final tokenBytes = Uint8List(32);
+    final rng = Random.secure();
+    for (var i = 0; i < tokenBytes.length; i++) {
+      tokenBytes[i] = rng.nextInt(256);
+    }
+    final token = tokenBytes
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
     final uri = Uri(
       scheme: 'docradar',
       host: 'pair',
@@ -357,17 +376,10 @@ class SyncServer {
         'v': vaultId,
         'n': deviceName,
         'f': identity.fingerprintSha256,
+        't': token,
         if (mac.isNotEmpty) 'm': mac,
       },
     ).toString();
-    final tokenBytes = Uint8List(32);
-    final rng = Random.secure();
-    for (var i = 0; i < tokenBytes.length; i++) {
-      tokenBytes[i] = rng.nextInt(256);
-    }
-    final token = tokenBytes
-        .map((b) => b.toRadixString(16).padLeft(2, '0'))
-        .join();
     final fingerprint = identity.fingerprintSha256;
     final payloadJson = jsonEncode({
       'v': 1,
@@ -381,6 +393,8 @@ class SyncServer {
       'n': deviceName,
       if (mac.isNotEmpty) 'mac': mac,
     });
+    _pairFailures = 0;
+    _pairLockedUntil = null;
     final session = PairingSession(
       code: code,
       seed: kp.seed,
@@ -497,6 +511,14 @@ class SyncServer {
   }
 
   Future<Response> _pairComplete(Uint8List bodyBytes) async {
+    final nowLock = DateTime.now();
+    final lockedUntil = _pairLockedUntil;
+    if (lockedUntil != null && nowLock.isBefore(lockedUntil)) {
+      return _json({
+        'error': 'too_many_attempts',
+        'message': 'Слишком много неверных попыток. Создайте новый QR-код.',
+      }, status: 429);
+    }
     final session = _pairing;
     if (session == null || session.isExpired) {
       return _json({
@@ -517,11 +539,20 @@ class SyncServer {
         code.isNotEmpty && SyncAuth.constantTimeEquals(code, session.code);
     final tokenOk =
         token.isNotEmpty && SyncAuth.constantTimeEquals(token, session.token);
-    if (!codeOk && !tokenOk) {
+    // Current QR codes carry both the 6-digit code and a 256-bit one-time
+    // token; requiring both closes 6-digit brute force. Legacy QRs without a
+    // token (empty) still require the code.
+    final matched = session.token.isNotEmpty ? (codeOk && tokenOk) : codeOk;
+    if (!matched) {
+      _pairFailures++;
+      if (_pairFailures >= 5) {
+        _pairLockedUntil = nowLock.add(const Duration(seconds: 60));
+        _pairing = null;
+      }
       return _json({
-        'error': 'wrong_code',
+        'error': _pairFailures >= 5 ? 'too_many_attempts' : 'wrong_code',
         'message': 'Неверный код сопряжения.',
-      }, status: 403);
+      }, status: _pairFailures >= 5 ? 429 : 403);
     }
     try {
       final clientPub = body['client_pub'].toString();
@@ -567,6 +598,8 @@ class SyncServer {
             ),
           );
       _pairing = null;
+      _pairFailures = 0;
+      _pairLockedUntil = null;
       final paired = await (repo.db.select(
         repo.db.pairedDevices,
       )..where((t) => t.deviceId.equals(deviceId))).getSingle();

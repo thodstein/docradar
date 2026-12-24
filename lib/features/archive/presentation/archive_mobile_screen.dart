@@ -96,11 +96,14 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
   }
 
   String? _effectiveWorkspace(AppController controller) {
-    if (_workspaceId != null) return _workspaceId;
+    if (_workspaceId != null &&
+        controller.visibleWorkspaces.any((w) => w.id == _workspaceId)) {
+      return _workspaceId;
+    }
     for (final f in controller.archiveFolders) {
       if (f.id == _folderId) return f.workspaceId;
     }
-    return controller.workspaces.firstOrNull?.id;
+    return controller.visibleWorkspaces.firstOrNull?.id;
   }
 
   List<DocumentView> _docs(AppController controller) {
@@ -231,13 +234,13 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
                   ),
                 ],
               ),
-              if (controller.workspaces.length > 1) ...[
+              if (controller.visibleWorkspaces.length > 1) ...[
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 6,
                   runSpacing: 4,
                   children: [
-                    for (final w in controller.workspaces)
+                    for (final w in controller.visibleWorkspaces)
                       ChoiceChip(
                         label: Text(w.name),
                         selected: effectiveWorkspace == w.id,

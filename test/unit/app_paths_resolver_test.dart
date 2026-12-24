@@ -107,6 +107,19 @@ void main() {
       expect(await reopened.read('token'), 'super-secret-value');
       await reopened.delete('token');
       expect(await reopened.read('token'), isNull);
+      // Concurrent writes are serialized and never rotate the key file.
+      final fresh = PortableSecureKeyStore(
+        file: File(p.join(dir.path, 'secrets2.enc')),
+        keyFile: File(p.join(dir.path, '.secrets2.key')),
+      );
+      await Future.wait([
+        fresh.write('a', 'one'),
+        fresh.write('b', 'two'),
+        fresh.write('c', 'three'),
+      ]);
+      expect(await fresh.read('a'), 'one');
+      expect(await fresh.read('b'), 'two');
+      expect(await fresh.read('c'), 'three');
     });
 
     test('CliArgs parses flags and key=value pairs', () {

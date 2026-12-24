@@ -1379,14 +1379,8 @@ class VaultRepository extends ChangeNotifier {
     bufferDays: decodeBufferDays(v.doc.bufferDaysJson),
     statusOverride: v.doc.statusOverride,
     recurrenceRule: v.doc.recurrenceRule,
-    estimatedCost: v.doc.estimatedCost ?? v.doc.costAmount,
-    currency:
-        (v.doc.currency.trim().isEmpty
-                ? (v.doc.costCurrency.trim().isEmpty
-                      ? 'RUB'
-                      : v.doc.costCurrency)
-                : v.doc.currency)
-            .toUpperCase(),
+    estimatedCost: v.effectiveCost,
+    currency: v.effectiveCurrency,
     physicalLocation: v.doc.physicalLocation ?? '',
     custodyStatus: v.doc.custodyStatus,
     custodyHolder: v.doc.custodyHolder ?? '',
@@ -2460,13 +2454,25 @@ class VaultRepository extends ChangeNotifier {
     String? parentAttachmentId,
     String? actionItemId,
     int pageCount = 1,
+    bool skipDuplicateCheck = false,
   }) async {
     await _requireEditableDocument(docId, 'добавление вложений');
     final name = (filename ?? source.uri.pathSegments.last).trim();
     final sha = await hashFile(source);
-    final existing = await (db.select(
-      db.attachments,
-    )..where((t) => t.sha256Hash.equals(sha) & t.isDeleted.equals(0))).get();
+    final existingRaw = skipDuplicateCheck
+        ? const <Attachment>[]
+        : await (db.select(
+                db.attachments,
+              )..where((t) => t.sha256Hash.equals(sha) & t.isDeleted.equals(0)))
+              .get();
+    // Attachments on cards in the Trash must not block re-importing a file.
+    final existing = <Attachment>[];
+    for (final a in existingRaw) {
+      final doc = await (db.select(
+        db.documents,
+      )..where((t) => t.id.equals(a.documentId))).getSingleOrNull();
+      if (doc != null && doc.isDeleted == 0) existing.add(a);
+    }
     // The same signature bytes may legitimately be attached to another
     // document/parent; only a duplicate inside the same document is skipped.
     final duplicateMatches = role == 'signature'
@@ -2505,15 +2511,24 @@ class VaultRepository extends ChangeNotifier {
       thumbNonceB64 = reusable.first.thumbNonceB64;
       await blobs.deleteBlob(stored.blobUuid);
     }
+    final finalMime = mimeType ?? guessMimeType(name);
+    var resolvedPageCount = pageCount;
+    Uint8List? sourceBytes;
+    if (finalMime == 'application/pdf' || name.toLowerCase().endsWith('.pdf')) {
+      try {
+        sourceBytes = await source.readAsBytes();
+        final pages = await PdfRenderService.pdfPageCount(sourceBytes);
+        if (pages > 0) resolvedPageCount = pages;
+      } catch (_) {}
+    }
     if ((thumbBlobUuid ?? '').isEmpty) {
       try {
-        final finalMime = mimeType ?? guessMimeType(name);
         Uint8List? thumb;
         // Prefer compact WebP (spec: <= 30 KB); fall back to the legacy JPEG
         // pipeline when the format is not decodable or pdfium is unavailable.
         try {
           thumb = await ThumbnailGenerator.generateWebP(
-            await source.readAsBytes(),
+            sourceBytes ?? await source.readAsBytes(),
             mimeType: finalMime,
             filename: name,
           );
@@ -2542,9 +2557,9 @@ class VaultRepository extends ChangeNotifier {
             role: d.Value(role),
             parentAttachmentId: d.Value(parentAttachmentId),
             originalFilename: name.isEmpty ? 'file.bin' : name,
-            mimeType: mimeType ?? guessMimeType(name),
+            mimeType: finalMime,
             sizeBytes: size,
-            pageCount: d.Value(pageCount),
+            pageCount: d.Value(resolvedPageCount < 1 ? 1 : resolvedPageCount),
             blobUuid: blobUuid,
             thumbBlobUuid: d.Value(thumbBlobUuid),
             thumbNonceB64: d.Value(thumbNonceB64),
@@ -2810,6 +2825,38 @@ class VaultRepository extends ChangeNotifier {
         hlcUpdatedAt: d.Value(hlc),
       ),
     );
+    // Soft-delete attached signatures too (the FK cascade only fires on a
+    // physical DELETE), so no orphan .sig remains in the card/ZIP.
+    final children =
+        await (db.select(db.attachments)..where(
+              (t) =>
+                  t.parentAttachmentId.equals(attachmentId) &
+                  t.isDeleted.equals(0),
+            ))
+            .get();
+    for (final child in children) {
+      await (db.update(
+        db.attachments,
+      )..where((t) => t.id.equals(child.id))).write(
+        AttachmentsCompanion(
+          isDeleted: const d.Value(1),
+          deletedAt: d.Value(_nowMs),
+          hlcUpdatedAt: d.Value(hlc),
+        ),
+      );
+      await _deleteBlobIfUnreferenced(
+        child.blobUuid,
+        excludingAttachmentId: child.id,
+      );
+      await _logChange(
+        'attachment',
+        child.id,
+        table: 'attachments',
+        pk: ['id'],
+        pkValues: [child.id],
+        operation: 'delete',
+      );
+    }
     await _deleteBlobIfUnreferenced(
       att.blobUuid,
       excludingAttachmentId: attachmentId,

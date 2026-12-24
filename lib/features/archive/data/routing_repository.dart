@@ -147,6 +147,17 @@ class RoutingRepository {
     )..where((t) => t.id.equals(rid))).getSingle());
   }
 
+  /// Most recent non-reverted batch (so Batch Undo survives app restarts).
+  Future<String?> latestBatchId() async {
+    final rows =
+        await (db.select(db.routingBatches)
+              ..where((t) => t.isDeleted.equals(0) & t.isReverted.equals(0))
+              ..orderBy([(t) => d.OrderingTerm.desc(t.createdAt)])
+              ..limit(1))
+            .get();
+    return rows.isEmpty ? null : rows.first.id;
+  }
+
   Future<void> setRuleEnabled(String id, bool enabled) async {
     await (db.update(db.routingRules)..where((t) => t.id.equals(id))).write(
       RoutingRulesCompanion(
@@ -353,6 +364,7 @@ class RoutingRepository {
         final templatePath = (f['path'] ?? '').toString();
         if (templatePath.trim().isEmpty) continue;
         final segments = _templatePreviewSegments(templatePath, current);
+        if (segments.isEmpty) continue;
         final folderId = await archive.ensureFolderPath(
           segments,
           workspaceId: ws,
@@ -413,16 +425,27 @@ class RoutingRepository {
     );
   }
 
-  List<String> _templatePreviewSegments(String template, DateTime now) =>
-      template
+  List<String> _templatePreviewSegments(String template, DateTime now) {
+    final out = <String>[];
+    for (final raw in template.split(RegExp(r'[/\\]+'))) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) continue;
+      // Dynamic per-document segments ({issuer}/{owner}/unknown placeholders)
+      // must not become literal fake folders at preset import time. Rules
+      // create the concrete dynamic subfolder when routing a document.
+      if (RegExp(r'\{[^}]+\}').hasMatch(trimmed) &&
+          !trimmed.contains('{year}') &&
+          !trimmed.contains('{month}')) {
+        break;
+      }
+      final segment = trimmed
           .replaceAll('{year}', now.year.toString())
-          .replaceAll('{month}', now.month.toString().padLeft(2, '0'))
-          .replaceAll('{issuer}', 'Контрагенты')
-          .replaceAll('{owner}', 'Владельцы')
-          .split(RegExp(r'[/\\]+'))
-          .map((e) => e.trim())
-          .where((e) => e.isNotEmpty)
-          .toList();
+          .replaceAll('{month}', now.month.toString().padLeft(2, '0'));
+      if (RegExp(r'\{[^}]+\}').hasMatch(segment)) break;
+      out.add(segment);
+    }
+    return out;
+  }
 
   Future<List<String>> availablePresetNames() async {
     final raw = await rootBundle.loadString(

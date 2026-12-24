@@ -536,7 +536,8 @@ class _RuleDialogState extends State<_RuleDialog> {
       controller.archiveFolders,
       selectedId: _targetFolderId,
       workspaceId:
-          widget.existing?.workspaceId ?? controller.workspaces.firstOrNull?.id,
+          widget.existing?.workspaceId ??
+          controller.visibleWorkspaces.firstOrNull?.id,
       title: 'Целевая папка правила',
     );
     if (picked == null || !mounted) return;

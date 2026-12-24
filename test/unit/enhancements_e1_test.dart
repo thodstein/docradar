@@ -13,8 +13,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 class _FakeBiometricPlatform implements BiometricPlatform {
+  _FakeBiometricPlatform({this.promptOnStorageFlag = false});
+
+  final bool promptOnStorageFlag;
   @override
-  bool get promptOnStorage => false;
+  bool get promptOnStorage => promptOnStorageFlag;
+  int readCalls = 0;
 
   bool available = true;
   bool authResult = true;
@@ -34,6 +38,7 @@ class _FakeBiometricPlatform implements BiometricPlatform {
 
   @override
   Future<String?> readWrappedDek() async {
+    readCalls++;
     if (throwOnRead) {
       throw PlatformException(code: 'KeyPermanentlyInvalidatedException');
     }
@@ -129,6 +134,47 @@ void main() {
       platform.authResult = false;
       expect(await service.confirm('Снять Legal Hold'), isFalse);
     });
+
+    test(
+      'strong-storage platforms confirm via Keystore read, not local_auth',
+      () async {
+        final platform = _FakeBiometricPlatform(promptOnStorageFlag: true);
+        final service = BiometricAuthService(platform: platform);
+        await service.enable(Uint8List(32));
+        final before = platform.readCalls;
+        expect(await service.confirm('Снять Legal Hold'), isTrue);
+        expect(platform.readCalls, before + 1);
+        expect(platform.authCalls, 0);
+        platform.wrapped = null;
+        expect(await service.confirm('Снять Legal Hold'), isFalse);
+
+        // Prompt cancellations/negative button/lockout keep the binding.
+        expect(
+          LocalAuthBiometricPlatform.isPromptFailure(
+            'Exception encountered',
+            'Biometric authentication error [13]: Отмена',
+            null,
+          ),
+          isTrue,
+        );
+        expect(
+          LocalAuthBiometricPlatform.isPromptFailure(
+            'Exception encountered',
+            'Biometric authentication error [7]: Lockout',
+            null,
+          ),
+          isTrue,
+        );
+        expect(
+          LocalAuthBiometricPlatform.isPromptFailure(
+            'Exception encountered',
+            'Key permanently invalidated',
+            'KeyPermanentlyInvalidatedException',
+          ),
+          isFalse,
+        );
+      },
+    );
   });
 
   group('E1 RecoveryKeyService', () {

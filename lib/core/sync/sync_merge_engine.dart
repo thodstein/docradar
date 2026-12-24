@@ -915,10 +915,21 @@ class SyncMergeEngine {
   ) {
     final out = <String, dynamic>{};
     for (final f in spec.fields) {
+      if (spec.localOnlyFields.contains(f)) continue;
       if (raw.containsKey(f)) out[f] = _dbValue(f, raw[f]);
+    }
+    if (spec.table == 'attachments') {
+      for (final f in const ['blob_uuid', 'thumb_blob_uuid']) {
+        final value = out[f];
+        if (value == null || value.toString().isEmpty) continue;
+        if (!_isValidBlobId(value.toString())) out.remove(f);
+      }
     }
     return out;
   }
+
+  static final RegExp _blobIdPattern = RegExp(r'^[A-Za-z0-9_-]{4,100}$');
+  static bool _isValidBlobId(String value) => _blobIdPattern.hasMatch(value);
 
   Object? _dbValue(String field, Object? value) {
     if (field == 'ocr_text_gz' && value is String) {
@@ -940,10 +951,22 @@ class SyncMergeEngine {
     final cols = <String>[];
     final vals = <Object?>[];
     for (final f in spec.fields) {
+      if (spec.localOnlyFields.contains(f)) continue;
       if (payload.containsKey(f)) {
         cols.add(f);
         vals.add(_dbValue(f, payload[f]));
       }
+    }
+    if (spec.table == 'attachments') {
+      // Device-local attachment state must never be adopted from a remote row:
+      // the encrypted blob may not exist on this device yet.
+      cols.addAll(const [
+        'local_state',
+        'is_cached_locally',
+        'synced_to_primary',
+        'last_accessed_at',
+      ]);
+      vals.addAll(const ['missing', 0, 0, null]);
     }
     if (cols.isEmpty) return;
     final placeholders = List.filled(cols.length, '?').join(', ');

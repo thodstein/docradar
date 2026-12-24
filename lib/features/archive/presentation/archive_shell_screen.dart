@@ -106,11 +106,14 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
   }
 
   String? _effectiveWorkspace(AppController controller) {
-    if (_workspaceId != null) return _workspaceId;
+    if (_workspaceId != null &&
+        controller.visibleWorkspaces.any((w) => w.id == _workspaceId)) {
+      return _workspaceId;
+    }
     for (final f in controller.archiveFolders) {
       if (f.id == _selectedFolderId) return f.workspaceId;
     }
-    return controller.workspaces.firstOrNull?.id;
+    return controller.visibleWorkspaces.firstOrNull?.id;
   }
 
   List<DocumentView> _filterDocs(AppController controller) {
@@ -210,7 +213,7 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
         workspaceId:
             _workspaceId ??
             (await _resolveSelectedFolderWorkspace(controller)) ??
-            controller.workspaces.firstOrNull?.id ??
+            controller.visibleWorkspaces.firstOrNull?.id ??
             await controller.archiveRepo.defaultWorkspaceId(),
       );
       await controller.refresh();
@@ -351,7 +354,7 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
         workspaceId:
             _workspaceId ??
             (await _resolveSelectedFolderWorkspace(controller)) ??
-            controller.workspaces.firstOrNull?.id ??
+            controller.visibleWorkspaces.firstOrNull?.id ??
             await controller.archiveRepo.defaultWorkspaceId(),
       );
       await controller.refresh();
@@ -391,15 +394,6 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
         }
       }
     }
-    final counts = <String, int>{};
-    for (final v in controller.visibleViews) {
-      if (effectiveWorkspaceId != null &&
-          v.doc.workspaceId != effectiveWorkspaceId) {
-        continue;
-      }
-      final fid = v.doc.folderId;
-      if (fid != null) counts[fid] = (counts[fid] ?? 0) + 1;
-    }
     final folders = controller.archiveFolders
         .where(
           (f) =>
@@ -408,6 +402,22 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                   f.workspaceId == effectiveWorkspaceId),
         )
         .toList();
+    final folderById = {for (final f in folders) f.id: f};
+    final counts = <String, int>{};
+    for (final v in controller.visibleViews) {
+      if (effectiveWorkspaceId != null &&
+          v.doc.workspaceId != effectiveWorkspaceId) {
+        continue;
+      }
+      // Recursive descendant totals: a document counts in its folder and all
+      // ancestor folders shown in the tree.
+      var fid = v.doc.folderId;
+      var guard = 0;
+      while (fid != null && guard++ < 128) {
+        counts[fid] = (counts[fid] ?? 0) + 1;
+        fid = folderById[fid]?.parentId;
+      }
+    }
 
     return Column(
       children: [
@@ -503,7 +513,7 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (controller.workspaces.isNotEmpty)
+                            if (controller.visibleWorkspaces.isNotEmpty)
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 6),
                                 child: Row(
@@ -525,7 +535,7 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                                           value: effectiveWorkspaceId,
                                           items: [
                                             for (final w
-                                                in controller.workspaces)
+                                                in controller.visibleWorkspaces)
                                               DropdownMenuItem(
                                                 value: w.id,
                                                 child: Text(

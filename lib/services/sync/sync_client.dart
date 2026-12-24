@@ -122,6 +122,7 @@ class PairingLink {
           publicKeyB64: key,
           vaultId: vault,
           serverName: q['n'] ?? 'Компьютер',
+          token: q['t'] ?? '',
           certSha256: q['f'] ?? '',
           macAddress: q['m'] ?? '',
         );
@@ -142,6 +143,7 @@ class PairingLink {
       'k': publicKeyB64,
       'v': vaultId,
       'n': serverName,
+      if (token.isNotEmpty) 't': token,
       if (certSha256.isNotEmpty) 'f': certSha256,
       if (macAddress.isNotEmpty) 'm': macAddress,
     },
@@ -693,6 +695,16 @@ class SyncClient {
     final atts = await repo.db.select(repo.db.attachments).get();
     final missingLocal = <String>{};
     final availableLocal = <String>{};
+    // Blobs previously downloaded from a peer (e.g. thumbnails) must not be
+    // queued back for upload on every subsequent sync.
+    final downloadedBlobs =
+        (await repo.db
+                .customSelect(
+                  "SELECT blob_uuid FROM sync_blob_queue WHERE direction = 'download' AND status IN ('done', 'in_progress')",
+                )
+                .get())
+            .map((r) => r.data['blob_uuid'].toString())
+            .toSet();
     // Which missing blobs should be pulled automatically under the current
     // download policy (section 9.3):
     //  * full      — every missing blob;
@@ -706,11 +718,14 @@ class SyncClient {
       final exists = repo.blobs.exists(att.blobUuid);
       if (exists) {
         availableLocal.add(att.blobUuid);
-        if (att.localState != 'available') {
+        if (att.localState != 'available' || att.isCachedLocally != 1) {
           await (repo.db.update(
             repo.db.attachments,
           )..where((t) => t.id.equals(att.id))).write(
-            const AttachmentsCompanion(localState: d.Value('available')),
+            const AttachmentsCompanion(
+              localState: d.Value('available'),
+              isCachedLocally: d.Value(1),
+            ),
           );
         }
         final isNew = lastSync == 0 || att.createdAt > lastSync;
@@ -724,15 +739,32 @@ class SyncClient {
         }
       } else {
         missingLocal.add(att.blobUuid);
-        if (att.localState != 'missing') {
+        if (att.localState != 'missing' || att.isCachedLocally != 0) {
           await (repo.db.update(
             repo.db.attachments,
           )..where((t) => t.id.equals(att.id))).write(
-            const AttachmentsCompanion(localState: d.Value('missing')),
+            const AttachmentsCompanion(
+              localState: d.Value('missing'),
+              isCachedLocally: d.Value(0),
+            ),
           );
         }
         if (allowDownload(att.blobUuid)) {
           await _enqueue(att.blobUuid, 'download', deviceId, att.sizeBytes);
+        }
+      }
+      // Thumbnails (<= 30 KB WebP) are always pulled so an on-demand client
+      // has previews even when the original blob stays remote-only. New/thumbs
+      // present locally are queued for upload; `insertOrIgnore` keeps done
+      // queue rows from being re-sent.
+      final thumb = (att.thumbBlobUuid ?? '').trim();
+      if (repo.blobs.isValidBlobId(thumb)) {
+        if (repo.blobs.exists(thumb)) {
+          if (!downloadedBlobs.contains(thumb)) {
+            await _enqueue(thumb, 'upload', deviceId, 0);
+          }
+        } else {
+          await _enqueue(thumb, 'download', deviceId, 0);
         }
       }
     }

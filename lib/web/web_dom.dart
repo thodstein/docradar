@@ -41,6 +41,37 @@ class WebDom {
     Future<void>.delayed(const Duration(seconds: 5), () => revokeUrl(url));
   }
 
+  /// Clears Flutter Web's transient DOM <input>/<textarea> mirrors so a typed
+  /// PIN/master password never lingers in DOM memory after login or lock.
+  static void scrubTextInputs() {
+    try {
+      final inputs = web.document.querySelectorAll('input');
+      for (var i = 0; i < inputs.length; i++) {
+        final node = inputs.item(i);
+        if (node == null) continue;
+        final input = node as web.HTMLInputElement;
+        if (input.className.contains('transparentTextEditing') ||
+            input.className.contains('flt-text-editing') ||
+            input.getAttribute('data-semantics-role') == 'text-field') {
+          input.value = '';
+          input.setAttribute('value', '');
+        }
+      }
+      final areas = web.document.querySelectorAll('textarea');
+      for (var i = 0; i < areas.length; i++) {
+        final node = areas.item(i);
+        if (node == null) continue;
+        final area = node as web.HTMLTextAreaElement;
+        if (area.className.contains('transparentTextEditing') ||
+            area.className.contains('flt-text-editing') ||
+            area.getAttribute('data-semantics-role') == 'text-field') {
+          area.value = '';
+          area.textContent = '';
+        }
+      }
+    } catch (_) {}
+  }
+
   static void sendLogoutBeacon(String token) {
     if (token.isEmpty) return;
     try {

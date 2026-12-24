@@ -230,7 +230,7 @@ class AppSettings {
   static const _ocrPreprocessModes = {'auto', 'contrast', 'document', 'off'};
   static const _scanFilters = {'bw', 'gray', 'color', 'original'};
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson({bool includeLegacyWebPin = false}) => {
     'theme_mode': themeMode,
     'theme_accent': themeAccent,
     'theme_density': themeDensity,
@@ -257,7 +257,9 @@ class AppSettings {
     'telegram_last_urgent_key': telegramLastUrgentKey,
     'web_access_enabled': webAccessEnabled,
     'web_access_port': webAccessPort,
-    'web_access_pin': webAccessPin,
+    // Legacy only: new builds keep the PIN in the OS/portable secure store;
+    // written here only as an explicit fallback if secure storage fails.
+    if (includeLegacyWebPin) 'web_access_pin': webAccessPin,
     'web_access_mode': webAccessMode,
     'web_access_domain': webAccessDomain,
     'web_idle_timeout_minutes': webIdleTimeoutMinutes,
@@ -431,11 +433,12 @@ class AppSettings {
     return AppSettings();
   }
 
-  Future<void> save(File file) async {
+  Future<void> save(File file, {bool includeLegacyWebPin = false}) async {
     file.parent.createSync(recursive: true);
     final tmp = File('${file.path}.tmp');
     await tmp.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(toJson()),
+      const JsonEncoder.withIndent('  ')
+          .convert(toJson(includeLegacyWebPin: includeLegacyWebPin)),
       flush: true,
     );
     if (file.existsSync()) await file.delete();

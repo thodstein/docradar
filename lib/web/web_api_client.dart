@@ -378,8 +378,20 @@ class WebApiClient {
     }
     final status = r.statusCode ?? 0;
     final data = r.data;
-    if (status != 200 || data is! List<int>) {
-      throw WebApiException('Не удалось сформировать пакет ($status).');
+    if (status != 200) {
+      dynamic decoded;
+      if (data is List<int>) {
+        try {
+          decoded = jsonDecode(utf8.decode(data.cast<int>()));
+        } catch (_) {}
+      }
+      throw WebApiException(_errorMessage(status, decoded), status: status);
+    }
+    if (data is! List<int>) {
+      throw WebApiException(
+        'Неожиданный ответ сервера экспорта.',
+        status: status,
+      );
     }
     final encrypted = data is Uint8List
         ? data

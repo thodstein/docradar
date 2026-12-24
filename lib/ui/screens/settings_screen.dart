@@ -1488,71 +1488,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const SizedBox(height: 14),
 
                     // ---------------- Telegram backup alerts ----------------
-                    SectionCard(
-                      title: 'Telegram (резервные уведомления, только ПК)',
-                      subtitle: 'Выключено по умолчанию. Отправляется только короткий обезличенный текст: категория и сколько дней осталось. Номера документов, OCR-текст и файлы не передаются.',
-                      icon: Icons.send_rounded,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text(
-                              'Отправлять сводку и критические алерты в Telegram',
+                    if (isDesktop) ...[
+                      SectionCard(
+                        title: 'Telegram (резервные уведомления, только ПК)',
+                        subtitle: 'Выключено по умолчанию. Отправляется только короткий обезличенный текст: категория и сколько дней осталось. Номера документов, OCR-текст и файлы не передаются.',
+                        icon: Icons.send_rounded,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text(
+                                'Отправлять сводку и критические алерты в Telegram',
+                              ),
+                              subtitle: Text(
+                                'По расписанию Daily Digest и при сроках ≤ 3 дней. Bot Token хранится в защищённом хранилище ОС, не в settings.json.',
+                                style: theme.textTheme.labelSmall,
+                              ),
+                              value: s.telegramEnabled,
+                              onChanged: _working
+                                  ? null
+                                  : (v) => _saveTelegramSettings(
+                                      enabledOverride: v,
+                                    ),
                             ),
-                            subtitle: Text(
-                              'По расписанию Daily Digest и при сроках ≤ 3 дней. Bot Token хранится в защищённом хранилище ОС, не в settings.json.',
-                              style: theme.textTheme.labelSmall,
-                            ),
-                            value: s.telegramEnabled,
-                            onChanged: _working
-                                ? null
-                                : (v) =>
-                                      _saveTelegramSettings(enabledOverride: v),
-                          ),
-                          const SizedBox(height: 6),
-                          TextField(
-                            controller: _telegramChat,
-                            enabled: !_working,
-                            decoration: const InputDecoration(
-                              labelText: 'Chat ID личного Telegram-бота',
-                              prefixIcon: Icon(
-                                Icons.chat_bubble_outline_rounded,
+                            const SizedBox(height: 6),
+                            TextField(
+                              controller: _telegramChat,
+                              enabled: !_working,
+                              decoration: const InputDecoration(
+                                labelText: 'Chat ID личного Telegram-бота',
+                                prefixIcon: Icon(
+                                  Icons.chat_bubble_outline_rounded,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          TextField(
-                            controller: _telegramToken,
-                            obscureText: true,
-                            enabled: !_working && _telegramTokenLoaded,
-                            decoration: const InputDecoration(
-                              labelText: 'Bot Token (@BotFather)',
-                              prefixIcon: Icon(Icons.key_outlined),
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: _telegramToken,
+                              obscureText: true,
+                              enabled: !_working && _telegramTokenLoaded,
+                              decoration: const InputDecoration(
+                                labelText: 'Bot Token (@BotFather)',
+                                prefixIcon: Icon(Icons.key_outlined),
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              OutlinedButton.icon(
-                                onPressed: _working
-                                    ? null
-                                    : () => _saveTelegramSettings(),
-                                icon: const Icon(Icons.save_outlined, size: 17),
-                                label: const Text('Сохранить'),
-                              ),
-                              FilledButton.tonalIcon(
-                                onPressed: _working ? null : _sendTelegramTest,
-                                icon: const Icon(Icons.send_outlined, size: 17),
-                                label: const Text('Отправить тест'),
-                              ),
-                            ],
-                          ),
-                        ],
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: _working
+                                      ? null
+                                      : () => _saveTelegramSettings(),
+                                  icon: const Icon(
+                                    Icons.save_outlined,
+                                    size: 17,
+                                  ),
+                                  label: const Text('Сохранить'),
+                                ),
+                                FilledButton.tonalIcon(
+                                  onPressed: _working
+                                      ? null
+                                      : _sendTelegramTest,
+                                  icon: const Icon(
+                                    Icons.send_outlined,
+                                    size: 17,
+                                  ),
+                                  label: const Text('Отправить тест'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
+                    ],
                     const SizedBox(height: 14),
 
                     // ---------------- Desktop ----------------

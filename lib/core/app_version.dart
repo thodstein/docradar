@@ -4,8 +4,8 @@
 /// (`test/unit/update_service_test.dart` enforces the match). The GitHub
 /// Actions build workflow reads the pubspec version to generate
 /// `docradar_update.json` for offline auto-updates.
-const String appVersionName = '1.4.4';
-const int appVersionCode = 10;
+const String appVersionName = '1.4.5';
+const int appVersionCode = 11;
 
 /// Compares dotted numeric versions (`1.2.0` vs `1.10.0`). Returns a negative
 /// number when [a] < [b], zero when equal, positive when [a] > [b]. Pre-release

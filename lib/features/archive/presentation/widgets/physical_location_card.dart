@@ -1,5 +1,8 @@
+import 'dart:io' show Platform;
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../../app/scope.dart';
 import '../../../../core/database/app_database.dart';
@@ -7,6 +10,69 @@ import '../../../../core/utils/dr_date.dart';
 import '../../../../ui/widgets/step_up_auth.dart';
 import '../../../../data/models.dart';
 import '../../../../ui/widgets/common.dart';
+
+class _InventoryBarcodeDialog extends StatefulWidget {
+  const _InventoryBarcodeDialog();
+
+  @override
+  State<_InventoryBarcodeDialog> createState() =>
+      _InventoryBarcodeDialogState();
+}
+
+class _InventoryBarcodeDialogState extends State<_InventoryBarcodeDialog> {
+  final MobileScannerController _controller = MobileScannerController(
+    detectionSpeed: DetectionSpeed.noDuplicates,
+    formats: const [
+      BarcodeFormat.qrCode,
+      BarcodeFormat.code128,
+      BarcodeFormat.code39,
+      BarcodeFormat.code93,
+      BarcodeFormat.ean13,
+      BarcodeFormat.dataMatrix,
+    ],
+  );
+  bool _handled = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Сканирование инвентарного кода'),
+      content: SizedBox(
+        width: 340,
+        height: 340,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: MobileScanner(
+            controller: _controller,
+            onDetect: (capture) {
+              if (_handled) return;
+              for (final barcode in capture.barcodes) {
+                final raw = barcode.rawValue;
+                if (raw != null && raw.trim().isNotEmpty) {
+                  _handled = true;
+                  Navigator.pop(context, raw);
+                  return;
+                }
+              }
+            },
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Отмена'),
+        ),
+      ],
+    );
+  }
+}
 
 const physicalStatusLabels = <String, String>{
   'unknown': 'Не указано',
@@ -134,6 +200,16 @@ class _PhysicalLocationCardState extends State<PhysicalLocationCard> {
     }
   }
 
+  Future<void> _scanInventoryCode() async {
+    if (!Platform.isAndroid) return;
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (_) => const _InventoryBarcodeDialog(),
+    );
+    if (raw == null || raw.trim().isEmpty || !mounted) return;
+    setState(() => _inventory.text = raw.trim());
+  }
+
   Future<void> _pickRetention() async {
     final now = DateTime.now();
     final picked = await showDatePicker(
@@ -219,10 +295,17 @@ class _PhysicalLocationCardState extends State<PhysicalLocationCard> {
                 width: 220,
                 child: TextField(
                   controller: _inventory,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Инвентарный код / стикер',
                     hintText: 'DOC-0042',
-                    prefixIcon: Icon(Icons.qr_code_2_rounded, size: 18),
+                    prefixIcon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                    suffixIcon: Platform.isAndroid
+                        ? IconButton(
+                            tooltip: 'Сканировать штрихкод камерой',
+                            onPressed: _scanInventoryCode,
+                            icon: const Icon(Icons.qr_code_scanner_rounded),
+                          )
+                        : null,
                   ),
                 ),
               ),

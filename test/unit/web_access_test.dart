@@ -298,6 +298,7 @@ void main() {
           .group(1)!;
       expect(scriptSrc, contains("'self'"));
       expect(scriptSrc, isNot(contains("'unsafe-inline'")));
+      expect(csp, contains("connect-src 'self' blob: data:"));
       final spa = await handler.handle(
         shelf.Request('GET', Uri.parse('http://localhost/dashboard')),
       );
@@ -362,6 +363,39 @@ void main() {
           isTrue,
         );
         expect(WebAuthService.generatePin().length, 6);
+      },
+    );
+
+    test(
+      'revokes sessions after server-side idle timeout and max age',
+      () async {
+        final db = AppDatabase.memory();
+        addTearDown(db.close);
+        var now = DateTime(2026, 12, 24, 12);
+        final auth = WebAuthService(
+          db: db,
+          pinProvider: () => '123456',
+          now: () => now,
+          idleTimeoutMinutes: () => 10,
+        );
+        final s = await auth.createSession(
+          clientIp: '1.2.3.4',
+          userAgent: 'UA',
+        );
+        expect(await auth.authenticate(s.id), isNotNull);
+        now = now.add(const Duration(minutes: 11));
+        expect(await auth.authenticate(s.id), isNull);
+        final row = (await auth.recentSessions()).firstWhere(
+          (e) => e.id == s.id,
+        );
+        expect(row.isRevoked, 1);
+        // Absolute session age limit (24h) even with recent activity.
+        final fresh = await auth.createSession(
+          clientIp: '1.2.3.4',
+          userAgent: 'UA',
+        );
+        now = now.add(const Duration(hours: 25));
+        expect(await auth.authenticate(fresh.id), isNull);
       },
     );
   });

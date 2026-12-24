@@ -101,7 +101,7 @@ void main() {
   )..where((a) => a.id.equals(id))).getSingle();
 
   group('attachment merge', () {
-    test('inserts a new attachment using the remote local_state', () async {
+    test('inserts a new attachment with device-local state reset', () async {
       final res = await _apply(t, engine, [
         _entry(
           'attachment',
@@ -119,10 +119,35 @@ void main() {
       expect(res.conflictCount, 0);
       final row = await readAttachment('att-1');
       expect(row.documentId, docId);
-      expect(row.localState, 'available');
+      // Remote local-only fields are ignored until the blob is actually
+      // present/downloaded on this device.
+      expect(row.localState, 'missing');
+      expect(row.isCachedLocally, 0);
+      expect(row.syncedToPrimary, 0);
       expect(row.ocrStatus, 'pending');
       expect(row.role, 'primary');
       expect(row.isDeleted, 0);
+    });
+
+    test('rejects remote attachment with traversal blob_uuid', () async {
+      final res = await _apply(t, engine, [
+        _entry(
+          'attachment',
+          'att-evil',
+          _attPayload(
+            'att-evil',
+            docId: docId,
+            localState: 'available',
+            hlc: _hlc1,
+          )..['blob_uuid'] = r'../../outside',
+          _hlc1,
+        ),
+      ]);
+      expect(res.appliedCount, 0);
+      final rows = await (t.db.select(
+        t.db.attachments,
+      )..where((a) => a.id.equals('att-evil'))).get();
+      expect(rows, isEmpty);
     });
 
     test('applies a newer OCR update decoding base64 ocr_text_gz', () async {

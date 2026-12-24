@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/scope.dart';
 import '../../app/theme.dart';
+import '../../core/archive/deduplication_service.dart';
 import '../../core/calendar/traffic_light_evaluator.dart';
 import '../../core/utils/dr_date.dart';
 import '../../data/duplicate_models.dart';
@@ -94,7 +95,7 @@ class _DuplicatesScreenState extends State<DuplicatesScreen> {
       context,
       title: 'Переместить дубликат в корзину?',
       message:
-          'Карточка «$title» будет перемещена в корзину на ${TrashPolicy.retentionDays} дней — её можно восстановить.',
+          'Карточка «$title» будет перемещена в корзину (восстановление ${TrashPolicy.periodFor(AppScope.read(context).settings.trashRetentionDays)}).',
       confirmLabel: 'В корзину',
       destructive: true,
     );
@@ -140,11 +141,14 @@ class _DuplicatesScreenState extends State<DuplicatesScreen> {
       if (vs.length < 2) continue;
       cards.add(DuplicateCardGroup(key: g.key, views: vs));
     }
+    final emptyCards = const DeduplicationService()
+        .audit(views: controller.visibleViews)
+        .emptyCards;
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 900;
         final pad = wide ? 28.0 : 16.0;
-        final total = files.length + cards.length;
+        final total = files.length + cards.length + emptyCards.length;
         return ListView(
           padding: EdgeInsets.fromLTRB(pad, pad, pad, 36),
           children: [
@@ -238,6 +242,69 @@ class _DuplicatesScreenState extends State<DuplicatesScreen> {
                                     if (i < cards.length - 1)
                                       const SizedBox(height: 10),
                                   ],
+                                ],
+                              ),
+                      ),
+                      const SizedBox(height: 14),
+                      SectionCard(
+                        title: 'Пустые карточки · ${emptyCards.length}',
+                        subtitle: 'Нет вложений, заметок и пунктов — можно удалить или дополнить',
+                        icon: Icons.note_add_outlined,
+                        child: emptyCards.isEmpty
+                            ? Text(
+                                'Пустых карточек нет.',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              )
+                            : Column(
+                                children: [
+                                  for (final c in emptyCards)
+                                    ListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      leading: const Icon(
+                                        Icons.description_outlined,
+                                        size: 18,
+                                      ),
+                                      title: Text(
+                                        c.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      subtitle: Text(
+                                        'создана ${formatDateTime(DateTime.fromMillisecondsSinceEpoch(c.createdAt))}',
+                                        style: theme.textTheme.labelSmall,
+                                      ),
+                                      trailing: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(
+                                            tooltip: 'Открыть документ',
+                                            onPressed: () => context.go(
+                                              '/doc/${c.documentId}',
+                                            ),
+                                            icon: const Icon(
+                                              Icons.open_in_new_rounded,
+                                              size: 18,
+                                            ),
+                                          ),
+                                          IconButton(
+                                            tooltip: 'В корзину',
+                                            onPressed: _working
+                                                ? null
+                                                : () => _trashCard(
+                                                    c.documentId,
+                                                    c.title,
+                                                  ),
+                                            icon: const Icon(
+                                              Icons.delete_outline_rounded,
+                                              size: 18,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                 ],
                               ),
                       ),

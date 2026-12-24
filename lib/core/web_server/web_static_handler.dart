@@ -31,7 +31,8 @@ class WebStaticHandler {
     'content-security-policy':
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
         "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
-        "font-src 'self' data:; connect-src 'self'; object-src 'none'; "
+        "font-src 'self' data:; connect-src 'self' blob: data:; "
+        "object-src 'none'; "
         "frame-src 'self' blob:; worker-src 'self' blob:; base-uri 'self'; "
         "form-action 'self'; frame-ancestors 'none'",
     'x-frame-options': 'DENY',

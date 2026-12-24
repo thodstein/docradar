@@ -18,6 +18,7 @@ class WebAuthService {
     DateTime Function()? now,
     this.maxAttempts = 5,
     this.lockoutDuration = const Duration(minutes: 5),
+    this.idleTimeoutMinutes,
   }) : _now = now ?? DateTime.now;
 
   final AppDatabase db;
@@ -25,6 +26,12 @@ class WebAuthService {
   final DateTime Function() _now;
   final int maxAttempts;
   final Duration lockoutDuration;
+
+  /// Server-side idle timeout: tokens unused longer than this are revoked
+  /// even if the browser tab vanished without delivering its logout beacon.
+  final int Function()? idleTimeoutMinutes;
+
+  static const Duration maxSessionAge = Duration(hours: 24);
 
   final Map<String, _AttemptState> _attempts = {};
   int _globalFailures = 0;
@@ -151,6 +158,15 @@ class WebAuthService {
             .getSingleOrNull();
     if (row == null) return null;
     final now = _now().millisecondsSinceEpoch;
+    final idleLimit = (idleTimeoutMinutes?.call() ?? 10) * 60000;
+    final expiredByIdle = idleLimit > 0 && now - row.lastSeenAt > idleLimit;
+    final expiredByAge = now - row.createdAt > maxSessionAge.inMilliseconds;
+    if (expiredByIdle || expiredByAge) {
+      await (db.update(db.webSessions)..where((t) => t.id.equals(token))).write(
+        const WebSessionsCompanion(isRevoked: d.Value(1)),
+      );
+      return null;
+    }
     if (now - row.lastSeenAt >= 30000) {
       await (db.update(db.webSessions)..where((t) => t.id.equals(token))).write(
         WebSessionsCompanion(lastSeenAt: d.Value(now)),

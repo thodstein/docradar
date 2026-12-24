@@ -140,8 +140,9 @@ class AppDatabase extends _$AppDatabase {
         await customStatement(
           "UPDATE documents SET is_archived = 1, archived_at = COALESCE(archived_at, updated_at) WHERE status_override = 'archived'",
         );
-        await _createIndexes();
         await rebuildFts();
+        // Indexes are created in beforeOpen after the v5 additive columns
+        // exist; creating them here would fail on true v1/v2 databases.
       }
       if (from < 4) {
         // v4: existing paired primary vaults keep the previously working

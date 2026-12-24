@@ -69,7 +69,10 @@ class LocalAuthBiometricPlatform implements BiometricPlatform {
            const FlutterSecureStorage(
              aOptions: AndroidOptions.biometric(
                enforceBiometrics: true,
-               requireBiometricsPerOperation: false,
+               // A fresh Keystore cipher + BiometricPrompt on every read/write;
+               // caching the cipher would silently skip the prompt on the
+               // second unlock within the same process.
+               requireBiometricsPerOperation: true,
                resetOnError: false,
                biometricType: AndroidBiometricType.strongBiometricOnly,
                biometricPromptTitle: 'Разблокировать DocRadar',
@@ -98,6 +101,13 @@ class LocalAuthBiometricPlatform implements BiometricPlatform {
       final supported = await _localAuth.isDeviceSupported();
       final canCheck = await _localAuth.canCheckBiometrics;
       final available = await _localAuth.getAvailableBiometrics();
+      if (Platform.isAndroid) {
+        // E1 requires Class 3 strong biometrics; weak face unlock must not
+        // expose the enable/unlock button.
+        return supported &&
+            canCheck &&
+            available.contains(BiometricType.strong);
+      }
       return supported && canCheck && available.isNotEmpty;
     } catch (_) {
       return false;
@@ -137,10 +147,7 @@ class LocalAuthBiometricPlatform implements BiometricPlatform {
       }
       return null;
     } on PlatformException catch (e) {
-      final details = '${e.code} ${e.message ?? ''}'.toLowerCase();
-      if (details.contains('cancel') ||
-          details.contains('negative') ||
-          details.contains('отмен')) {
+      if (isPromptFailure(e.code, e.message ?? '', e.details?.toString())) {
         throw const BiometricPromptCancelled();
       }
       // Key permanently invalidated (biometric enrollment changed) or the
@@ -149,6 +156,24 @@ class LocalAuthBiometricPlatform implements BiometricPlatform {
       await deleteEnabledFlag();
       rethrow;
     }
+  }
+
+  /// Classifies flutter_secure_storage PlatformException errors. Prompt
+  /// cancellations/negative button/lockout/transient auth errors must keep the
+  /// stored binding; only real Keystore/key failures invalidate it.
+  static bool isPromptFailure(String code, String message, String? details) {
+    final raw = '$code $message ${details ?? ''}'.toLowerCase();
+    if (raw.contains('biometric authentication error [') ||
+        raw.contains('biometric_unavailable') ||
+        raw.contains('cancel') ||
+        raw.contains('negative') ||
+        raw.contains('отмен') ||
+        raw.contains('lockout') ||
+        raw.contains('timeout') ||
+        raw.contains('unable to process')) {
+      return true;
+    }
+    return false;
   }
 
   @override
@@ -325,6 +350,30 @@ class BiometricAuthService {
   Future<bool> confirm(String reason) async {
     if (fallbackToPasswordRequired) return false;
     if (!await isEnabled() || !await isAvailable()) return false;
+    // On Android, `local_auth` BiometricPrompt allows BIOMETRIC_WEAK. Using
+    // the hardware Keystore entry instead enforces strongBiometricOnly for
+    // dangerous step-up actions (Legal Hold, Recovery Key, bulk delete).
+    if (platform.promptOnStorage) {
+      try {
+        final wrapped = await platform.readWrappedDek();
+        if (wrapped == null || wrapped.isEmpty) return false;
+        _failedAttempts = 0;
+        return true;
+      } on BiometricPromptCancelled {
+        return false;
+      } on PlatformException catch (e) {
+        if (!LocalAuthBiometricPlatform.isPromptFailure(
+          e.code,
+          e.message ?? '',
+          e.details?.toString(),
+        )) {
+          await invalidate();
+        }
+        return false;
+      } catch (_) {
+        return false;
+      }
+    }
     bool ok;
     try {
       ok = await platform.authenticate(reason);

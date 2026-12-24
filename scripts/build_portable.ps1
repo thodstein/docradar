@@ -19,19 +19,27 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+function Invoke-Checked {
+    param([scriptblock]$Action, [string]$Label)
+    & $Action
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Label failed with exit code $LASTEXITCODE"
+    }
+}
+
 if (-not $SkipPubGet) {
     Write-Host "[1/5] flutter pub get"
-    flutter pub get
+    Invoke-Checked { flutter pub get } "flutter pub get"
 }
 
 if (-not $SkipWeb) {
     Write-Host "[2/5] flutter build web --release --no-web-resources-cdn"
-    flutter build web --release --no-web-resources-cdn
+    Invoke-Checked { flutter build web --release --no-web-resources-cdn } "flutter build web"
 }
 
 if (-not $SkipWindows) {
     Write-Host "[3/5] flutter build windows --release"
-    flutter build windows --release
+    Invoke-Checked { flutter build windows --release } "flutter build windows"
 }
 
 $releaseDir = Join-Path $root "build\windows\x64\runner\Release"

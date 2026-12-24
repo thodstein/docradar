@@ -355,6 +355,10 @@ class TrashPolicy {
     _ => '$days дней',
   };
 
+  /// Human-readable retention clause for delete confirmation dialogs.
+  static String periodFor(int days) =>
+      days <= 0 ? 'до ручной очистки корзины' : 'в течение $days дней';
+
   /// Whether a soft-deleted timestamp is older than the configured retention.
   static bool isExpired(
     int deletedAtMs,

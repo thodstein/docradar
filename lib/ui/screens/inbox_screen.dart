@@ -126,7 +126,7 @@ class _InboxScreenState extends State<InboxScreen> {
       context,
       title: 'Удалить входящий?',
       message:
-          'Документ «$title» будет перемещён в корзину. Его можно будет восстановить в течение ${TrashPolicy.retentionDays} дней.',
+          'Документ «$title» будет перемещён в корзину. Его можно будет восстановить ${TrashPolicy.periodFor(AppScope.read(context).settings.trashRetentionDays)}.',
       confirmLabel: 'В корзину',
       destructive: true,
     );

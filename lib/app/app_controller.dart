@@ -343,6 +343,8 @@ class AppController extends ChangeNotifier {
   WebAuthService? _webAuth;
   StreamSubscription<TunnelState>? _tunnelSub;
   bool webAccessBusy = false;
+  int _webStartGen = 0;
+  int get _webSessionIdleLimitMinutes => settings.webIdleTimeoutMinutes;
   String? webAccessMessage;
   final CloudflaredDownloader cloudflaredDownloader = CloudflaredDownloader();
   bool get webAccessServerRunning => webAccessServer?.isRunning ?? false;
@@ -424,6 +426,7 @@ class AppController extends ChangeNotifier {
           await settings.save(settingsFile);
         } catch (_) {}
       }
+      await _loadWebAccessPin();
       syncLog = SyncLogStore(
         file: File(p.join(vaultDir.path, 'sync_log.json')),
       );
@@ -761,6 +764,7 @@ class AppController extends ChangeNotifier {
     _setBusy(true, 'Расшифровка хранилища');
     try {
       await vault.unlockWithPassword(password);
+      _biometrics?.resetAttempts();
       await _openVault();
       return true;
     } catch (e) {
@@ -777,6 +781,7 @@ class AppController extends ChangeNotifier {
     _setBusy(true, 'Проверка ключа восстановления');
     try {
       await vault.unlockWithRecoveryKey(recoveryKey);
+      _biometrics?.resetAttempts();
       await _openVault();
       return true;
     } catch (e) {
@@ -1022,6 +1027,7 @@ class AppController extends ChangeNotifier {
       routing: routingRepo,
       highThreshold: settings.routingHighThreshold,
       mediumThreshold: settings.routingMediumThreshold,
+      isWorkspaceAccessible: isWorkspaceAccessible,
     );
     _blobCacheManager = BlobCacheManager(
       repo: repository,
@@ -1281,6 +1287,7 @@ class AppController extends ChangeNotifier {
   Future<void> _closeVault({bool wipeTemp = true}) async {
     _stopPcStatusMonitor();
     _vaultSession++;
+    _webStartGen++;
     _onDemandPriorityDepth = 0;
     _bulkPostActions = null;
     _refreshDebounce?.cancel();
@@ -1331,6 +1338,7 @@ class AppController extends ChangeNotifier {
     archiveFolders = const [];
     smartFolders = const [];
     routingRules = const [];
+    lastRoutingBatchId = null;
     _archiveRepo = null;
     _routingRepo = null;
     _autoRouterEngine = null;
@@ -1429,10 +1437,12 @@ class AppController extends ChangeNotifier {
     }
     try {
       for (final uuid in deletedBlobs.difference(liveBlobs)) {
-        if (store.blobFile(uuid).existsSync()) await store.deleteBlob(uuid);
+        if (!store.isValidBlobId(uuid)) continue;
+        if (store.exists(uuid)) await store.deleteBlob(uuid);
       }
       for (final uuid in deletedThumbs.difference(liveThumbs)) {
-        if (store.blobFile(uuid).existsSync()) await store.deleteBlob(uuid);
+        if (!store.isValidBlobId(uuid)) continue;
+        if (store.exists(uuid)) await store.deleteBlob(uuid);
       }
     } catch (_) {}
   }
@@ -1469,6 +1479,8 @@ class AppController extends ChangeNotifier {
         _archiveRepo?.smartFolders() ?? Future.value(const <SmartFolder>[]),
         _routingRepo?.rules() ?? Future.value(const <RoutingRuleSpec>[]),
       ]);
+      // A lock closed the vault while this refresh was awaiting the DB.
+      if (!identical(_repo, repository)) return;
       views = results[0] as List<DocumentView>;
       workspaces = (results[1] as List<Workspace>)
           .where((w) => w.isDeleted == 0)
@@ -1486,9 +1498,19 @@ class AppController extends ChangeNotifier {
       unawaited(_cleanupDeletedAttachmentBlobs(results[4] as List<Attachment>));
       pinnedDocIds = results[5] as Set<String>;
       reminderSnoozes = results[6] as Map<String, int>;
-      archiveFolders = results[7] as List<ArchiveFolder>;
-      smartFolders = results[8] as List<SmartFolder>;
-      routingRules = results[9] as List<RoutingRuleSpec>;
+      final allFolders = results[7] as List<ArchiveFolder>;
+      archiveFolders = allFolders
+          .where((f) => isWorkspaceAccessible(f.workspaceId))
+          .toList();
+      smartFolders = (results[8] as List<SmartFolder>)
+          .where((s) => isWorkspaceAccessible(s.workspaceId))
+          .toList();
+      routingRules = (results[9] as List<RoutingRuleSpec>)
+          .where((r) => isWorkspaceAccessible(r.workspaceId))
+          .toList();
+      if (_routingRepo != null) {
+        lastRoutingBatchId = await _routingRepo!.latestBatchId();
+      }
       lastRefreshAt = DateTime.now();
       _armSnoozeTimer();
       _scheduleNotificationsRefresh();
@@ -1700,8 +1722,11 @@ class AppController extends ChangeNotifier {
       w.isPrivate == 1 && !isWorkspaceUnlocked(w.id);
 
   /// Public visibility predicate shared with the Web access backend so locked
-  /// private workspaces are never exposed through `/api/v1`.
-  bool isViewAccessible(DocumentView v) => !isWorkspaceLocked(v.workspace);
+  /// private workspaces and documents outside the active Inspection set are
+  /// never exposed through `/api/v1`.
+  bool isViewAccessible(DocumentView v) =>
+      !isWorkspaceLocked(v.workspace) &&
+      (!inspectionMode || _inspectionDocIds.contains(v.id));
 
   bool isWorkspaceAccessible(String workspaceId) {
     for (final w in workspaces) {
@@ -1716,6 +1741,10 @@ class AppController extends ChangeNotifier {
   /// Private workspaces currently hidden behind a PIN/biometric gate.
   List<Workspace> get lockedPrivateWorkspaces =>
       workspaces.where(isWorkspaceLocked).toList();
+
+  /// Workspaces available in archive pickers (locked private ones stay hidden).
+  List<Workspace> get visibleWorkspaces =>
+      workspaces.where((w) => !isWorkspaceLocked(w)).toList();
 
   /// Documents that live in locked private workspaces (never shown in lists).
   List<DocumentView> get hiddenPrivateViews =>
@@ -1854,18 +1883,20 @@ class AppController extends ChangeNotifier {
       if (!ok) return 'Биометрическая проверка не пройдена.';
     }
     _unlockedPrivateWorkspaces.add(workspaceId);
-    notifyListeners();
+    await refresh();
     return null;
   }
 
   void lockPrivateWorkspace(String workspaceId) {
     _unlockedPrivateWorkspaces.remove(workspaceId);
     notifyListeners();
+    unawaited(refresh());
   }
 
   void lockAllPrivateWorkspaces() {
     _unlockedPrivateWorkspaces.clear();
     notifyListeners();
+    unawaited(refresh());
   }
 
   List<Attachment> attachmentsFor(String docId) =>
@@ -1898,7 +1929,27 @@ class AppController extends ChangeNotifier {
     final list = await (repository.db.select(
       repository.db.attachments,
     )..where((t) => t.sha256Hash.equals(sha) & t.isDeleted.equals(0))).get();
-    return list;
+    final out = <Attachment>[];
+    for (final a in list) {
+      final v = await repository.loadView(a.documentId);
+      if (v != null && v.doc.isDeleted == 0 && _viewVisible(v)) out.add(a);
+    }
+    return out;
+  }
+
+  /// True when identical bytes exist only in locked private workspaces; such
+  /// hidden rows must never reveal their titles or block a visible import.
+  Future<bool> _hasHiddenDuplicateSha(String sha) async {
+    final repository = _repo;
+    if (repository == null) return false;
+    final list = await (repository.db.select(
+      repository.db.attachments,
+    )..where((t) => t.sha256Hash.equals(sha) & t.isDeleted.equals(0))).get();
+    for (final a in list) {
+      final v = await repository.loadView(a.documentId);
+      if (v != null && v.doc.isDeleted == 0 && !_viewVisible(v)) return true;
+    }
+    return false;
   }
 
   List<DocumentView> search(String query, {int limit = 12}) {
@@ -1992,9 +2043,11 @@ class AppController extends ChangeNotifier {
     final desktop = DesktopService.instance;
     if (!desktop.isDesktop) return;
     await desktop.setTrayEnabled(settings.trayEnabled);
-    await desktop.setPreventClose(
+    await desktop.setMinimizeToTray(
       settings.trayEnabled && settings.minimizeToTray,
     );
+    // Always intercept window close so tunnel/server/vault/temp cleanup runs.
+    await desktop.setPreventClose(true);
     await desktop.registerPanicHotkey(settings.panicHotkeyEnabled);
     if (desktop.autostartSupported) {
       await desktop.setAutostart(settings.autostart);
@@ -2281,11 +2334,22 @@ class AppController extends ChangeNotifier {
   Future<({String documentId, String attachmentId})?>
   _findParentAttachmentByFilename(String baseName) async {
     final atts = await repo.db.select(repo.db.attachments).get();
+    final visibleDocs = <String, bool>{};
+    Future<bool> visibleFor(String docId) async {
+      final known = visibleDocs[docId];
+      if (known != null) return known;
+      final v = await repo.loadView(docId);
+      final ok = v != null && v.doc.isDeleted == 0 && _viewVisible(v);
+      visibleDocs[docId] = ok;
+      return ok;
+    }
+
     final lower = baseName.toLowerCase();
     for (final a in atts) {
       if (a.isDeleted != 0) continue;
       if (a.role == 'signature') continue;
-      if (a.originalFilename.toLowerCase() == lower) {
+      if (a.originalFilename.toLowerCase() == lower &&
+          await visibleFor(a.documentId)) {
         return (documentId: a.documentId, attachmentId: a.id);
       }
     }
@@ -2294,7 +2358,8 @@ class AppController extends ChangeNotifier {
     for (final a in atts) {
       if (a.isDeleted != 0 || a.role == 'signature') continue;
       if (p.basenameWithoutExtension(a.originalFilename).toLowerCase() ==
-          stem) {
+              stem &&
+          await visibleFor(a.documentId)) {
         return (documentId: a.documentId, attachmentId: a.id);
       }
     }
@@ -2511,12 +2576,18 @@ class AppController extends ChangeNotifier {
         existingDocumentId: dup.documentId,
       );
     }
+    final hiddenDuplicate =
+        role != 'signature' &&
+        existing.isEmpty &&
+        await _hasHiddenDuplicateSha(sha);
     DocumentView? created;
     DocumentView? targetView;
     if (targetDocumentId != null) {
       targetView = await repository.loadView(targetDocumentId);
-      if (targetView == null) {
-        throw StateError('Документ для подписи не найден.');
+      if (targetView == null ||
+          targetView.doc.isDeleted != 0 ||
+          isWorkspaceLocked(targetView.workspace)) {
+        throw StateError('Документ для подписи недоступен.');
       }
     } else {
       created = await repository.createDocument(
@@ -2537,6 +2608,7 @@ class AppController extends ChangeNotifier {
       mimeType: mime,
       role: role,
       parentAttachmentId: parentAttachmentId,
+      skipDuplicateCheck: hiddenDuplicate,
     );
     if (res.isDuplicate && res.duplicateAttachment != null) {
       if (created != null) await repository.purgeDocument(created.id);
@@ -2833,8 +2905,15 @@ class AppController extends ChangeNotifier {
     }
     final target = att;
     if (target == null) return null;
-    // Never OCR attachments of deleted documents or locked private spaces.
-    if (viewById(target.documentId) == null) return null;
+    // Never OCR attachments of deleted documents, locked private spaces or
+    // documents under Legal Hold (attachments are immutable while locked).
+    final targetView = viewById(target.documentId);
+    if (targetView == null) return null;
+    if (targetView.doc.isLocked == 1) {
+      errorMessage = 'Документ под Legal Hold: повторное распознавание и изменение вложений запрещено.';
+      notifyListeners();
+      return null;
+    }
     if (ocrRunningIds.isNotEmpty) {
       errorMessage = 'Распознавание уже выполняется. Дождитесь завершения или отмените текущую операцию.';
       return null;
@@ -2959,7 +3038,14 @@ class AppController extends ChangeNotifier {
     if (!isUnlocked) return null;
     final repository = repo;
     final att = _allAttachments.where((a) => a.id == attachmentId).firstOrNull;
-    if (att == null || viewById(att.documentId) == null) return null;
+    if (att == null) return null;
+    final view = viewById(att.documentId);
+    if (view == null) return null;
+    if (view.doc.isLocked == 1) {
+      errorMessage = 'Документ под Legal Hold: редактирование вложений и текста OCR запрещено.';
+      notifyListeners();
+      return null;
+    }
     final normalized = OcrService.normalizeOcrText(text);
     final quality = const OcrQualityEvaluator().evaluate(
       text: normalized,
@@ -3311,7 +3397,9 @@ class AppController extends ChangeNotifier {
         try {
           final mime = VaultRepository.guessMimeType(name);
           final sha = await VaultRepository.hashFile(file);
-          final existing = await attachmentsBySha(sha);
+          final existing = isSig
+              ? const <Attachment>[]
+              : await attachmentsBySha(sha);
           if (existing.isNotEmpty) {
             final dup = existing.first;
             results.add(
@@ -3325,6 +3413,7 @@ class AppController extends ChangeNotifier {
             );
             continue;
           }
+          final hiddenDuplicate = !isSig && await _hasHiddenDuplicateSha(sha);
           String? parentAttId;
           if (isSig) {
             parentAttId = await _findParentAttachmentId(
@@ -3339,6 +3428,7 @@ class AppController extends ChangeNotifier {
             mimeType: mime,
             role: isSig ? 'signature' : role,
             parentAttachmentId: parentAttId,
+            skipDuplicateCheck: hiddenDuplicate,
           );
           if (res.isDuplicate && res.duplicateAttachment != null) {
             results.add(
@@ -3744,6 +3834,13 @@ class AppController extends ChangeNotifier {
     unawaited(refreshPcConnection());
   }
 
+  /// Windows/desktop is the primary vault and must keep 100% of originals;
+  /// only the Android on-demand client applies the configurable hybrid policy.
+  String get _effectiveSyncDownloadPolicy {
+    if (!kIsWeb && Platform.isAndroid) return settings.syncDownloadPolicy;
+    return 'full';
+  }
+
   SyncClient _syncClient() => SyncClient(
     repo: repo,
     syncKey: vault.syncKey,
@@ -3770,7 +3867,7 @@ class AppController extends ChangeNotifier {
     try {
       final result = await _syncClient().syncWith(
         device,
-        downloadPolicy: settings.syncDownloadPolicy,
+        downloadPolicy: _effectiveSyncDownloadPolicy,
         onProgress: (pr) {
           if (!silent) {
             syncProgress = pr;
@@ -3946,16 +4043,32 @@ class AppController extends ChangeNotifier {
         bytes[2] != 0x42 ||
         bytes[3] != 0x31)
       return false;
+    if (!repo.blobs.isValidBlobId(att.blobUuid)) return false;
+    // Verify decryption + SHA-256 before atomically installing the blob; a
+    // corrupt download must never occupy the final `.enc` path.
+    try {
+      final plain = await repo.blobs.decryptRawBytes(
+        bytes,
+        att.blobUuid,
+        repo.dek,
+        expectedSha256: att.sha256Hash,
+      );
+      plain.fillRange(0, plain.length, 0);
+    } catch (_) {
+      return false;
+    }
     final dst = repo.blobs.blobFile(att.blobUuid);
     final tmp = File('${dst.path}.part');
-    await tmp.writeAsBytes(bytes, flush: true);
-    if (dst.existsSync()) await dst.delete();
-    await tmp.rename(dst.path);
-    await repo.blobs.decryptBytes(
-      att.blobUuid,
-      repo.dek,
-      expectedSha256: att.sha256Hash,
-    );
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
+      if (dst.existsSync()) await dst.delete();
+      await tmp.rename(dst.path);
+    } catch (_) {
+      try {
+        if (tmp.existsSync()) await tmp.delete();
+      } catch (_) {}
+      return false;
+    }
     await (repo.db.update(
       repo.db.attachments,
     )..where((t) => t.id.equals(att.id))).write(
@@ -4002,7 +4115,7 @@ class AppController extends ChangeNotifier {
             notifyListeners();
           }
         },
-        downloadPolicy: settings.syncDownloadPolicy,
+        downloadPolicy: _effectiveSyncDownloadPolicy,
       );
       await syncLog.append(
         SyncLogEntry(
@@ -4099,7 +4212,7 @@ class AppController extends ChangeNotifier {
             notifyListeners();
           }
         },
-        downloadPolicy: settings.syncDownloadPolicy,
+        downloadPolicy: _effectiveSyncDownloadPolicy,
       );
       await syncLog.append(
         SyncLogEntry(
@@ -5069,7 +5182,11 @@ class AppController extends ChangeNotifier {
   /// Applies approved Dry Run decisions and remembers the batch for Undo.
   Future<String?> applyRoutingBatch(List<RoutingDecision> approved) async {
     if (!isUnlocked || approved.isEmpty) return null;
-    final batchId = await autoRouter.applyBatchSort(approved);
+    final visible = approved
+        .where((d) => viewById(d.documentId) != null)
+        .toList();
+    if (visible.isEmpty) return null;
+    final batchId = await autoRouter.applyBatchSort(visible);
     lastRoutingBatchId = batchId;
     await refresh();
     return batchId;
@@ -5115,8 +5232,15 @@ class AppController extends ChangeNotifier {
     )..where((t) => t.id.equals(attachmentId))).getSingleOrNull();
     if (rows == null ||
         rows.isDeleted != 0 ||
-        (rows.thumbBlobUuid ?? '').isNotEmpty ||
         !repository.blobs.exists(rows.blobUuid)) {
+      return;
+    }
+    final view = viewById(rows.documentId);
+    if (view == null || view.doc.isLocked == 1) return;
+    // Regenerate when the metadata points to a thumb missing on this device
+    // (e.g. freshly synchronised on-demand attachment).
+    if ((rows.thumbBlobUuid ?? '').isNotEmpty &&
+        repository.blobs.exists(rows.thumbBlobUuid!)) {
       return;
     }
     try {
@@ -5463,12 +5587,88 @@ class AppController extends ChangeNotifier {
       auditPayload: {'is_pinned_offline': pinned},
     );
     await refresh();
+    if (pinned) unawaited(_prefetchMissingOriginals([documentId]));
   }
 
   Future<void> setFolderPinnedOffline(String folderId, bool pinned) async {
     if (!isUnlocked) return;
     await blobCacheManager.markFolderPinnedOffline(folderId, pinned);
     await refresh();
+    if (pinned) {
+      final allFolders = await repo.db.select(repo.db.archiveFolders).get();
+      final ids = <String>{folderId};
+      var changed = true;
+      while (changed) {
+        changed = false;
+        for (final f in allFolders) {
+          if (f.parentId != null && ids.contains(f.parentId) && ids.add(f.id)) {
+            changed = true;
+          }
+        }
+      }
+      final docIds = <String>[];
+      for (final v in visibleViews) {
+        if (v.doc.isDeleted == 0 &&
+            ids.contains(v.doc.folderId) &&
+            v.attachments.any(
+              (a) =>
+                  a.isDeleted == 0 &&
+                  a.role != 'signature' &&
+                  !repo.blobs.exists(a.blobUuid),
+            )) {
+          docIds.add(v.id);
+        }
+      }
+      unawaited(_prefetchMissingOriginals(docIds));
+    }
+  }
+
+  /// Downloads missing originals of pinned/hot documents on the Android
+  /// on-demand client (priority-0 LAN/VPN transfer, not blocking the UI).
+  Future<void> _prefetchMissingOriginals(Iterable<String> documentIds) async {
+    if (!isUnlocked || kIsWeb || !Platform.isAndroid) return;
+    final session = _vaultSession;
+    for (final docId in documentIds) {
+      if (!isUnlocked || _disposed || session != _vaultSession) return;
+      DocumentView? view;
+      try {
+        view = await repo.loadView(docId);
+      } catch (_) {
+        continue;
+      }
+      if (view == null || view.doc.isDeleted != 0) continue;
+      for (final att in view.attachments) {
+        if (!isUnlocked || _disposed || session != _vaultSession) return;
+        if (att.isDeleted != 0 || att.role == 'signature') continue;
+        if (repo.blobs.exists(att.blobUuid)) continue;
+        try {
+          final plain = await _blobCacheManager?.ensureOriginalAvailable(
+            att.id,
+          );
+          if (plain != null) plain.fillRange(0, plain.length, 0);
+        } catch (_) {
+          // Offline/PC unavailable: stay remote-only and refresh on demand.
+          break;
+        }
+      }
+    }
+  }
+
+  /// True when the document or any ancestor folder is pinned offline.
+  Future<bool> _hasPinnedAncestorFolder(DocumentView v) async {
+    var fid = v.doc.folderId;
+    if (fid == null && v.doc.isPinnedOffline != 1) return false;
+    if (v.doc.isPinnedOffline == 1) return true;
+    final all = await repo.db.select(repo.db.archiveFolders).get();
+    final byId = {for (final f in all) f.id: f};
+    var guard = 0;
+    while (fid != null && guard++ < 128) {
+      final f = byId[fid];
+      if (f == null) return false;
+      if (f.isPinnedOffline == 1) return true;
+      fid = f.parentId;
+    }
+    return false;
   }
 
   /// Re-derives the KEK from [password] and checks the vault KCV without
@@ -5536,7 +5736,11 @@ class AppController extends ChangeNotifier {
     void Function(BulkImportState state)? onProgress,
   }) async {
     if (!isUnlocked || busy) return null;
-    final service = BulkImportService(repo: repo, archive: archiveRepo);
+    final service = BulkImportService(
+      repo: repo,
+      archive: archiveRepo,
+      isWorkspaceAccessible: isWorkspaceAccessible,
+    );
     final importedDocIds = <String>[];
     final state = await service.importDirectory(
       directory,
@@ -5674,6 +5878,24 @@ class AppController extends ChangeNotifier {
           keepLocalDuration: Duration(days: days),
         );
       }
+      // Materialise offline pins + auto-pin for hot docs: flags protect files
+      // from eviction, but missing originals must actually be downloaded.
+      final prefetch = <String>[];
+      for (final v in visibleViews) {
+        if (v.doc.isDeleted != 0) continue;
+        final missing = v.attachments.any(
+          (a) =>
+              a.isDeleted == 0 &&
+              a.role != 'signature' &&
+              !repo.blobs.exists(a.blobUuid),
+        );
+        if (!missing) continue;
+        if (await _hasPinnedAncestorFolder(v) ||
+            await _isHotDocumentForAutoPin(v.id)) {
+          prefetch.add(v.id);
+        }
+      }
+      if (prefetch.isNotEmpty) unawaited(_prefetchMissingOriginals(prefetch));
     } catch (e) {
       SafeLog.warn(
         'Archive cache maintenance failed: ${e.runtimeType}',
@@ -5980,21 +6202,73 @@ class AppController extends ChangeNotifier {
 
   static const String _tunnelTokenKey = 'docradar.web.tunnel.token';
   static const String _telegramTokenKey = 'docradar.telegram.bot_token';
+  static const String _webPinKey = 'docradar.web.pin';
+  String _webAccessPin = '';
+  static final RegExp _webPinPattern = RegExp(r'^\d{6}$');
+
+  Future<void> _loadWebAccessPin() async {
+    String stored = '';
+    try {
+      stored = ((await secureStore.read(_webPinKey)) ?? '').trim();
+    } catch (_) {}
+    final legacy = settings.webAccessPin.trim();
+    var migrated = false;
+    if (_webPinPattern.hasMatch(stored)) {
+      _webAccessPin = stored;
+      migrated = true;
+    } else if (_webPinPattern.hasMatch(legacy)) {
+      _webAccessPin = legacy;
+      try {
+        await secureStore.write(_webPinKey, legacy);
+        migrated = true;
+      } catch (_) {
+        // Keep the legacy fallback in config.json until the secure store works.
+      }
+    } else {
+      _webAccessPin = '';
+    }
+    if (migrated && settings.webAccessPin.isNotEmpty) {
+      settings.webAccessPin = '';
+      try {
+        await settings.save(settingsFile);
+      } catch (_) {}
+    }
+  }
 
   String ensureWebPin() {
-    final current = settings.webAccessPin.trim();
-    if (RegExp(r'^\d{6}$').hasMatch(current)) return current;
+    final current = _webAccessPin.trim();
+    if (_webPinPattern.hasMatch(current)) return current;
     final pin = WebAuthService.generatePin();
-    settings.webAccessPin = pin;
-    unawaited(_persistSettingsQuietly());
+    _webAccessPin = pin;
+    unawaited(_persistGeneratedPin(pin));
     return pin;
+  }
+
+  Future<void> _persistGeneratedPin(String pin) async {
+    try {
+      await secureStore.write(_webPinKey, pin);
+      if (settings.webAccessPin.isNotEmpty) {
+        settings.webAccessPin = '';
+        await _persistSettingsQuietly();
+      }
+    } catch (_) {
+      // Secure storage unavailable: keep an old-build fallback so the user
+      // does not lose access to the web PIN; migrated on next successful init.
+      settings.webAccessPin = pin;
+      await _persistSettingsQuietly(includeLegacyWebPin: true);
+    }
   }
 
   String get currentWebAccessPin => ensureWebPin();
 
-  Future<void> _persistSettingsQuietly() async {
+  Future<void> _persistSettingsQuietly({
+    bool includeLegacyWebPin = false,
+  }) async {
     try {
-      await settings.save(settingsFile);
+      await settings.save(
+        settingsFile,
+        includeLegacyWebPin: includeLegacyWebPin,
+      );
     } catch (_) {}
   }
 
@@ -6030,6 +6304,8 @@ class AppController extends ChangeNotifier {
     }
     if (webAccessBusy) return 'Настройка веб-доступа уже выполняется.';
     webAccessBusy = true;
+    final gen = ++_webStartGen;
+    bool stale() => _disposed || !isUnlocked || gen != _webStartGen;
     webAccessMessage = null;
     notifyListeners();
     try {
@@ -6037,7 +6313,8 @@ class AppController extends ChangeNotifier {
         ensureWebPin();
         final auth = WebAuthService(
           db: repo.db,
-          pinProvider: () => settings.webAccessPin,
+          pinProvider: ensureWebPin,
+          idleTimeoutMinutes: () => _webSessionIdleLimitMinutes,
         );
         final backend = WebVaultBackend(
           repo: repo,
@@ -6049,7 +6326,9 @@ class AppController extends ChangeNotifier {
             unawaited(_onWebImported(docId, attId));
           },
           isVisible: isViewAccessible,
-          isWorkspaceAccessible: isWorkspaceAccessible,
+          isWorkspaceAccessible: (id) =>
+              !inspectionMode && isWorkspaceAccessible(id),
+          canUpload: () => !inspectionMode,
         );
         final server = WebAccessServer(
           webClientDir: _resolveWebClientDir(),
@@ -6059,6 +6338,10 @@ class AppController extends ChangeNotifier {
           version: appVersionName,
         );
         await server.start();
+        if (stale()) {
+          await server.stop();
+          return 'Веб-доступ остановлен.';
+        }
         webAccessServer = server;
         _webAuth = auth;
       }
@@ -6067,6 +6350,10 @@ class AppController extends ChangeNotifier {
       final token =
           tokenOverride ??
           ((await secureStore.read(_tunnelTokenKey)) ?? '').trim();
+      if (stale()) {
+        await stopWebAccess(disableSetting: false);
+        return 'Веб-доступ остановлен.';
+      }
       final domain = (domainOverride ?? settings.webAccessDomain).trim();
 
       var cloudflaredPath = 'cloudflared';
@@ -6074,8 +6361,13 @@ class AppController extends ChangeNotifier {
         try {
           final exe = await cloudflaredDownloader.ensureBinary(appDir: appDir);
           cloudflaredPath = exe.path;
+          if (stale()) {
+            await stopWebAccess(disableSetting: false);
+            return 'Веб-доступ остановлен.';
+          }
         } catch (e) {
           final message = 'Не удалось подготовить cloudflared: $e';
+          await stopWebAccess(disableSetting: false);
           webAccessMessage = message;
           notifyListeners();
           return message;
@@ -6089,6 +6381,10 @@ class AppController extends ChangeNotifier {
       if (oldTunnel != null) {
         await oldTunnel.stop();
         await oldTunnel.dispose();
+      }
+      if (stale()) {
+        await stopWebAccess(disableSetting: false);
+        return 'Веб-доступ остановлен.';
       }
       final tunnel = TunnelManager(
         localPort: webAccessServer!.actualPort,
@@ -6110,10 +6406,17 @@ class AppController extends ChangeNotifier {
         token: token.isEmpty ? null : token,
         domain: domain.isEmpty ? null : domain,
       );
+      if (stale()) {
+        await stopWebAccess(disableSetting: false);
+        return 'Веб-доступ остановлен.';
+      }
       if (state.status != TunnelStatus.online) {
-        webAccessMessage = state.message ?? 'tunnel_error';
+        final message = state.message ?? 'tunnel_error';
+        // Never leave a half-started server/tunnel or watchdog behind.
+        await stopWebAccess(disableSetting: false);
+        webAccessMessage = message;
         notifyListeners();
-        return 'Туннель не запустился: ${state.message ?? 'неизвестная ошибка'}';
+        return 'Туннель не запустился: $message';
       }
       if (persistEnabled) {
         settings.webAccessEnabled = true;
@@ -6125,6 +6428,7 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (e) {
+      await stopWebAccess(disableSetting: false);
       webAccessMessage = _friendlyError(e);
       notifyListeners();
       return webAccessMessage;
@@ -6135,6 +6439,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> stopWebAccess({bool disableSetting = true}) async {
+    _webStartGen++;
     await _tunnelSub?.cancel();
     _tunnelSub = null;
     final tunnel = tunnelManager;
@@ -6178,7 +6483,8 @@ class AppController extends ChangeNotifier {
 
   Future<String> rotateWebAccessPin() async {
     final pin = WebAuthService.generatePin();
-    await updateSettings((s) => s.webAccessPin = pin);
+    _webAccessPin = pin;
+    await _persistGeneratedPin(pin);
     await revokeAllWebSessions();
     return pin;
   }
@@ -6190,7 +6496,8 @@ class AppController extends ChangeNotifier {
         _webAuth ??
         WebAuthService(
           db: repository.db,
-          pinProvider: () => settings.webAccessPin,
+          pinProvider: ensureWebPin,
+          idleTimeoutMinutes: () => _webSessionIdleLimitMinutes,
         );
     return auth.recentSessions(limit: limit);
   }
@@ -6202,7 +6509,8 @@ class AppController extends ChangeNotifier {
         _webAuth ??
         WebAuthService(
           db: repository.db,
-          pinProvider: () => settings.webAccessPin,
+          pinProvider: ensureWebPin,
+          idleTimeoutMinutes: () => _webSessionIdleLimitMinutes,
         );
     final n = await auth.revokeAll();
     if (isUnlocked) await refresh();
@@ -6283,6 +6591,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> sendTelegramTest() async {
+    if (kIsWeb ||
+        !(Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+      return false;
+    }
     final token = await telegramToken();
     return telegramNotifier.sendTest(
       enabled: settings.telegramEnabled,
@@ -6416,6 +6728,19 @@ class AppController extends ChangeNotifier {
     } finally {
       client.close(force: true);
     }
+  }
+
+  /// Graceful shutdown for window close/tray Quit: locks the vault, stops the
+  /// tunnel/server and scrubs temporary decrypted files before process exit.
+  Future<void> prepareForExit() async {
+    try {
+      if (stage == VaultStage.unlocked || _repo != null) {
+        await lock();
+      } else {
+        await stopWebAccess(disableSetting: false);
+        await DatabaseKillSwitch.scrubVaultTemp(vaultDir);
+      }
+    } catch (_) {}
   }
 
   void dispose() {

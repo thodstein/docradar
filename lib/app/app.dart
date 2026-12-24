@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show HardwareKeyboard;
@@ -38,6 +39,7 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
   DateTime _lastActivity = DateTime.now();
   Timer? _idleTimer;
   Timer? _backgroundLockTimer;
+  DateTime? _backgroundedAt;
 
   @override
   void initState() {
@@ -114,6 +116,15 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
           }
         },
         onWebStop: () => _controller.stopWebAccess(),
+        onWebOpenCb: () async {
+          await DesktopService.instance.showWindow();
+          final router = _router;
+          if (router != null) router.go('/web-access');
+        },
+        onQuitCb: () async {
+          await _controller.prepareForExit();
+          exit(0);
+        },
       );
     } catch (_) {}
     try {
@@ -129,8 +140,27 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      final backgroundedAt = _backgroundedAt;
+      _backgroundedAt = null;
       _backgroundLockTimer?.cancel();
       _backgroundLockTimer = null;
+      if (backgroundedAt == null ||
+          !mounted ||
+          !_controller.isUnlocked ||
+          _controller.onboardingRecoveryKey != null) {
+        return;
+      }
+      AppSettings? s;
+      try {
+        s = _controller.settings;
+      } catch (_) {}
+      if (s == null || s.lockOnHide) return;
+      final delayMinutes = s.pauseAutoLockMinutes;
+      if (delayMinutes <= 0 ||
+          DateTime.now().difference(backgroundedAt) >=
+              Duration(minutes: delayMinutes)) {
+        _triggerBackgroundLock();
+      }
       return;
     }
     if (state != AppLifecycleState.hidden && state != AppLifecycleState.paused)
@@ -138,6 +168,7 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
     if (!mounted) return;
     if (!_controller.isUnlocked || _controller.onboardingRecoveryKey != null)
       return;
+    _backgroundedAt ??= DateTime.now();
     AppSettings? s;
     try {
       s = _controller.settings;
@@ -153,11 +184,26 @@ class _DocRadarAppState extends State<DocRadarApp> with WidgetsBindingObserver {
       return;
     }
     _backgroundLockTimer?.cancel();
-    _backgroundLockTimer = Timer(Duration(minutes: delayMinutes), () {
-      if (!mounted || !_controller.isUnlocked) return;
-      if (_controller.onboardingRecoveryKey != null) return;
-      unawaited(_controller.lock());
-    });
+    _backgroundLockTimer = Timer(
+      Duration(minutes: delayMinutes),
+      _triggerBackgroundLock,
+    );
+  }
+
+  void _triggerBackgroundLock() {
+    if (!mounted || !_controller.isUnlocked) return;
+    if (_controller.onboardingRecoveryKey != null) return;
+    if (_controller.busy || _controller.importing || _controller.syncing) {
+      // Never drop the background lock while a sync/import/OCR operation is
+      // running; retry shortly and lock as soon as it finishes.
+      _backgroundLockTimer?.cancel();
+      _backgroundLockTimer = Timer(
+        const Duration(seconds: 2),
+        _triggerBackgroundLock,
+      );
+      return;
+    }
+    unawaited(_controller.lock());
   }
 
   void _onControllerChanged() {

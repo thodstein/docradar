@@ -5,15 +5,18 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:docradar/app/app_controller.dart';
 import 'package:docradar/app/web_vault_backend.dart';
+import 'package:docradar/core/crypto/blob_store.dart';
 import 'package:docradar/core/crypto/crypto_service.dart';
 import 'package:docradar/core/crypto/drb1.dart';
 import 'package:docradar/core/documents/cover_letter_generator.dart';
 import 'package:docradar/core/documents/ocr_diff.dart';
 import 'package:docradar/core/import/eml_parser.dart';
 import 'package:docradar/core/security/telegram_notifier.dart';
+import 'package:docradar/core/webauth/web_crypto.dart';
 import 'package:docradar/core/web_server/web_api_backend.dart';
 import 'package:docradar/core/web_server/web_auth_middleware.dart';
 import 'package:docradar/data/models.dart';
+import 'package:docradar/features/archive/domain/routing_decision.dart';
 import 'package:docradar/services/export_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -620,6 +623,215 @@ void main() {
           ),
         ),
         throwsA(isA<FormatException>()),
+      );
+
+      // Upload into a folder of another accessible workspace keeps that
+      // workspace (never silently puts the card into the default workspace).
+      final otherWs = await c.repo.createWorkspace('Работа');
+      final otherFolder = await c.archiveRepo.createFolder(
+        workspaceId: otherWs.id,
+        name: 'Договоры',
+      );
+      final plain = Uint8List.fromList(utf8.encode('valid-web-upload'));
+      const uploadUuid = 'upload-uuid-valid-1';
+      final good = await Drb1ChunkCipher.encrypt(
+        plain,
+        c.vault.dek,
+        uploadUuid,
+      );
+      final uploaded = await backend.importEncrypted(
+        WebUploadRequest(
+          blobUuid: uploadUuid,
+          filename: 'scan.pdf',
+          mimeType: 'application/pdf',
+          encryptedBlob: good.bytes,
+          nonceB64: base64Encode(good.baseNonce),
+          sha256: WebCrypto.sha256Hex(plain),
+          sizeBytes: good.bytes.length,
+          plainBytes: plain.length,
+          folderId: otherFolder.id,
+        ),
+      );
+      final uploadedView = await c.repo.loadView(
+        uploaded['document_id'].toString(),
+      );
+      expect(uploadedView, isNotNull);
+      expect(uploadedView!.doc.workspaceId, otherWs.id);
+      expect(uploadedView.doc.folderId, otherFolder.id);
+      expect(uploadedView.isArchived, isTrue);
+    });
+  });
+
+  group('Audit fixes regressions', () {
+    test('BlobStore rejects traversal and invalid blob identifiers', () {
+      final dir = Directory.systemTemp.createTempSync('docradar_blob_guard_');
+      addTearDown(() {
+        try {
+          if (dir.existsSync()) dir.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final store = BlobStore(blobsDir: dir, tempDir: dir);
+      expect(store.isValidBlobId('valid-uuid_123'), isTrue);
+      expect(store.isValidBlobId('../escape'), isFalse);
+      expect(store.isValidBlobId('a/b'), isFalse);
+      expect(store.isValidBlobId(''), isFalse);
+      expect(() => store.blobFile('../escape'), throwsFormatException);
+      expect(store.exists('../escape'), isFalse);
+    });
+
+    test('Legal Hold blocks manual OCR edits and reprocessing', () async {
+      final c = await unlocked();
+      addTearDown(() async {
+        try {
+          await c.lock();
+        } catch (_) {}
+        c.dispose();
+      });
+      final doc = await c.repo.createDocument(
+        const DocumentDraft(title: 'Несгораемый'),
+      );
+      final added = await c.repo.addAttachmentBytes(
+        doc.id,
+        _png(),
+        filename: 'scan.png',
+        mimeType: 'image/png',
+      );
+      await c.refresh();
+      expect(await c.setDocumentLegalHold(doc.id, true), isTrue);
+      c.errorMessage = null;
+      expect(
+        await c.updateOcrTextManually(added.attachment!.id, 'нельзя'),
+        isNull,
+      );
+      expect(c.errorMessage, contains('Legal Hold'));
+      c.errorMessage = null;
+      expect(await c.runOcrForAttachment(added.attachment!.id), isNull);
+      expect(c.errorMessage, contains('Legal Hold'));
+    });
+
+    test(
+      'Batch Undo survives refresh and clears/restores suggestions',
+      () async {
+        final c = await unlocked();
+        addTearDown(() async {
+          try {
+            await c.lock();
+          } catch (_) {}
+          c.dispose();
+        });
+        final folder = await c.archiveRepo.createFolder(name: 'Договоры');
+        final doc = await c.repo.createDocument(
+          DocumentDraft(
+            title: 'Договор с подсказкой',
+            customFields: {
+              'routing_suggestion_folder_id': folder.id,
+              'routing_suggestion_confidence': 0.6,
+              'routing_suggestion_reason': 'тест',
+            },
+          ),
+        );
+        await c.refresh();
+        final batchId = await c.applyRoutingBatch([
+          RoutingDecision(
+            documentId: doc.id,
+            targetFolderId: folder.id,
+            resolvedPath: 'Договоры',
+            confidence: 0.6,
+            source: 'taxonomy',
+            reason: 'тест',
+            autoActions: const {
+              'tags': ['Тест'],
+              'retention_years': 3,
+            },
+          ),
+        ]);
+        expect(batchId, isNotNull);
+        await c.refresh();
+        expect(c.lastRoutingBatchId, batchId);
+        final moved = (await c.repo.loadView(doc.id))!;
+        expect(moved.doc.folderId, folder.id);
+        expect(
+          moved.doc.customFieldsJson,
+          isNot(contains('routing_suggestion_')),
+        );
+
+        await c.undoRoutingBatch(batchId!);
+        expect(c.lastRoutingBatchId, isNull);
+        final restored = (await c.repo.loadView(doc.id))!;
+        expect(restored.doc.folderId, isNull);
+        expect(restored.doc.customFieldsJson, contains('routing_suggestion_'));
+      },
+    );
+
+    test(
+      'legacy web PIN migrates out of settings.json into secure store',
+      () async {
+        final dir = Directory(p.join(root.path, 'DocRadar'))
+          ..createSync(recursive: true);
+        final settingsFile = File(p.join(dir.path, 'settings.json'));
+        settingsFile.writeAsStringSync(
+          jsonEncode({'web_access_pin': '654321'}),
+        );
+        final store = MemoryKeyStore();
+        final c = AppController(
+          rootDirOverride: root,
+          secureStore: store,
+          kdfParams: KdfParams.fast,
+          useLocalAuth: false,
+        );
+        addTearDown(c.dispose);
+        await c.init();
+        expect(c.ensureWebPin(), '654321');
+        expect(c.settings.webAccessPin, isEmpty);
+        expect(await store.read('docradar.web.pin'), '654321');
+        expect(settingsFile.readAsStringSync(), isNot(contains('654321')));
+      },
+    );
+
+    test('locked private workspace archive metadata stays hidden', () async {
+      final c = await unlocked();
+      addTearDown(() async {
+        try {
+          await c.lock();
+        } catch (_) {}
+        c.dispose();
+      });
+      final privateWs = await c.repo.createWorkspace(
+        'Секретное',
+        isPrivate: true,
+      );
+      final privateFolder = await c.archiveRepo.createFolder(
+        workspaceId: privateWs.id,
+        name: 'Секретная папка',
+      );
+      await c.routingRepo.saveRule(
+        workspaceId: privateWs.id,
+        name: 'Секретное правило',
+        conditions: {
+          'op': 'AND',
+          'rules': [
+            {'field': 'title', 'operator': 'contains', 'value': 'секрет'},
+          ],
+        },
+      );
+      await c.refresh();
+      expect(
+        c.archiveFolders.map((f) => f.id),
+        isNot(contains(privateFolder.id)),
+      );
+      expect(
+        c.routingRules.map((r) => r.name),
+        isNot(contains('Секретное правило')),
+      );
+      // Unlocking via PIN refreshes archive metadata; locking hides it again.
+      await c.setWorkspacePin(privateWs.id, '2468');
+      expect(await c.unlockPrivateWorkspace(privateWs.id, pin: '2468'), isNull);
+      expect(c.archiveFolders.map((f) => f.id), contains(privateFolder.id));
+      c.lockPrivateWorkspace(privateWs.id);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(
+        c.archiveFolders.map((f) => f.id),
+        isNot(contains(privateFolder.id)),
       );
     });
   });

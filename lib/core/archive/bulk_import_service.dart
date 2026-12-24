@@ -69,11 +69,16 @@ class BulkImportService {
     required this.repo,
     required this.archive,
     DeduplicationService? dedup,
+    this.isWorkspaceAccessible,
   }) : dedup = dedup ?? const DeduplicationService();
 
   final VaultRepository repo;
   final ArchiveRepository archive;
   final DeduplicationService dedup;
+
+  /// Locked private workspaces are invisible, so an identical file there must
+  /// not be reported as a duplicate of a visible import.
+  final bool Function(String workspaceId)? isWorkspaceAccessible;
 
   static const supportedExtensions = {
     'pdf',
@@ -167,6 +172,11 @@ class BulkImportService {
           .replaceAll('\\', '/')
           .replaceAll(RegExp(r'^/+|/+$'), '');
       if (clean.isEmpty) return rootFolderId ?? '';
+      if (!options.preserveStructure &&
+          rootFolderId != null &&
+          rootFolderId.isNotEmpty) {
+        return rootFolderId;
+      }
       if (folderCache.containsKey(clean)) return folderCache[clean]!;
       final parentRel = p.posix.dirname(clean);
       final parentId = parentRel == '.' || parentRel.isEmpty
@@ -218,11 +228,18 @@ class BulkImportService {
           final sha = await dedup.hashFile(file);
           final existing = await repo.db
               .customSelect(
-                'SELECT document_id FROM attachments WHERE sha256_hash = ? AND is_deleted = 0 LIMIT 1',
+                'SELECT a.document_id, d.workspace_id FROM attachments a '
+                'JOIN documents d ON d.id = a.document_id '
+                'WHERE a.sha256_hash = ? AND a.is_deleted = 0 '
+                'AND d.is_deleted = 0',
                 variables: [Variable.withString(sha)],
               )
               .get();
-          if (existing.isNotEmpty) {
+          final visibleDuplicate = existing.any((row) {
+            final ws = (row.data['workspace_id'] ?? '').toString();
+            return isWorkspaceAccessible?.call(ws) ?? true;
+          });
+          if (visibleDuplicate) {
             duplicates++;
             processed++;
             continue;
@@ -261,6 +278,9 @@ class BulkImportService {
             file,
             filename: name,
             mimeType: VaultRepository.guessMimeType(name),
+            // Only hidden (locked private workspace) rows remain in `existing`;
+            // they must not block or fail the visible import.
+            skipDuplicateCheck: existing.isNotEmpty,
           );
           if (added.attachment == null) {
             try {

@@ -825,7 +825,10 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
     );
     if (!mounted) return;
     if (job == null) {
-      setState(() => _ocrMessage = 'Не удалось сохранить текст OCR.');
+      setState(
+        () => _ocrMessage =
+            controller.errorMessage ?? 'Не удалось сохранить текст OCR.',
+      );
       return;
     }
     setState(() {

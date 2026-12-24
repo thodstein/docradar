@@ -136,15 +136,30 @@ class BlobCacheManager {
     final att = await _attachment(attachmentId);
     if (att == null) throw const BlobCacheException('Вложение не найдено.');
     try {
-      if (att.isCachedLocally == 1 && repo.blobs.exists(att.blobUuid)) {
-        final plain = await repo.blobs.decryptBytes(
-          att.blobUuid,
-          repo.dek,
-          expectedSha256: att.sha256Hash,
-        );
-        await _patchAttachment(att.id, lastAccessedAt: _nowMs());
-        onProgress?.call(1);
-        return plain;
+      if (repo.blobs.exists(att.blobUuid)) {
+        try {
+          final plain = await repo.blobs.decryptBytes(
+            att.blobUuid,
+            repo.dek,
+            expectedSha256: att.sha256Hash,
+          );
+          await _patchAttachment(
+            att.id,
+            isCachedLocally: true,
+            localState: 'available',
+            lastAccessedAt: _nowMs(),
+          );
+          onProgress?.call(1);
+          return plain;
+        } catch (_) {
+          // Corrupt cached copy: drop it and fetch a fresh original.
+          await repo.blobs.deleteBlob(att.blobUuid);
+          await _patchAttachment(
+            att.id,
+            isCachedLocally: false,
+            localState: 'missing',
+          );
+        }
       }
       final downloader = encryptedDownloader;
       if (downloader == null) {
@@ -159,17 +174,26 @@ class BlobCacheManager {
       if (encrypted == null || encrypted.isEmpty) {
         throw const BlobCacheException('Не удалось скачать оригинал с ПК.');
       }
-      repo.blobs.blobsDir.createSync(recursive: true);
-      final target = repo.blobs.blobFile(att.blobUuid);
-      final part = File('${target.path}.part');
-      await part.writeAsBytes(encrypted, flush: true);
-      if (target.existsSync()) target.deleteSync();
-      await part.rename(target.path);
-      final plain = await repo.blobs.decryptBytes(
+      // Verify ciphertext + SHA-256 in memory before touching the blob store.
+      final plain = await repo.blobs.decryptRawBytes(
+        encrypted,
         att.blobUuid,
         repo.dek,
         expectedSha256: att.sha256Hash,
       );
+      repo.blobs.blobsDir.createSync(recursive: true);
+      final target = repo.blobs.blobFile(att.blobUuid);
+      final part = File('${target.path}.part');
+      try {
+        await part.writeAsBytes(encrypted, flush: true);
+        if (target.existsSync()) target.deleteSync();
+        await part.rename(target.path);
+      } catch (_) {
+        try {
+          if (part.existsSync()) part.deleteSync();
+        } catch (_) {}
+        rethrow;
+      }
       await _patchAttachment(
         att.id,
         isCachedLocally: true,

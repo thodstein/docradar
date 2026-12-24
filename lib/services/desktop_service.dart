@@ -30,8 +30,12 @@ class DesktopService with WindowListener, TrayListener {
   Future<void> Function()? onTraySync;
   Future<void> Function()? onHidden;
   Future<void> Function()? onTrayWebStop;
+  Future<void> Function()? onQuit;
+  Future<void> Function()? onTrayWebOpen;
   String? _webUrl;
   bool _trayUnlocked = false;
+  bool _minimizeToTray = false;
+  bool _quitting = false;
 
   /// `flutter test` runs on the host OS but without native plugins; platform
   /// channels are unavailable there, so every desktop integration is disabled.
@@ -59,6 +63,8 @@ class DesktopService with WindowListener, TrayListener {
     Future<void> Function()? onSync,
     Future<void> Function()? onHiddenCb,
     Future<void> Function()? onWebStop,
+    Future<void> Function()? onQuitCb,
+    Future<void> Function()? onWebOpenCb,
   }) async {
     onPanicLock = onPanic ?? onPanicLock;
     onShowFromTray = onShow ?? onShowFromTray;
@@ -66,6 +72,8 @@ class DesktopService with WindowListener, TrayListener {
     onTraySync = onSync ?? onTraySync;
     onHidden = onHiddenCb ?? onHidden;
     onTrayWebStop = onWebStop ?? onTrayWebStop;
+    onQuit = onQuitCb ?? onQuit;
+    onTrayWebOpen = onWebOpenCb ?? onTrayWebOpen;
     if (!isDesktop || _initialized) return;
     _initialized = true;
     final wm = WindowManager.instance;
@@ -153,6 +161,25 @@ class DesktopService with WindowListener, TrayListener {
       await WindowManager.instance.setPreventClose(value);
       _preventClose = value;
     } catch (_) {}
+  }
+
+  Future<void> setMinimizeToTray(bool value) async {
+    _minimizeToTray = value;
+  }
+
+  Future<void> _quit() async {
+    if (_quitting) return;
+    _quitting = true;
+    try {
+      final cb = onQuit;
+      if (cb != null) {
+        await cb();
+      } else {
+        exit(0);
+      }
+    } catch (_) {
+      exit(0);
+    }
   }
 
   Future<void> setTrayEnabled(bool enabled) async {
@@ -324,8 +351,10 @@ class DesktopService with WindowListener, TrayListener {
   // WindowListener / TrayListener
   @override
   void onWindowClose() {
-    if (_trayReady) {
+    if (_trayReady && _minimizeToTray) {
       hideToTray();
+    } else {
+      unawaited(_quit());
     }
   }
 
@@ -349,8 +378,14 @@ class DesktopService with WindowListener, TrayListener {
       case 'sync':
         onTraySync?.call();
       case 'web-status':
-      case 'web-qr':
         onShowFromTray?.call();
+      case 'web-qr':
+        final openWeb = onTrayWebOpen;
+        if (openWeb != null) {
+          unawaited(openWeb());
+        } else {
+          onShowFromTray?.call();
+        }
       case 'web-copy':
         final url = _webUrl;
         if (url != null) {
@@ -359,7 +394,7 @@ class DesktopService with WindowListener, TrayListener {
       case 'web-stop':
         onTrayWebStop?.call();
       case 'quit':
-        exit(0);
+        unawaited(_quit());
     }
   }
 }

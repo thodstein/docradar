@@ -360,18 +360,39 @@ class SyncFolderTransport {
       for (final att in atts) {
         await _waitIfPaused();
         if (att.isDeleted != 0) continue;
-        final src = repo.blobs.blobFile(att.blobUuid);
-        if (!src.existsSync()) continue;
-        final rel = 'blobs/${att.blobUuid}.enc';
-        if (await store.exists(rel)) continue;
-        try {
-          await store.putFile(rel, src);
-          blobsUploaded++;
-        } catch (e) {
-          SafeLog.warn(
-            'Sync folder blob publish failed: ${e.runtimeType}',
-            name: 'sync',
-          );
+        final ids = <String>[
+          if (repo.blobs.isValidBlobId(att.blobUuid)) att.blobUuid,
+          if (repo.blobs.isValidBlobId(att.thumbBlobUuid ?? ''))
+            att.thumbBlobUuid!,
+        ];
+        for (final id in ids) {
+          final src = repo.blobs.blobFile(id);
+          if (!src.existsSync()) continue;
+          final rel = 'blobs/$id.enc';
+          if (await store.exists(rel)) {
+            if (id == att.blobUuid) {
+              await repo.db.customStatement(
+                "UPDATE attachments SET synced_to_primary = 1, is_cached_locally = 1, local_state = 'available' WHERE blob_uuid = ?",
+                [id],
+              );
+            }
+            continue;
+          }
+          try {
+            await store.putFile(rel, src);
+            blobsUploaded++;
+            if (id == att.blobUuid) {
+              await repo.db.customStatement(
+                "UPDATE attachments SET synced_to_primary = 1, is_cached_locally = 1, local_state = 'available' WHERE blob_uuid = ?",
+                [id],
+              );
+            }
+          } catch (e) {
+            SafeLog.warn(
+              'Sync folder blob publish failed: ${e.runtimeType}',
+              name: 'sync',
+            );
+          }
         }
       }
 
@@ -450,14 +471,56 @@ class SyncFolderTransport {
       for (final att in pullAtts) {
         await _waitIfPaused();
         if (att.isDeleted != 0) continue;
+        if (!repo.blobs.isValidBlobId(att.blobUuid)) continue;
+        final thumb = (att.thumbBlobUuid ?? '').trim();
+        if (repo.blobs.isValidBlobId(thumb) && !repo.blobs.exists(thumb)) {
+          try {
+            final thumbBytes = await store.readBytes('blobs/$thumb.enc');
+            if (thumbBytes != null && thumbBytes.length >= 21) {
+              // Verify DRB1 + AEAD before installing a thumbnail.
+              final thumbPlain = await repo.blobs.decryptRawBytes(
+                thumbBytes,
+                thumb,
+                repo.dek,
+              );
+              thumbPlain.fillRange(0, thumbPlain.length, 0);
+              final thumbDst = repo.blobs.blobFile(thumb);
+              final thumbTmp = File('${thumbDst.path}.part');
+              try {
+                await thumbTmp.writeAsBytes(thumbBytes, flush: true);
+                if (thumbDst.existsSync()) await thumbDst.delete();
+                await thumbTmp.rename(thumbDst.path);
+              } finally {
+                try {
+                  if (thumbTmp.existsSync()) await thumbTmp.delete();
+                } catch (_) {}
+              }
+            }
+          } catch (e) {
+            SafeLog.warn(
+              'Sync folder thumbnail pull failed: ${e.runtimeType}',
+              name: 'sync',
+            );
+          }
+        }
         final dst = repo.blobs.blobFile(att.blobUuid);
-        if (dst.existsSync() && att.localState == 'available') continue;
+        if (dst.existsSync() && att.localState == 'available') {
+          if (att.isCachedLocally != 1) {
+            await (repo.db.update(repo.db.attachments)
+                  ..where((t) => t.id.equals(att.id)))
+                .write(const AttachmentsCompanion(isCachedLocally: d.Value(1)));
+          }
+          continue;
+        }
         if (!dst.existsSync() && !allowBlob(att.blobUuid)) {
-          if (att.localState != 'missing') {
+          if (att.localState != 'missing' || att.isCachedLocally != 0) {
             await (repo.db.update(
               repo.db.attachments,
             )..where((t) => t.id.equals(att.id))).write(
-              const AttachmentsCompanion(localState: d.Value('missing')),
+              const AttachmentsCompanion(
+                localState: d.Value('missing'),
+                isCachedLocally: d.Value(0),
+              ),
             );
           }
           continue;
@@ -476,20 +539,32 @@ class SyncFolderTransport {
             blobsFailed++;
             continue;
           }
-          final tmp = File('${dst.path}.part');
-          await tmp.writeAsBytes(bytes, flush: true);
-          if (dst.existsSync()) await dst.delete();
-          await tmp.rename(dst.path);
-          // Integrity: decrypt and compare SHA-256 with the expected hash.
-          await repo.blobs.decryptBytes(
+          // Verify before publishing into the final `.enc` path.
+          final plain = await repo.blobs.decryptRawBytes(
+            bytes,
             att.blobUuid,
             repo.dek,
             expectedSha256: att.sha256Hash,
           );
+          plain.fillRange(0, plain.length, 0);
+          final tmp = File('${dst.path}.part');
+          try {
+            await tmp.writeAsBytes(bytes, flush: true);
+            if (dst.existsSync()) await dst.delete();
+            await tmp.rename(dst.path);
+          } finally {
+            try {
+              if (tmp.existsSync()) await tmp.delete();
+            } catch (_) {}
+          }
           await (repo.db.update(
             repo.db.attachments,
           )..where((t) => t.id.equals(att.id))).write(
-            const AttachmentsCompanion(localState: d.Value('available')),
+            const AttachmentsCompanion(
+              localState: d.Value('available'),
+              isCachedLocally: d.Value(1),
+              syncedToPrimary: d.Value(1),
+            ),
           );
           blobsDownloaded++;
         } on BlobIntegrityException {

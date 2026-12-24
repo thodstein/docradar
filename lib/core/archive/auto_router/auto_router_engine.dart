@@ -26,6 +26,7 @@ class AutoRouterEngine {
     double mediumThreshold = mediumConfidenceThreshold,
     DateTime Function()? now,
     Uuid? uuid,
+    this.isWorkspaceAccessible,
   }) : _rules = rulesEvaluator,
        _classifier = classifier,
        _now = now ?? DateTime.now,
@@ -42,6 +43,10 @@ class AutoRouterEngine {
   final LocalClassifier _classifier;
   final DateTime Function() _now;
   final Uuid _uuid;
+
+  /// Privacy gate: locked private workspaces are skipped by classification and
+  /// Batch Undo, so hidden documents are never moved or revealed.
+  final bool Function(String workspaceId)? isWorkspaceAccessible;
 
   /// Thresholds from TZ §3.3 (configurable from Settings).
   static const double highConfidenceThreshold = 0.80;
@@ -67,7 +72,13 @@ class AutoRouterEngine {
   }) async {
     final repo = archive.repo;
     final view = await repo.loadView(documentId);
-    if (view == null || view.doc.isDeleted == 1) return null;
+    if (view == null ||
+        view.doc.isDeleted == 1 ||
+        view.doc.isLocked == 1 ||
+        (isWorkspaceAccessible != null &&
+            !isWorkspaceAccessible!(view.doc.workspaceId))) {
+      return null;
+    }
     final text = ocrText ?? await _ocrTextFor(view);
     final input = await _inputFor(view, text);
 
@@ -188,7 +199,13 @@ class AutoRouterEngine {
     final moves = <Map<String, dynamic>>[];
     for (final decision in approvedDecisions) {
       final view = await repo.loadView(decision.documentId);
-      if (view == null || view.doc.isDeleted == 1) continue;
+      if (view == null ||
+          view.doc.isDeleted == 1 ||
+          view.doc.isLocked == 1 ||
+          (isWorkspaceAccessible != null &&
+              !isWorkspaceAccessible!(view.doc.workspaceId))) {
+        continue;
+      }
       final actions = decision.autoActions;
       var folderId = decision.targetFolderId;
       if (folderId != null) {
@@ -236,7 +253,16 @@ class AutoRouterEngine {
         );
       }
 
+      final oldCustomJson = view.doc.customFieldsJson;
+      final customMap = _decodeJsonMap(oldCustomJson);
+      final hadSuggestion = customMap.keys.any(
+        (k) => k.startsWith('routing_suggestion_'),
+      );
+      if (hadSuggestion) _clearSuggestionFields(customMap);
       final patch = DocumentsCompanion(
+        customFieldsJson: hadSuggestion
+            ? d.Value(jsonEncode(customMap))
+            : const d.Value.absent(),
         autoRoutedRuleId: d.Value(decision.matchedRuleId ?? decision.source),
         routingConfidence: d.Value(decision.confidence.clamp(0.0, 1.0)),
         routingConfirmed: d.Value(confirmed ? 1 : 0),
@@ -308,6 +334,7 @@ class AutoRouterEngine {
         'old_routing_confirmed': view.doc.routingConfirmed,
         'old_routing_confidence': view.doc.routingConfidence,
         'old_auto_routed_rule_id': view.doc.autoRoutedRuleId,
+        'old_custom_fields_json': oldCustomJson,
         'old_tags': view.tags.map((t) => t.name).toList(),
         if (learn && folderId != null) 'learned_folder_id': folderId,
         if (folderId == null) 'action_only': true,
@@ -359,7 +386,12 @@ class AutoRouterEngine {
       final doc = await (repo.db.select(
         repo.db.documents,
       )..where((t) => t.id.equals(docId))).getSingleOrNull();
-      if (doc == null) continue;
+      if (doc == null ||
+          doc.isLocked == 1 ||
+          (isWorkspaceAccessible != null &&
+              !isWorkspaceAccessible!(doc.workspaceId))) {
+        continue;
+      }
       await repo.patchDocument(
         docId,
         DocumentsCompanion(
@@ -387,6 +419,9 @@ class AutoRouterEngine {
               : const d.Value.absent(),
           retentionUntil: m.containsKey('old_retention_until')
               ? d.Value((m['old_retention_until'] as num?)?.toInt())
+              : const d.Value.absent(),
+          customFieldsJson: m.containsKey('old_custom_fields_json')
+              ? d.Value((m['old_custom_fields_json'] ?? '{}').toString())
               : const d.Value.absent(),
         ),
         auditEvent: 'routing_undone',
@@ -438,7 +473,12 @@ class AutoRouterEngine {
   Future<void> dismissRoutingSuggestion(String documentId) async {
     final repo = archive.repo;
     final view = await repo.loadView(documentId);
-    if (view == null) return;
+    if (view == null ||
+        view.doc.isLocked == 1 ||
+        (isWorkspaceAccessible != null &&
+            !isWorkspaceAccessible!(view.doc.workspaceId))) {
+      return;
+    }
     final custom = Map<String, dynamic>.from(
       _decodeJsonMap(view.doc.customFieldsJson),
     );
@@ -475,15 +515,7 @@ class AutoRouterEngine {
   }
 
   static void _clearSuggestionFields(Map<String, dynamic> custom) {
-    for (final key in const [
-      'routing_suggestion_path',
-      'routing_suggestion_folder_id',
-      'routing_suggestion_rule_id',
-      'routing_suggestion_actions_json',
-      'routing_suggestion_action_only',
-    ]) {
-      custom.remove(key);
-    }
+    custom.removeWhere((k, _) => k.startsWith('routing_suggestion_'));
   }
 
   /// Records a manual folder transfer / accepted suggestion and trains terms.
@@ -496,7 +528,12 @@ class AutoRouterEngine {
   }) async {
     final repo = archive.repo;
     final view = await repo.loadView(documentId);
-    if (view == null) return;
+    if (view == null ||
+        view.doc.isLocked == 1 ||
+        (isWorkspaceAccessible != null &&
+            !isWorkspaceAccessible!(view.doc.workspaceId))) {
+      return;
+    }
     final hasFolder = chosenFolderId != null && chosenFolderId.isNotEmpty;
     String? rejected;
     if (hasFolder) {

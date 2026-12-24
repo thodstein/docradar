@@ -33,7 +33,12 @@ class BlobIntegrityException implements Exception {
 }
 
 class _EncryptRequest {
-  const _EncryptRequest(this.sourcePath, this.targetPath, this.dek, this.blobUuid);
+  const _EncryptRequest(
+    this.sourcePath,
+    this.targetPath,
+    this.dek,
+    this.blobUuid,
+  );
   final String sourcePath;
   final String targetPath;
   final Uint8List dek;
@@ -42,11 +47,21 @@ class _EncryptRequest {
 
 Future<EncryptedBlobResult> _encryptIsolate(_EncryptRequest r) {
   final service = DefaultCryptoService();
-  return service.encryptFile(File(r.sourcePath), File(r.targetPath), r.dek, r.blobUuid);
+  return service.encryptFile(
+    File(r.sourcePath),
+    File(r.targetPath),
+    r.dek,
+    r.blobUuid,
+  );
 }
 
 class _DecryptRequest {
-  const _DecryptRequest(this.sourcePath, this.targetPath, this.dek, this.blobUuid);
+  const _DecryptRequest(
+    this.sourcePath,
+    this.targetPath,
+    this.dek,
+    this.blobUuid,
+  );
   final String sourcePath;
   final String targetPath;
   final Uint8List dek;
@@ -55,27 +70,53 @@ class _DecryptRequest {
 
 Future<String> _decryptIsolate(_DecryptRequest r) {
   final service = DefaultCryptoService();
-  return service.decryptFile(File(r.sourcePath), File(r.targetPath), r.dek, r.blobUuid);
+  return service.decryptFile(
+    File(r.sourcePath),
+    File(r.targetPath),
+    r.dek,
+    r.blobUuid,
+  );
 }
 
 /// Manages encrypted attachment blobs in `vault/blobs/<uuid>.enc` and
 /// guarantees that decrypted files only live inside the isolated temp folder.
 class BlobStore {
-  BlobStore({required this.blobsDir, required this.tempDir, CryptoService? crypto, Uuid? uuid})
-      : crypto = crypto ?? DefaultCryptoService(),
-        _uuid = uuid ?? const Uuid();
+  BlobStore({
+    required this.blobsDir,
+    required this.tempDir,
+    CryptoService? crypto,
+    Uuid? uuid,
+  }) : crypto = crypto ?? DefaultCryptoService(),
+       _uuid = uuid ?? const Uuid();
 
   final Directory blobsDir;
   final Directory tempDir;
   final CryptoService crypto;
   final Uuid _uuid;
 
-  File blobFile(String blobUuid) => File(p.join(blobsDir.path, '$blobUuid.enc'));
+  /// Strict blob identifier validation: ids come from local UUIDs or sync
+  /// payloads, so path separators and traversal sequences are rejected before
+  /// touching the filesystem.
+  static final RegExp _blobIdPattern = RegExp(r'^[A-Za-z0-9_-]{4,100}$');
 
-  bool exists(String blobUuid) => blobFile(blobUuid).existsSync();
+  bool isValidBlobId(String blobUuid) => _blobIdPattern.hasMatch(blobUuid);
+
+  File blobFile(String blobUuid) {
+    if (!isValidBlobId(blobUuid)) {
+      throw FormatException('Некорректный идентификатор блоба: $blobUuid');
+    }
+    return File(p.join(blobsDir.path, '$blobUuid.enc'));
+  }
+
+  bool exists(String blobUuid) =>
+      isValidBlobId(blobUuid) && blobFile(blobUuid).existsSync();
 
   /// Encrypts a whole file in a background isolate (streaming, 64 KiB chunks).
-  Future<StoredBlob> encryptFile(File source, Uint8List dek, {String? blobUuid}) async {
+  Future<StoredBlob> encryptFile(
+    File source,
+    Uint8List dek, {
+    String? blobUuid,
+  }) async {
     final id = blobUuid ?? _uuid.v4();
     blobsDir.createSync(recursive: true);
     final target = blobFile(id);
@@ -83,7 +124,9 @@ class BlobStore {
     if (part.existsSync()) part.deleteSync();
     try {
       final result = await Isolate.run(
-        () => _encryptIsolate(_EncryptRequest(source.path, part.path, Uint8List.fromList(dek), id)),
+        () => _encryptIsolate(
+          _EncryptRequest(source.path, part.path, Uint8List.fromList(dek), id),
+        ),
       );
       if (target.existsSync()) target.deleteSync();
       await part.rename(target.path);
@@ -105,7 +148,11 @@ class BlobStore {
   }
 
   /// Encrypts an in-memory byte buffer (e.g. a preview thumbnail) into a blob.
-  Future<StoredBlob> encryptBytes(Uint8List bytes, Uint8List dek, {String? blobUuid}) async {
+  Future<StoredBlob> encryptBytes(
+    Uint8List bytes,
+    Uint8List dek, {
+    String? blobUuid,
+  }) async {
     tempDir.createSync(recursive: true);
     final tmp = File(p.join(tempDir.path, 'mem_${_uuid.v4()}.bin'));
     try {
@@ -128,18 +175,33 @@ class BlobStore {
   }) async {
     final source = blobFile(blobUuid);
     if (!source.existsSync()) {
-      throw BlobIntegrityException('Зашифрованный файл вложения не найден локально.');
+      throw BlobIntegrityException(
+        'Зашифрованный файл вложения не найден локально.',
+      );
     }
     final safeName = filename.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     final dir = Directory(p.join(tempDir.path, 'view_${_uuid.v4()}'));
     dir.createSync(recursive: true);
-    final target = File(p.join(dir.path, safeName.isEmpty ? 'document.bin' : safeName));
+    final target = File(
+      p.join(dir.path, safeName.isEmpty ? 'document.bin' : safeName),
+    );
     try {
       final sha = await Isolate.run(
-        () => _decryptIsolate(_DecryptRequest(source.path, target.path, Uint8List.fromList(dek), blobUuid)),
+        () => _decryptIsolate(
+          _DecryptRequest(
+            source.path,
+            target.path,
+            Uint8List.fromList(dek),
+            blobUuid,
+          ),
+        ),
       );
-      if (expectedSha256 != null && expectedSha256.isNotEmpty && sha != expectedSha256) {
-        throw const BlobIntegrityException('SHA-256 расшифрованного файла не совпадает с ожидаемым.');
+      if (expectedSha256 != null &&
+          expectedSha256.isNotEmpty &&
+          sha != expectedSha256) {
+        throw const BlobIntegrityException(
+          'SHA-256 расшифрованного файла не совпадает с ожидаемым.',
+        );
       }
       return target;
     } catch (_) {
@@ -149,24 +211,72 @@ class BlobStore {
   }
 
   /// Decrypts directly to bytes, e.g. for preview widgets. Never persist them.
-  Future<Uint8List> decryptBytes(String blobUuid, Uint8List dek, {String? expectedSha256}) async {
+  Future<Uint8List> decryptBytes(
+    String blobUuid,
+    Uint8List dek, {
+    String? expectedSha256,
+  }) async {
     final source = blobFile(blobUuid);
     if (!source.existsSync()) {
-      throw BlobIntegrityException('Зашифрованный файл вложения не найден локально.');
+      throw BlobIntegrityException(
+        'Зашифрованный файл вложения не найден локально.',
+      );
     }
     final bytes = <int>[];
-    await for (final chunk in crypto.decryptStream(source.openRead(), dek, blobUuid)) {
+    await for (final chunk in crypto.decryptStream(
+      source.openRead(),
+      dek,
+      blobUuid,
+    )) {
       bytes.addAll(chunk);
     }
     final actual = crypto.computeSha256(bytes);
-    if (expectedSha256 != null && expectedSha256.isNotEmpty && actual != expectedSha256) {
-      throw const BlobIntegrityException('SHA-256 расшифрованного файла не совпадает с ожидаемым.');
+    if (expectedSha256 != null &&
+        expectedSha256.isNotEmpty &&
+        actual != expectedSha256) {
+      throw const BlobIntegrityException(
+        'SHA-256 расшифрованного файла не совпадает с ожидаемым.',
+      );
+    }
+    return Uint8List.fromList(bytes);
+  }
+
+  /// Verifies and decrypts in-memory encrypted blob bytes without writing
+  /// anything to the blob store (used before atomically installing downloads).
+  Future<Uint8List> decryptRawBytes(
+    Uint8List encrypted,
+    String blobUuid,
+    Uint8List dek, {
+    String? expectedSha256,
+  }) async {
+    if (!isValidBlobId(blobUuid)) {
+      throw const BlobIntegrityException('Некорректный идентификатор блоба.');
+    }
+    final bytes = <int>[];
+    await for (final chunk in crypto.decryptStream(
+      Stream<List<int>>.value(encrypted),
+      dek,
+      blobUuid,
+    )) {
+      bytes.addAll(chunk);
+    }
+    final actual = crypto.computeSha256(bytes);
+    if (expectedSha256 != null &&
+        expectedSha256.isNotEmpty &&
+        actual != expectedSha256) {
+      throw const BlobIntegrityException(
+        'SHA-256 расшифрованного файла не совпадает с ожидаемым.',
+      );
     }
     return Uint8List.fromList(bytes);
   }
 
   Future<void> deleteBlob(String blobUuid) async {
-    for (final f in [blobFile(blobUuid), File('${blobFile(blobUuid).path}.part')]) {
+    if (!isValidBlobId(blobUuid)) return;
+    for (final f in [
+      blobFile(blobUuid),
+      File('${blobFile(blobUuid).path}.part'),
+    ]) {
       if (f.existsSync()) {
         try {
           await f.delete();

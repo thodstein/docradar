@@ -84,12 +84,22 @@ class IncrementalBackupService {
           if (state['format'] == 2 &&
               state['kind'] == 'drbak_state' &&
               state['backup_id'] != null) {
-            return (
-              backupId: state['backup_id'].toString(),
-              knownBlobs: (state['known_blobs'] as List? ?? const [])
-                  .map((e) => e.toString())
-                  .toSet(),
+            final id = state['backup_id'].toString();
+            // Trust the sidecar only while its referenced backup file still
+            // exists (otherwise the chain would point at a deleted base).
+            final hasBackup = outputDir.listSync().whereType<File>().any(
+              (f) =>
+                  f.path.toLowerCase().endsWith('.drbak') &&
+                  p.basename(f.path).contains(id),
             );
+            if (hasBackup) {
+              return (
+                backupId: id,
+                knownBlobs: (state['known_blobs'] as List? ?? const [])
+                    .map((e) => e.toString())
+                    .toSet(),
+              );
+            }
           }
         } catch (_) {}
       }
@@ -380,49 +390,84 @@ class IncrementalBackupService {
         'В выбранной цепочке отсутствуют блобы из последнего манифеста.',
       );
     }
-    if (targetVaultDir.existsSync()) {
-      targetVaultDir.deleteSync(recursive: true);
-    }
-    targetVaultDir.createSync(recursive: true);
-    final blobsDir = Directory(p.join(targetVaultDir.path, 'blobs'))
-      ..createSync(recursive: true);
+    final staging = Directory(
+      '${targetVaultDir.path}.restore_tmp_${DateTime.now().microsecondsSinceEpoch}',
+    );
+    if (staging.existsSync()) staging.deleteSync(recursive: true);
+    staging.createSync(recursive: true);
+    final backupOld = Directory(
+      '${targetVaultDir.path}.restore_old_${DateTime.now().microsecondsSinceEpoch}',
+    );
     final restoredBlobs = <String>{};
     final verified = <String, String>{};
-    for (final m in manifests) {
-      m.contents.forEach((name, bytes) {
-        if (!name.startsWith('blobs/')) return;
-        final file = File(p.join(blobsDir.path, p.basename(name)));
-        file.writeAsBytesSync(bytes, flush: true);
-        restoredBlobs.add(p.basenameWithoutExtension(name));
-        verified[name] = _sha(bytes);
-      });
-    }
     var restoredFiles = 0;
-    latest.contents.forEach((name, bytes) {
-      if (!name.startsWith('db/') && name != 'vault_meta.json') return;
-      final target = name == 'vault_meta.json'
-          ? File(p.join(targetVaultDir.path, 'vault_meta.json'))
-          : File(p.join(targetVaultDir.path, p.basename(name)));
-      target.parent.createSync(recursive: true);
-      target.writeAsBytesSync(bytes, flush: true);
-      verified[name] = _sha(bytes);
-      restoredFiles++;
-    });
-    final dbFileName = (latest.manifest['db_file'] ?? '').toString();
-    if (dbFileName.isEmpty ||
-        !File(p.join(targetVaultDir.path, dbFileName)).existsSync()) {
-      throw const IncrementalBackupException(
-        'В последней копии отсутствует файл базы данных.',
+    try {
+      final blobsDir = Directory(p.join(staging.path, 'blobs'))
+        ..createSync(recursive: true);
+      for (final m in manifests) {
+        m.contents.forEach((name, bytes) {
+          if (!name.startsWith('blobs/')) return;
+          final file = File(p.join(blobsDir.path, p.basename(name)));
+          file.writeAsBytesSync(bytes, flush: true);
+          restoredBlobs.add(p.basenameWithoutExtension(name));
+          verified[name] = _sha(bytes);
+        });
+      }
+      latest.contents.forEach((name, bytes) {
+        if (!name.startsWith('db/') && name != 'vault_meta.json') return;
+        final target = name == 'vault_meta.json'
+            ? File(p.join(staging.path, 'vault_meta.json'))
+            : File(p.join(staging.path, p.basename(name)));
+        target.parent.createSync(recursive: true);
+        target.writeAsBytesSync(bytes, flush: true);
+        verified[name] = _sha(bytes);
+        restoredFiles++;
+      });
+      final dbFileName = (latest.manifest['db_file'] ?? '').toString();
+      if (dbFileName.isEmpty ||
+          !File(p.join(staging.path, dbFileName)).existsSync()) {
+        throw const IncrementalBackupException(
+          'В последней копии отсутствует файл базы данных.',
+        );
+      }
+      // Verify the complete staged tree BEFORE replacing the target vault.
+      if (targetVaultDir.existsSync()) {
+        targetVaultDir.renameSync(backupOld.path);
+      }
+      try {
+        staging.renameSync(targetVaultDir.path);
+      } catch (_) {
+        if (!targetVaultDir.existsSync() && backupOld.existsSync()) {
+          backupOld.renameSync(targetVaultDir.path);
+        }
+        rethrow;
+      }
+      if (backupOld.existsSync()) backupOld.deleteSync(recursive: true);
+      return IncrementalRestoreResult(
+        vaultId: vaultId,
+        dbFile: dbFileName,
+        latestBackupId: (latest.manifest['backup_id'] ?? '').toString(),
+        restoredBlobs: restoredBlobs.length,
+        restoredFiles: restoredFiles,
+        verifiedHashes: verified,
       );
+    } catch (_) {
+      try {
+        if (!targetVaultDir.existsSync() && backupOld.existsSync()) {
+          backupOld.renameSync(targetVaultDir.path);
+        }
+      } catch (_) {}
+      rethrow;
+    } finally {
+      try {
+        if (staging.existsSync()) staging.deleteSync(recursive: true);
+      } catch (_) {}
+      try {
+        if (backupOld.existsSync() && targetVaultDir.existsSync()) {
+          backupOld.deleteSync(recursive: true);
+        }
+      } catch (_) {}
     }
-    return IncrementalRestoreResult(
-      vaultId: vaultId,
-      dbFile: dbFileName,
-      latestBackupId: (latest.manifest['backup_id'] ?? '').toString(),
-      restoredBlobs: restoredBlobs.length,
-      restoredFiles: restoredFiles,
-      verifiedHashes: verified,
-    );
   }
 
   static String _two(int v) => v.toString().padLeft(2, '0');

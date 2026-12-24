@@ -14,6 +14,7 @@ import '../data/document_repository.dart';
 import '../data/models.dart';
 import '../core/web_server/web_api_backend.dart';
 import '../services/export_service.dart';
+import '../services/pdf_render_service.dart';
 
 /// Real implementation of [WebApiBackend] on top of the unlocked vault.
 class WebVaultBackend implements WebApiBackend {
@@ -26,6 +27,7 @@ class WebVaultBackend implements WebApiBackend {
     this.onImported,
     this.isVisible,
     this.isWorkspaceAccessible,
+    this.canUpload,
   }) : exportService = ExportService(repo: repo);
 
   final VaultRepository repo;
@@ -37,6 +39,7 @@ class WebVaultBackend implements WebApiBackend {
   /// Privacy gate for locked private workspaces (same rule as the desktop UI).
   final bool Function(DocumentView view)? isVisible;
   final bool Function(String workspaceId)? isWorkspaceAccessible;
+  final bool Function()? canUpload;
   final ExportService exportService;
 
   bool _visible(DocumentView v) =>
@@ -181,7 +184,12 @@ class WebVaultBackend implements WebApiBackend {
       'folders': [
         for (final f in folders)
           if (isWorkspaceAccessible?.call(f.workspaceId) ?? true)
-            {'id': f.id, 'name': f.name, 'parent_id': f.parentId},
+            {
+              'id': f.id,
+              'name': f.name,
+              'parent_id': f.parentId,
+              'workspace_id': f.workspaceId,
+            },
       ],
       'stats': {
         'total': active.length,
@@ -206,7 +214,10 @@ class WebVaultBackend implements WebApiBackend {
     final active = views.where(_visible).toList();
     final folderMap = await _folderNames();
     final lower = q.toLowerCase().replaceAll('ё', 'е');
-    final byQuery = await repo.filterViews(active, DocumentFilter(query: q));
+    final byQuery = await repo.filterViews(
+      active,
+      DocumentFilter(query: q, includeDone: true, includeArchived: true),
+    );
     final lowerFolderIds = folderMap.entries
         .where(
           (e) => e.value.toLowerCase().replaceAll('ё', 'е').contains(lower),
@@ -253,9 +264,28 @@ class WebVaultBackend implements WebApiBackend {
         'blob_uuid': a.blobUuid,
       });
     }
+    Map<String, dynamic> customFields = const {};
+    try {
+      final decoded = jsonDecode(view.doc.customFieldsJson);
+      if (decoded is Map) {
+        customFields = decoded.cast<String, dynamic>();
+      }
+    } catch (_) {}
+    final links = <Map<String, dynamic>>[];
+    for (final l in view.links.where((l) => l.isDeleted == 0)) {
+      // Never expose IDs of documents in locked private workspaces.
+      if (!await _canAccessDocument(l.sourceDocId)) continue;
+      if (!await _canAccessDocument(l.targetDocId)) continue;
+      links.add({
+        'id': l.id,
+        'type': l.linkType,
+        'source': l.sourceDocId,
+        'target': l.targetDocId,
+      });
+    }
     return {
       ..._docSummary(view, folderName: folderMap[view.doc.folderId]),
-      'custom_fields': jsonDecode(view.doc.customFieldsJson),
+      'custom_fields': customFields,
       'action_items': [
         for (final a in view.actionItems.where((a) => a.isDeleted == 0))
           {
@@ -267,15 +297,7 @@ class WebVaultBackend implements WebApiBackend {
             'assignee': a.assignee,
           },
       ],
-      'links': [
-        for (final l in view.links.where((l) => l.isDeleted == 0))
-          {
-            'id': l.id,
-            'type': l.linkType,
-            'source': l.sourceDocId,
-            'target': l.targetDocId,
-          },
-      ],
+      'links': links,
       'attachments': attachments,
       'ocr_text': ocrParts.join('\n\n'),
       'parent_version_id': view.doc.parentVersionId,
@@ -311,9 +333,14 @@ class WebVaultBackend implements WebApiBackend {
 
   @override
   Future<Map<String, dynamic>> importEncrypted(WebUploadRequest upload) async {
+    if (canUpload?.call() == false) {
+      throw const FormatException('Загрузка недоступна в режиме показа.');
+    }
     final target = repo.blobs.blobFile(upload.blobUuid);
     if (target.existsSync()) {
-      throw StateError('Файл с таким идентификатором уже существует.');
+      throw const FormatException(
+        'Файл с таким идентификатором уже существует.',
+      );
     }
     if (!Drb1ChunkCipher.looksLikeDrb1(upload.encryptedBlob)) {
       throw const FormatException('Загруженный файл не имеет формата DRB1.');
@@ -346,6 +373,7 @@ class WebVaultBackend implements WebApiBackend {
     } catch (_) {
       throw const FormatException('Не удалось расшифровать DRB1-блоб.');
     }
+    var pageCount = 1;
     try {
       if (upload.plainBytes > 0 && plain.length != upload.plainBytes) {
         throw const FormatException(
@@ -356,27 +384,44 @@ class WebVaultBackend implements WebApiBackend {
       if (actualSha.toLowerCase() != upload.sha256.toLowerCase()) {
         throw const FormatException('Контрольная сумма файла не совпадает.');
       }
+      if (upload.mimeType == 'application/pdf' ||
+          upload.filename.toLowerCase().endsWith('.pdf')) {
+        try {
+          final pages = await PdfRenderService.pdfPageCount(plain);
+          if (pages > 0) pageCount = pages;
+        } catch (_) {}
+      }
     } finally {
       plain.fillRange(0, plain.length, 0);
     }
     final requestedFolder = (upload.folderId ?? '').trim();
     String? folderId;
+    String? folderWorkspaceId;
     if (requestedFolder.isNotEmpty) {
       final exists = await (repo.db.select(
         repo.db.archiveFolders,
       )..where((t) => t.id.equals(requestedFolder))).getSingleOrNull();
-      if (exists != null &&
-          exists.isDeleted == 0 &&
-          (isWorkspaceAccessible?.call(exists.workspaceId) ?? true)) {
-        folderId = requestedFolder;
+      if (exists == null ||
+          exists.isDeleted != 0 ||
+          !(isWorkspaceAccessible?.call(exists.workspaceId) ?? true)) {
+        throw const FormatException('Выбранная папка недоступна.');
       }
+      folderId = requestedFolder;
+      folderWorkspaceId = exists.workspaceId;
     }
     final dir = repo.blobs.blobsDir;
     if (!dir.existsSync()) dir.createSync(recursive: true);
-    final part = File('${target.path}.part');
+    final part = File(
+      '${target.path}.${DateTime.now().microsecondsSinceEpoch}.part',
+    );
     try {
       await part.writeAsBytes(upload.encryptedBlob, flush: true);
-      if (target.existsSync()) await target.delete();
+      // Re-check right before publish to close the concurrent-upload race.
+      if (target.existsSync()) {
+        throw const FormatException(
+          'Файл с таким идентификатором уже существует.',
+        );
+      }
       await part.rename(target.path);
     } catch (_) {
       try {
@@ -391,6 +436,7 @@ class WebVaultBackend implements WebApiBackend {
           docType: 'standard',
           title: printableName(upload.filename),
           folderId: folderId,
+          workspaceId: folderWorkspaceId,
           isInbox: folderId == null,
           isArchived: folderId != null,
         ),
@@ -406,6 +452,7 @@ class WebVaultBackend implements WebApiBackend {
         sha256: upload.sha256,
         sizeBytes: upload.encryptedBlob.length,
         plainBytes: upload.plainBytes,
+        pageCount: pageCount,
       );
       final att = added.attachment;
       if (att == null) throw StateError('Не удалось создать вложение.');

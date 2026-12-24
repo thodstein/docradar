@@ -123,12 +123,20 @@ class _OnDemandPdfViewerScreenState extends State<OnDemandPdfViewerScreen> {
       _progress = 0;
     });
     try {
-      await controller.blobCacheManager.ensureOriginalAvailable(
+      final plain = await controller.blobCacheManager.ensureOriginalAvailable(
         att.id,
         onProgress: (p) {
           if (mounted) setState(() => _progress = p.clamp(0.0, 1.0));
         },
       );
+      plain.fillRange(0, plain.length, 0);
+      if (!mounted) return;
+      try {
+        final refreshed = await (controller.repo.db.select(
+          controller.repo.db.attachments,
+        )..where((t) => t.id.equals(att.id))).getSingleOrNull();
+        if (refreshed != null) _att = refreshed;
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _downloading = false;
@@ -305,7 +313,9 @@ class _OnDemandPdfViewerScreenState extends State<OnDemandPdfViewerScreen> {
                         icon: const Icon(Icons.chevron_right_rounded),
                       ),
                       const Spacer(),
-                      if (att != null && att.isCachedLocally != 1)
+                      if (att != null &&
+                          (att.isCachedLocally != 1 ||
+                              !controller.repo.blobs.exists(att.blobUuid)))
                         FilledButton.icon(
                           onPressed: _downloading ? null : _downloadOriginal,
                           icon: const Icon(Icons.download_rounded, size: 18),

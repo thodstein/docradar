@@ -252,7 +252,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
       context,
       title: 'Удалить документ?',
       message:
-          '«${view.title}» будет перемещён в корзину. Его можно восстановить в течение ${TrashPolicy.retentionDays} дней — вложения и история сохранятся.',
+          '«${view.title}» будет перемещён в корзину. Его можно восстановить ${TrashPolicy.periodFor(AppScope.read(context).settings.trashRetentionDays)} — вложения и история сохранятся.',
       confirmLabel: 'В корзину',
       destructive: true,
     );
