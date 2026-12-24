@@ -38,6 +38,11 @@ android {
 
     signingConfigs {
         create("release") {
+            // Include JAR (v1) + APK Signature Scheme v2/v3 so the same APK
+            // verifies on every supported Android version and installer.
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
             if (keystorePropertiesFile.exists()) {
                 keyAlias = keystoreProperties.getProperty("keyAlias", "")
                 keyPassword = keystoreProperties.getProperty("keyPassword", "")

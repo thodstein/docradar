@@ -5,7 +5,7 @@
 /// Actions build workflow reads the pubspec version to generate
 /// `docradar_update.json` for offline auto-updates.
 const String appVersionName = '1.4.4';
-const int appVersionCode = 9;
+const int appVersionCode = 10;
 
 /// Compares dotted numeric versions (`1.2.0` vs `1.10.0`). Returns a negative
 /// number when [a] < [b], zero when equal, positive when [a] > [b]. Pre-release

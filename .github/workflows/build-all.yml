@@ -114,7 +114,8 @@ jobs:
             } > android/key.properties
             echo "Release signing configured from repository secrets."
           else
-            echo "No ANDROID_KEYSTORE_BASE64 secret: release build will be signed with debug keys."
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret is not configured. Refusing to sign release APKs with an ephemeral debug key, because Android updates would fail with a certificate/signature mismatch."
+            exit 1
           fi
 
       - name: Build Android artifacts
@@ -141,6 +142,13 @@ jobs:
           cp build/app/outputs/bundle/release/app-release.aab dist/DocRadar-android-release.aab
 
           ls -lh dist
+
+      - name: Verify Android APK signature
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n1)
+          "$APKSIGNER" verify --verbose --print-certs dist/DocRadar-android-release-universal.apk
+          "$APKSIGNER" verify --verbose dist/DocRadar-android-release-universal.apk | grep -q "Verified using v1 scheme (JAR signing): true"
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4

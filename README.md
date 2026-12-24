@@ -237,8 +237,11 @@ web-api-v1)`, DRB1-шифрование загрузок, автоблокиро
    обычный релиз.
 5. Для подписи release-APK добавьте секреты репозитория
    `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
-   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`; без них release подписывается
-   debug-ключом (APK всё равно устанавливается на устройство).
+   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (стабильный upload-ключ).
+   Workflow завершается с ошибкой, если секрет подписи не задан: подпись
+   случайным debug-ключом раннера ломала бы обновления поверх установленной
+   версии (ошибка сертификата/подписи). Release APK подписывается схемами
+   v1+v2+v3, а CI проверяет подпись через `apksigner`.
 
 **Офлайн-автообновление DocRadar**: скачайте из `auto-latest`/релиза (или
 артефакта `DocRadar-update-package`) файл `docradar_update.json` и нужный
