@@ -57,6 +57,8 @@ class AppSettings {
     this.autoUpdateEnabled = true,
     this.autoUpdateFolder = '',
     this.autoUpdateAutoInstall = false,
+    this.autoUpdateOnlineEnabled = true,
+    this.autoUpdateMirrorUrl = '',
     List<String>? registryColumns,
     this.registryGroupBy = 'none',
     this.ocrLanguage = 'rus+eng',
@@ -176,6 +178,16 @@ class AppSettings {
   /// otherwise the UI offers an explicit «Установить» action.
   bool autoUpdateAutoInstall;
 
+  /// Background checks also query GitHub Releases and the mirror URL. Manual
+  /// «Проверить обновления» always queries all enabled sources. No tokens or
+  /// secrets are stored; only public release metadata is fetched.
+  bool autoUpdateOnlineEnabled;
+
+  /// Optional fallback mirror: HTTPS base URL (or direct `*.json` manifest
+  /// URL) hosting `docradar_update.json` + package files, or a local/UNC
+  /// folder path. Empty = not configured.
+  String autoUpdateMirrorUrl;
+
   /// Registry table: visible column keys and row grouping
   /// (none | status | category | workspace | owner).
   List<String> registryColumns;
@@ -284,6 +296,8 @@ class AppSettings {
     'auto_update_enabled': autoUpdateEnabled,
     'auto_update_folder': autoUpdateFolder,
     'auto_update_auto_install': autoUpdateAutoInstall,
+    'auto_update_online_enabled': autoUpdateOnlineEnabled,
+    'auto_update_mirror_url': autoUpdateMirrorUrl,
     'registry_columns': registryColumns,
     'registry_group_by': registryGroupBy,
     'ocr_language': ocrLanguage,
@@ -370,6 +384,8 @@ class AppSettings {
       autoUpdateEnabled: json['auto_update_enabled'] != false,
       autoUpdateFolder: (json['auto_update_folder'] ?? '').toString(),
       autoUpdateAutoInstall: json['auto_update_auto_install'] == true,
+      autoUpdateOnlineEnabled: json['auto_update_online_enabled'] != false,
+      autoUpdateMirrorUrl: (json['auto_update_mirror_url'] ?? '').toString(),
       registryColumns: (json['registry_columns'] as List?)
           ?.map((e) => e.toString())
           .toList(),

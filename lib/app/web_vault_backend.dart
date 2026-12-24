@@ -28,6 +28,7 @@ class WebVaultBackend implements WebApiBackend {
     this.isVisible,
     this.isWorkspaceAccessible,
     this.canUpload,
+    this.releasesProvider,
   }) : exportService = ExportService(repo: repo);
 
   final VaultRepository repo;
@@ -64,6 +65,10 @@ class WebVaultBackend implements WebApiBackend {
   /// Called after a browser upload created a document + attachment so the
   /// app can refresh views and run OCR/AutoRouter asynchronously.
   final void Function(String documentId, String attachmentId)? onImported;
+
+  /// Supplies public GitHub Releases metadata from the controller (cached or
+  /// freshly fetched on the PC). Never exposes vault keys or document data.
+  final Future<Map<String, dynamic>> Function(bool refresh)? releasesProvider;
 
   @override
   bool get isReady => vault.isUnlocked && vault.meta != null;
@@ -453,6 +458,8 @@ class WebVaultBackend implements WebApiBackend {
         sizeBytes: upload.encryptedBlob.length,
         plainBytes: upload.plainBytes,
         pageCount: pageCount,
+        // The blob is already stored in the primary vault's blob directory.
+        syncedToPrimary: true,
       );
       final att = added.attachment;
       if (att == null) throw StateError('Не удалось создать вложение.');
@@ -506,6 +513,20 @@ class WebVaultBackend implements WebApiBackend {
       filename: 'DocRadar_package.pdf',
       mimeType: 'application/pdf',
     );
+  }
+
+  @override
+  Future<Map<String, dynamic>> releases({bool refresh = false}) async {
+    final provider = releasesProvider;
+    if (provider == null) {
+      return const <String, dynamic>{
+        'current_version': '',
+        'current_build': 0,
+        'releases': <Map<String, dynamic>>[],
+        'update_available': false,
+      };
+    }
+    return provider(refresh);
   }
 
   static bool _bytesEqual(List<int> a, List<int> b) {

@@ -161,6 +161,7 @@ class JoinedVault {
     required this.host,
     required this.port,
     this.serverMacAddress = '',
+    this.serverCertSha256 = '',
   });
 
   final Uint8List dek;
@@ -172,6 +173,10 @@ class JoinedVault {
   final String host;
   final int port;
   final String serverMacAddress;
+
+  /// Actual TLS certificate fingerprint observed during pairing (used to pin
+  /// legacy QR links that carried no `cert_sha256`).
+  final String serverCertSha256;
 }
 
 class PairingClient {
@@ -190,7 +195,9 @@ class PairingClient {
     final kp = await PairCrypto.generateKeyPair();
     // HTTPS with strict certificate pinning from the QR payload's cert_sha256.
     // Legacy URIs carry no fingerprint; the X25519 secret in the QR still
-    // protects the vault key exchange, so first use is allowed only there.
+    // protects the vault key exchange, so first use is allowed only there and
+    // the observed certificate fingerprint is recorded for subsequent pins.
+    String observedCertSha = '';
     final dio = createPinnedDio(
       host: link.host,
       port: link.port,
@@ -199,6 +206,11 @@ class PairingClient {
       connectTimeout: timeout,
       receiveTimeout: timeout,
       sendTimeout: timeout,
+      onPeerCertificate: (der) {
+        if (observedCertSha.isEmpty) {
+          observedCertSha = SyncAuth.sha256Hex(der);
+        }
+      },
     );
     Response<dynamic> resp;
     try {
@@ -273,10 +285,13 @@ class PairingClient {
         vaultKcv: kcv,
         serverDeviceId: data['device_id'].toString(),
         serverDeviceName: (data['device_name'] ?? link.serverName).toString(),
-        serverPlatform: link.serverName,
+        serverPlatform: (data['platform'] ?? link.serverName).toString(),
         host: link.host,
         port: link.port,
         serverMacAddress: link.macAddress,
+        serverCertSha256: link.certSha256.isNotEmpty
+            ? link.certSha256.toLowerCase()
+            : observedCertSha,
       );
     } on SyncClientException {
       rethrow;
@@ -292,6 +307,14 @@ class SyncProgress {
   const SyncProgress(this.fraction, this.stage);
   final double fraction;
   final String stage;
+}
+
+/// Whether [device] is confirmed as the desktop main vault (only such acks
+/// may set `synced_to_primary = 1` and unlock mobile auto-offload).
+bool isPrimaryVaultPeer(PairedDevice device) {
+  if (device.deviceRole != 'primary_vault') return false;
+  final platform = device.platform.toLowerCase();
+  return !(platform.contains('android') || platform.contains('ios'));
 }
 
 /// Blob UUIDs of "hot" documents under the hybrid download policy (spec 9.3):
@@ -691,6 +714,10 @@ class SyncClient {
     String downloadPolicy = 'hybrid',
   }) async {
     final deviceId = device.deviceId;
+    // Only the primary desktop vault confirms that a scan reached the main
+    // vault; acks from other Android clients or shared folders must not unlock
+    // auto-offload/eviction.
+    final ackFromPrimary = isPrimaryVaultPeer(device);
     final lastSync = device.lastSyncAt ?? 0;
     final atts = await repo.db.select(repo.db.attachments).get();
     final missingLocal = <String>{};
@@ -866,10 +893,12 @@ class SyncClient {
         }
         await _markBlobTask(uuid, 'upload', deviceId, 'done', null);
         // Primary acknowledged the uploaded blob: safe for LRU/offload.
-        await repo.db.customStatement(
-          'UPDATE attachments SET synced_to_primary = 1 WHERE blob_uuid = ?',
-          [uuid],
-        );
+        if (ackFromPrimary) {
+          await repo.db.customStatement(
+            'UPDATE attachments SET synced_to_primary = 1, last_accessed_at = ? WHERE blob_uuid = ?',
+            [DateTime.now().millisecondsSinceEpoch, uuid],
+          );
+        }
         uploaded++;
       } catch (e) {
         await _markBlobTask(
@@ -887,6 +916,7 @@ class SyncClient {
     final dl = await _downloadQueued(
       dio,
       deviceId,
+      fromPrimary: ackFromPrimary,
       onProgress: (fraction, stage) =>
           onProgress?.call(SyncProgress(0.75 + 0.24 * fraction, stage)),
     );
@@ -905,6 +935,7 @@ class SyncClient {
     Dio dio,
     String deviceId, {
     String? onlyUuid,
+    bool fromPrimary = false,
     void Function(double fraction, String stage)? onProgress,
   }) async {
     final downloads = await repo.db
@@ -932,7 +963,7 @@ class SyncClient {
       );
       if (repo.blobs.exists(uuid)) {
         await _markBlobTask(uuid, 'download', deviceId, 'done', null);
-        await _markAttachmentAvailable(uuid);
+        await _markAttachmentAvailable(uuid, fromPrimary: fromPrimary);
         downloaded++;
         continue;
       }
@@ -1042,7 +1073,7 @@ class SyncClient {
         if (target.existsSync()) await target.delete();
         await part.rename(target.path);
         await _markBlobTask(uuid, 'download', deviceId, 'done', null);
-        await _markAttachmentAvailable(uuid);
+        await _markAttachmentAvailable(uuid, fromPrimary: fromPrimary);
         downloaded++;
       } catch (e) {
         // Keep `.part` so the next sync resumes from where it stopped.
@@ -1082,11 +1113,21 @@ class SyncClient {
     );
   }
 
-  Future<void> _markAttachmentAvailable(String blobUuid) async {
-    await repo.db.customStatement(
-      "UPDATE attachments SET local_state = 'available', is_cached_locally = 1, synced_to_primary = 1 WHERE blob_uuid = ? AND local_state = 'missing'",
-      [blobUuid],
-    );
+  Future<void> _markAttachmentAvailable(
+    String blobUuid, {
+    required bool fromPrimary,
+  }) async {
+    if (fromPrimary) {
+      await repo.db.customStatement(
+        "UPDATE attachments SET local_state = 'available', is_cached_locally = 1, synced_to_primary = 1, last_accessed_at = ? WHERE blob_uuid = ? AND local_state = 'missing'",
+        [DateTime.now().millisecondsSinceEpoch, blobUuid],
+      );
+    } else {
+      await repo.db.customStatement(
+        "UPDATE attachments SET local_state = 'available', is_cached_locally = 1, last_accessed_at = ? WHERE blob_uuid = ? AND local_state = 'missing'",
+        [DateTime.now().millisecondsSinceEpoch, blobUuid],
+      );
+    }
   }
 
   /// Downloads one encrypted blob from [device] on demand (used when the
@@ -1109,6 +1150,7 @@ class SyncClient {
       dio,
       device.deviceId,
       onlyUuid: blobUuid,
+      fromPrimary: isPrimaryVaultPeer(device),
       onProgress: (f, s) => onProgress?.call(SyncProgress(f, s)),
     );
     if (res.downloaded > 0) {

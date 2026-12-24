@@ -541,6 +541,55 @@ void main() {
       await manager.dispose();
     });
 
+    test(
+      'preferred protocol http2 is passed and falls back to auto on failure',
+      () async {
+        final processes = <_FakeTunnelProcess>[];
+        final allArgs = <List<String>>[];
+        var healthCalls = 0;
+        final manager = TunnelManager(
+          localPort: 47821,
+          cloudflaredPath: 'C:/tools/cloudflared.exe',
+          preferredProtocol: 'http2',
+          healthTimeout: const Duration(milliseconds: 120),
+          processStarter: (exe, args) async {
+            allArgs.add(List<String>.from(args));
+            final process = _FakeTunnelProcess();
+            processes.add(process);
+            process.emit('https://proto-${processes.length}.trycloudflare.com');
+            return process;
+          },
+          healthChecker: (uri) async {
+            healthCalls++;
+            // First attempt (http2) fails, fallback (auto) succeeds.
+            return processes.length >= 2 &&
+                uri.host == 'proto-2.trycloudflare.com';
+          },
+        );
+        final result = await manager.start(mode: TunnelMode.quick);
+        expect(result.status, TunnelStatus.online);
+        expect(result.publicUrl, 'https://proto-2.trycloudflare.com');
+        expect(allArgs, hasLength(2));
+        expect(allArgs[0], <String>[
+          'tunnel',
+          '--url',
+          'http://127.0.0.1:47821',
+          '--protocol',
+          'http2',
+        ]);
+        expect(allArgs[1], <String>[
+          'tunnel',
+          '--url',
+          'http://127.0.0.1:47821',
+        ]);
+        expect(processes.first.killed, isTrue);
+        expect(processes[1].killed, isFalse);
+        expect(healthCalls, greaterThanOrEqualTo(2));
+        await manager.stop();
+        await manager.dispose();
+      },
+    );
+
     test('health check failure returns error and kills process', () async {
       final process = _FakeTunnelProcess();
       final manager = buildManager(

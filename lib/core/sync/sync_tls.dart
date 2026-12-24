@@ -51,14 +51,18 @@ class SyncTlsIdentity {
 class SyncTlsStore {
   const SyncTlsStore._();
 
-  static SyncTlsIdentity ensure(Directory dir, {String commonName = 'DocRadar'}) {
+  static SyncTlsIdentity ensure(
+    Directory dir, {
+    String commonName = 'DocRadar',
+  }) {
     final certFile = File(p.join(dir.path, 'cert.pem'));
     final keyFile = File(p.join(dir.path, 'key.pem'));
     if (certFile.existsSync() && keyFile.existsSync()) {
       try {
         final certPem = certFile.readAsStringSync();
         final keyPem = keyFile.readAsStringSync();
-        if (certPem.contains('BEGIN CERTIFICATE') && keyPem.contains('PRIVATE KEY')) {
+        if (certPem.contains('BEGIN CERTIFICATE') &&
+            keyPem.contains('PRIVATE KEY')) {
           return SyncTlsIdentity(
             certPem: certPem,
             privateKeyPem: keyPem,
@@ -80,10 +84,18 @@ class SyncTlsStore {
     final pair = CryptoUtils.generateEcKeyPair(curve: 'prime256v1');
     final privateKey = pair.privateKey as ECPrivateKey;
     final publicKey = pair.publicKey as ECPublicKey;
-    final csr = X509Utils.generateEccCsrPem({'commonName': commonName}, privateKey, publicKey, signingAlgorithm: 'SHA-256');
+    final csr = X509Utils.generateEccCsrPem(
+      {'commonName': commonName},
+      privateKey,
+      publicKey,
+      signingAlgorithm: 'SHA-256',
+    );
     final rng = Random.secure();
     final serialBytes = List<int>.generate(16, (_) => rng.nextInt(256));
-    final serial = BigInt.parse(serialBytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join(), radix: 16);
+    final serial = BigInt.parse(
+      serialBytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join(),
+      radix: 16,
+    );
     final certPem = X509Utils.generateSelfSignedCertificate(
       privateKey,
       csr,
@@ -121,7 +133,9 @@ bool isCertificateRejection(Object? error) {
       continue;
     }
     final text = current.toString();
-    return text.contains('CERTIFICATE_VERIFY_FAILED') || text.contains('HandshakeException') || text.contains('badCertificate');
+    return text.contains('CERTIFICATE_VERIFY_FAILED') ||
+        text.contains('HandshakeException') ||
+        text.contains('badCertificate');
   }
   return false;
 }
@@ -142,10 +156,12 @@ HttpClient createPinnedHttpClient({
   required String pinnedSha256Hex,
   bool allowUnpinned = false,
   Duration connectTimeout = const Duration(seconds: 12),
+  void Function(List<int> der)? onPeerCertificate,
 }) {
   final pin = pinnedSha256Hex.trim().toLowerCase();
   final client = HttpClient()..connectionTimeout = connectTimeout;
   client.badCertificateCallback = (cert, host, port) {
+    onPeerCertificate?.call(cert.der);
     if (pin.isEmpty) return allowUnpinned;
     return certificateMatchesPin(cert.der, pin);
   };
@@ -162,19 +178,23 @@ Dio createPinnedDio({
   Duration connectTimeout = const Duration(seconds: 12),
   Duration receiveTimeout = const Duration(seconds: 90),
   Duration sendTimeout = const Duration(seconds: 90),
+  void Function(List<int> der)? onPeerCertificate,
 }) {
-  final dio = Dio(BaseOptions(
-    baseUrl: 'https://$host:$port',
-    connectTimeout: connectTimeout,
-    receiveTimeout: receiveTimeout,
-    sendTimeout: sendTimeout,
-    validateStatus: (_) => true,
-  ));
+  final dio = Dio(
+    BaseOptions(
+      baseUrl: 'https://$host:$port',
+      connectTimeout: connectTimeout,
+      receiveTimeout: receiveTimeout,
+      sendTimeout: sendTimeout,
+      validateStatus: (_) => true,
+    ),
+  );
   dio.httpClientAdapter = IOHttpClientAdapter(
     createHttpClient: () => createPinnedHttpClient(
       pinnedSha256Hex: pinnedSha256Hex,
       allowUnpinned: allowUnpinned,
       connectTimeout: connectTimeout,
+      onPeerCertificate: onPeerCertificate,
     ),
   );
   return dio;

@@ -47,6 +47,9 @@ class DashboardScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
+    // The router can rebuild one frame while the vault is being locked; never
+    // touch the closed repository during that transition.
+    if (!controller.isUnlocked) return const SizedBox.shrink();
     final repo = controller.repo;
     final theme = Theme.of(context);
     final views = controller.activeViews;
@@ -127,6 +130,26 @@ class DashboardScreen extends StatelessWidget {
                         subtitle:
                             '${formatDateLongRu(today)} · ${controller.device.name}',
                         actions: [
+                          OutlinedButton.icon(
+                            onPressed: () => context.go('/releases'),
+                            icon:
+                                controller.availableUpdate != null ||
+                                    controller.releaseHasUpdate
+                                ? const Icon(
+                                    Icons.system_update_rounded,
+                                    size: 18,
+                                  )
+                                : const Icon(
+                                    Icons.new_releases_outlined,
+                                    size: 18,
+                                  ),
+                            label: Text(
+                              controller.availableUpdate != null ||
+                                      controller.releaseHasUpdate
+                                  ? 'Обновления •'
+                                  : 'Обновления',
+                            ),
+                          ),
                           OutlinedButton.icon(
                             onPressed: () => context.go('/scan'),
                             icon: const Icon(
@@ -394,6 +417,14 @@ class DashboardScreen extends StatelessWidget {
                           installing: controller.updateChecking,
                           onInstall: () => _installUpdate(context, controller),
                           onSettings: () => context.go('/settings'),
+                          onReleases: () => context.go('/releases'),
+                        ),
+                      ] else if (controller.releaseHasUpdate) ...[
+                        const SizedBox(height: 12),
+                        _CachedReleaseBanner(
+                          manifest: controller.cachedReleaseManifest!,
+                          onOpen: () => context.go('/releases'),
+                          onCheck: () => controller.checkForUpdates(),
                         ),
                       ],
                       if (pendingOcr.isNotEmpty) ...[
@@ -686,11 +717,13 @@ class _UpdateAvailableBanner extends StatelessWidget {
     required this.installing,
     required this.onInstall,
     required this.onSettings,
+    required this.onReleases,
   });
   final UpdateCandidate candidate;
   final bool installing;
   final VoidCallback onInstall;
   final VoidCallback onSettings;
+  final VoidCallback onReleases;
 
   @override
   Widget build(BuildContext context) {
@@ -747,9 +780,90 @@ class _UpdateAvailableBanner extends StatelessWidget {
                       label: const Text('Установить'),
                     ),
                     OutlinedButton.icon(
+                      onPressed: onReleases,
+                      icon: const Icon(Icons.new_releases_outlined, size: 16),
+                      label: const Text('Релизы GitHub'),
+                    ),
+                    OutlinedButton.icon(
                       onPressed: onSettings,
                       icon: const Icon(Icons.tune_rounded, size: 16),
                       label: const Text('Настройки обновлений'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CachedReleaseBanner extends StatelessWidget {
+  const _CachedReleaseBanner({
+    required this.manifest,
+    required this.onOpen,
+    required this.onCheck,
+  });
+
+  final UpdateManifest manifest;
+  final VoidCallback onOpen;
+  final VoidCallback onCheck;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.secondaryContainer.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: theme.colorScheme.secondary.withValues(alpha: 0.3),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SoftIcon(
+            icon: Icons.new_releases_rounded,
+            size: 38,
+            color: theme.colorScheme.secondary,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Доступна версия DocRadar ${manifest.version} (сборка ${manifest.buildNumber})',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Манифест получен из кэша релизов GitHub. Нажмите «Проверить обновления», чтобы скачать пакет с проверкой SHA-256, или откройте вкладку релизов.',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: onCheck,
+                      icon: const Icon(Icons.system_update_rounded, size: 17),
+                      label: const Text('Проверить обновления'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: onOpen,
+                      icon: const Icon(Icons.new_releases_outlined, size: 16),
+                      label: const Text('Релизы GitHub'),
                     ),
                   ],
                 ),

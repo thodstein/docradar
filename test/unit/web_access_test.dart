@@ -95,6 +95,35 @@ class _FakeBackend implements WebApiBackend {
     filename: 'package.$format',
     mimeType: format == 'pdf' ? 'application/pdf' : 'application/zip',
   );
+
+  @override
+  Future<Map<String, dynamic>> releases({bool refresh = false}) async => {
+    'current_version': '1.4.5',
+    'current_build': 11,
+    'repo': 'thodstein/docradar',
+    'from_cache': !refresh,
+    'update_available': false,
+    'releases': [
+      {
+        'tag_name': 'auto-build-1.4.5-b11-20261224-062031-30944a4',
+        'name': 'DocRadar 1.4.5 build 11',
+        'prerelease': true,
+        'published_at': 1766557256000,
+        'html_url': 'https://github.com/thodstein/docradar/releases/tag/auto-build-1.4.5-b11-20261224-062031-30944a4',
+        'body': 'Test release',
+        'is_latest_manifest': true,
+        'assets': [
+          {
+            'name': 'docradar_update.json',
+            'size': 321,
+            'download_url': 'https://github.com/thodstein/docradar/releases/download/auto-latest/docradar_update.json',
+            'is_manifest': true,
+            'is_update_package': false,
+          },
+        ],
+      },
+    ],
+  };
 }
 
 Future<({int status, Map<String, String> headers, List<int> body})> _http(
@@ -505,6 +534,22 @@ void main() {
             await WebCrypto.decryptJson(webKey, searchEnc) as Map;
         expect((searchData['items'] as List).first['query'], 'test');
 
+        final releases = await _http(
+          'GET',
+          '$base/api/v1/releases',
+          headers: bearer,
+        );
+        expect(releases.status, 200);
+        final releasesEnc =
+            (jsonDecode(utf8.decode(releases.body)) as Map)['enc'] as String;
+        final releasesData =
+            await WebCrypto.decryptJson(webKey, releasesEnc) as Map;
+        expect(releasesData['current_version'], '1.4.5');
+        expect(
+          (releasesData['releases'] as List).first['tag_name'],
+          contains('1.4.5'),
+        );
+
         final detail = await _http(
           'GET',
           '$base/api/v1/documents/d1',
@@ -583,6 +628,36 @@ void main() {
         final uploadData =
             await WebCrypto.decryptJson(webKey, uploadEnc) as Map;
         expect(uploadData['document_id'], 'd-new');
+
+        // Unsafe upload filenames (path separators/control chars) are rejected.
+        final badNameEnvelope = await WebCrypto.encryptJson(webKey, {
+          'blob_uuid': 'blob-upload-1235',
+          'filename': '../evil.png',
+          'mime_type': 'image/png',
+          'folder_id': null,
+          'nonce_b64': 'AA==',
+          'sha256': 'a' * 64,
+          'size_bytes': 5,
+          'plain_bytes': 3,
+          'data_b64': base64Encode([
+            0x44,
+            0x52,
+            0x42,
+            0x31,
+            ...List.filled(20, 7),
+          ]),
+        });
+        final badUpload = await _http(
+          'POST',
+          '$base/api/v1/upload',
+          headers: {...bearer, 'content-type': 'text/plain'},
+          body: utf8.encode(badNameEnvelope),
+        );
+        expect(badUpload.status, 400);
+        expect(
+          (jsonDecode(utf8.decode(badUpload.body)) as Map)['error'],
+          'bad_filename',
+        );
 
         // Logout revokes the token -> 401.
         final logout = await _http(

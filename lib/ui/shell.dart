@@ -72,6 +72,12 @@ const _items = <_NavItem>[
   _NavItem('/sync', 'Синхронизация', Icons.sync_rounded),
   _NavItem('/trash', 'Корзина', Icons.delete_outline_rounded),
   _NavItem(
+    '/releases',
+    'Релизы',
+    Icons.new_releases_outlined,
+    selectedIcon: Icons.new_releases_rounded,
+  ),
+  _NavItem(
     '/settings',
     'Настройки',
     Icons.settings_outlined,
@@ -83,6 +89,10 @@ const _inboxIndex = 3;
 
 int _selectedIndex(String location) {
   if (location == '/' || location.isEmpty) return 0;
+  // Web-access settings live under Settings in the navigation hierarchy.
+  if (location == '/web-access' || location.startsWith('/web-access/')) {
+    return _items.indexWhere((item) => item.path == '/settings');
+  }
   for (var i = _items.length - 1; i >= 0; i--) {
     final path = _items[i].path;
     if (path != '/' &&
@@ -142,6 +152,7 @@ class AppShell extends StatelessWidget {
                 ),
                 child: NavigationRail(
                   extended: extended,
+                  scrollable: true,
                   selectedIndex: index,
                   onDestinationSelected: go,
                   minWidth: 76,
@@ -420,6 +431,15 @@ class AppShell extends StatelessWidget {
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.delete_outline_rounded),
                     title: Text('Корзина'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: '/releases',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.new_releases_outlined),
+                    title: Text('Релизы GitHub'),
                   ),
                 ),
                 PopupMenuItem(

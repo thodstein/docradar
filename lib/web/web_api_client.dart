@@ -295,6 +295,21 @@ class WebApiClient {
     return Drb1ChunkCipher.decrypt(encrypted, dek, blobUuid);
   }
 
+  /// Public GitHub Releases metadata + update manifest summary from the PC.
+  Future<Map<String, dynamic>> releases({
+    required Uint8List webKey,
+    required String token,
+    bool refresh = false,
+  }) async {
+    final data = await getEncrypted(
+      '/api/v1/releases',
+      webKey,
+      token,
+      query: refresh ? {'refresh': '1'} : null,
+    );
+    return ((data as Map?) ?? const {}).cast<String, dynamic>();
+  }
+
   Future<Map<String, dynamic>> uploadEncrypted({
     required Uint8List plainBytes,
     required String filename,

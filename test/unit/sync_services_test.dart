@@ -670,6 +670,14 @@ void main() {
       final s1 = store();
       expect(store().stateKey, s1.stateKey);
       expect(store(folder: 'another-folder').stateKey, isNot(s1.stateKey));
+
+      // Transport errors abort sync instead of pretending files are missing.
+      remote.failNetwork = true;
+      await expectLater(
+        transport(a, 'A').syncStore(store(), downloadPolicy: 'full'),
+        throwsA(isA<SyncFolderException>()),
+      );
+      remote.failNetwork = false;
     });
   });
 
@@ -776,6 +784,21 @@ void main() {
   });
 }
 
+class _FakeDavStatus {
+  _FakeDavStatus(this.statusCode);
+  final int statusCode;
+}
+
+class _FakeDavError implements Exception {
+  _FakeDavError(this.statusCode, [this.message = 'fake dav error'])
+    : response = _FakeDavStatus(statusCode);
+  final int statusCode;
+  final String message;
+  final _FakeDavStatus response;
+  @override
+  String toString() => message;
+}
+
 class _FakeDavClient extends dav.Client {
   _FakeDavClient()
       : super(
@@ -786,6 +809,7 @@ class _FakeDavClient extends dav.Client {
 
   final Map<String, Uint8List> files = {};
   final Set<String> dirs = {'/'};
+  bool failNetwork = false;
 
   String _norm(String path) {
     var s = path.trim();
@@ -812,8 +836,9 @@ class _FakeDavClient extends dav.Client {
 
   @override
   Future<List<dav.File>> readDir(String path, [CancelToken? cancelToken]) async {
+    if (failNetwork) throw _FakeDavError(503, 'network down');
     final p0 = _norm(path);
-    if (!dirs.contains(p0)) throw Exception('404 $p0');
+    if (!dirs.contains(p0)) throw _FakeDavError(404, '404 $p0');
     final prefix = p0 == '/' ? '/' : '$p0/';
     final out = <dav.File>[];
     final seen = <String>{};
@@ -841,8 +866,9 @@ class _FakeDavClient extends dav.Client {
 
   @override
   Future<List<int>> read(String path, {void Function(int count, int total)? onProgress, CancelToken? cancelToken}) async {
+    if (failNetwork) throw _FakeDavError(503, 'network down');
     final data = files[_norm(path)];
-    if (data == null) throw Exception('404 ${_norm(path)}');
+    if (data == null) throw _FakeDavError(404, '404 ${_norm(path)}');
     return data.toList();
   }
 

@@ -83,10 +83,15 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
         s.webAccessPort = parsedPort;
       }
     });
-    await c.saveTunnelToken(_token.text);
+    // Never overwrite the stored token before the async initial load finished
+    // (an empty field would otherwise delete a saved Cloudflare token).
+    if (_tokenLoaded) {
+      await c.saveTunnelToken(_token.text);
+    }
   }
 
   Future<void> _start(AppController c) async {
+    if (!_tokenLoaded) return;
     if (_showPin == false) setState(() => _showPin = true);
     await _saveTunnelSettings(c);
     if (!mounted) return;
@@ -285,9 +290,7 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
                                         label: const Text('Копировать PIN'),
                                       ),
                                       FilledButton.tonalIcon(
-                                        onPressed: c.webAccessBusy
-                                            ? null
-                                            : () => _stop(c),
+                                        onPressed: () => _stop(c),
                                         icon: const Icon(
                                           Icons.power_settings_new_rounded,
                                           size: 16,
@@ -300,7 +303,7 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
                                   ),
                                   const SizedBox(height: 10),
                                   Text(
-                                    'HTTPS: туннель cloudflared/Tailscale публикует только локальный 127.0.0.1:$localUrl. При остановке процесс туннеля немедленно завершается.',
+                                    'HTTPS: туннель cloudflared/Tailscale публикует только локальный $localUrl. При остановке процесс туннеля немедленно завершается.',
                                     style: theme.textTheme.labelSmall?.copyWith(
                                       color: theme.colorScheme.onSurfaceVariant,
                                     ),
@@ -308,19 +311,21 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
                                 ],
                               ),
                             ),
-                            const SizedBox(width: 16),
-                            Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(10),
+                            if (publicUrl != null) ...[
+                              const SizedBox(width: 16),
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: QrImageView(
+                                  data: publicUrl,
+                                  size: 132,
+                                  backgroundColor: Colors.white,
+                                ),
                               ),
-                              child: QrImageView(
-                                data: link,
-                                size: 132,
-                                backgroundColor: Colors.white,
-                              ),
-                            ),
+                            ],
                           ],
                         ),
                       ],
@@ -476,7 +481,9 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
                         runSpacing: 8,
                         children: [
                           FilledButton.icon(
-                            onPressed: c.webAccessBusy ? null : () => _start(c),
+                            onPressed: c.webAccessBusy || !_tokenLoaded
+                                ? null
+                                : () => _start(c),
                             icon: c.webAccessBusy
                                 ? const SizedBox(
                                     width: 16,
@@ -493,7 +500,14 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
                             ),
                           ),
                           OutlinedButton.icon(
-                            onPressed: c.webAccessBusy ? null : () => _stop(c),
+                            // Kill Switch stays available while the tunnel is
+                            // starting or reconnecting.
+                            onPressed:
+                                c.webAccessBusy ||
+                                    c.webAccessServerRunning ||
+                                    tunnel.status != TunnelStatus.offline
+                                ? () => _stop(c)
+                                : null,
                             style: OutlinedButton.styleFrom(
                               foregroundColor: DocRadarColors.trafficOverdue,
                             ),

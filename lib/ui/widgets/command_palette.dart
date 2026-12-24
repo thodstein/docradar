@@ -166,6 +166,11 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
         () => host.go('/trash'),
       ),
       _PaletteCommand(
+        'Релизы GitHub и автообновление',
+        Icons.new_releases_outlined,
+        () => host.go('/releases'),
+      ),
+      _PaletteCommand(
         'Настройки',
         Icons.settings_outlined,
         () => host.go('/settings'),
@@ -191,6 +196,23 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
       _PaletteCommand('Импорт Excel / CSV…', Icons.table_chart_outlined, () {
         showImportWizardDialog(host);
       }),
+      _PaletteCommand(
+        'Проверить обновления (папка / зеркало / GitHub)',
+        Icons.system_update_rounded,
+        () async {
+          final res = await controller.checkForUpdates(silent: false);
+          if (host.mounted) {
+            showSnack(
+              host,
+              res.message,
+              error:
+                  res.status != UpdateCheckStatus.updateAvailable &&
+                  res.status != UpdateCheckStatus.upToDate &&
+                  res.status != UpdateCheckStatus.noManifest,
+            );
+          }
+        },
+      ),
       _PaletteCommand('Синхронизировать', Icons.sync_outlined, () async {
         final msg = await controller.syncAll();
         if (msg != null && host.mounted) {
@@ -240,20 +262,6 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
                   : 'Проверено копий: ${results.length}, ошибок: $bad.',
               error: bad > 0,
             );
-          }
-        },
-      ),
-      _PaletteCommand(
-        'Проверить обновления (офлайн)',
-        Icons.system_update_rounded,
-        () async {
-          final res = await controller.checkForUpdates();
-          if (host.mounted) {
-            final err =
-                res.status != UpdateCheckStatus.updateAvailable &&
-                res.status != UpdateCheckStatus.upToDate &&
-                res.status != UpdateCheckStatus.noManifest;
-            showSnack(host, res.message, error: err);
           }
         },
       ),

@@ -41,6 +41,7 @@ class TunnelManager {
       Duration(seconds: 15),
     ],
     this.healthTimeout = const Duration(seconds: 20),
+    this.preferredProtocol,
   }) : _processStarter = processStarter ?? _defaultProcessStarter,
        _healthChecker = healthChecker ?? _defaultHealthChecker,
        _restartBackoff = List<Duration>.unmodifiable(restartBackoff);
@@ -53,6 +54,13 @@ class TunnelManager {
   final List<Duration> _restartBackoff;
   final Duration healthTimeout;
 
+  /// Preferred `cloudflared --protocol` value (the app passes `http2`). TCP/
+  /// HTTP2 is reliable on networks where UDP/QUIC is throttled or silently
+  /// dropped; if the preferred protocol fails the health check, [start] retries
+  /// once with the alternative (`auto`/QUIC when `http2` was used, and vice
+  /// versa). `null` keeps cloudflared's automatic choice.
+  final String? preferredProtocol;
+
   final StreamController<TunnelState> _controller =
       StreamController<TunnelState>.broadcast();
 
@@ -62,6 +70,7 @@ class TunnelManager {
   TunnelMode? _lastMode;
   String? _lastToken;
   String? _lastDomain;
+  String? _protocol;
   int _restartCount = 0;
   bool _active = false;
   bool _disposed = false;
@@ -105,13 +114,46 @@ class TunnelManager {
     _lastMode = mode;
     _lastToken = normalizedToken;
     _lastDomain = normalizedDomain;
+    final preferred = (preferredProtocol ?? '').trim();
+    _protocol = mode == TunnelMode.tailscale
+        ? null
+        : (preferred.isEmpty ? null : preferred);
     _active = true;
-    return _launch(
+    var state = await _launch(
       mode: mode,
       token: normalizedToken,
       domain: normalizedDomain,
       isRestart: false,
+      protocol: _protocol,
     );
+    if (mode != TunnelMode.tailscale &&
+        preferred.isNotEmpty &&
+        state.status == TunnelStatus.error &&
+        _shouldRetryWithAlternativeProtocol(state.message) &&
+        _active &&
+        !_disposed) {
+      // Cancel the watchdog restart scheduled by the failed attempt and retry
+      // once with the other transport protocol (http2 <-> auto/QUIC).
+      _restartTimer?.cancel();
+      _restartTimer = null;
+      _restartCount = 0;
+      _protocol = _protocol == 'http2' ? null : 'http2';
+      state = await _launch(
+        mode: mode,
+        token: normalizedToken,
+        domain: normalizedDomain,
+        isRestart: false,
+        protocol: _protocol,
+      );
+    }
+    return state;
+  }
+
+  bool _shouldRetryWithAlternativeProtocol(String? message) {
+    return message == 'health_check_failed' ||
+        message == 'process_exited' ||
+        message == 'process_exited_before_url' ||
+        message == 'url_not_found';
   }
 
   /// Stops the tunnel and kills its process. Idempotent.
@@ -157,6 +199,7 @@ class TunnelManager {
     required String? token,
     required String? domain,
     required bool isRestart,
+    String? protocol,
   }) async {
     final run = _TunnelRun(mode: mode, localUrl: _localUrl);
     _run = run;
@@ -173,13 +216,23 @@ class TunnelManager {
     final executable = mode == TunnelMode.tailscale
         ? tailscalePath
         : cloudflaredPath;
+    final protocolArgs = protocol == null
+        ? const <String>[]
+        : <String>['--protocol', protocol];
     final arguments = switch (mode) {
       TunnelMode.quick => <String>[
         'tunnel',
         '--url',
         'http://127.0.0.1:$localPort',
+        ...protocolArgs,
       ],
-      TunnelMode.named => <String>['tunnel', 'run', '--token', token ?? ''],
+      TunnelMode.named => <String>[
+        'tunnel',
+        'run',
+        '--token',
+        token ?? '',
+        ...protocolArgs,
+      ],
       TunnelMode.tailscale => <String>['funnel', '$localPort'],
     };
 
@@ -406,6 +459,7 @@ class TunnelManager {
           token: _lastToken,
           domain: _lastDomain,
           isRestart: true,
+          protocol: _protocol,
         ).then<void>((_) {}, onError: (Object _) {}),
       );
     });
@@ -563,8 +617,41 @@ Future<TunnelProcess> _defaultProcessStarter(
 }
 
 Future<bool> _defaultHealthChecker(Uri uri) async {
+  // 1. Normal OS resolver path.
+  if (await _probeHealth(uri)) return true;
+  if (uri.scheme != 'https') return false;
+  // 2. Fresh Quick Tunnel hostnames can hit a negative DNS cache in the local
+  //    router/ISP resolver even though the tunnel is already reachable
+  //    publicly. Fall back to DNS-over-HTTPS (A records) and connect to the
+  //    resolved IP while still validating the TLS certificate/SNI for the
+  //    original hostname.
+  final ips = await _resolveViaDohA(uri.host);
+  for (final ip in ips.take(2)) {
+    if (await _probeHealth(uri, resolvedIp: ip)) return true;
+  }
+  return false;
+}
+
+Future<bool> _probeHealth(Uri uri, {String? resolvedIp}) async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   try {
+    if (resolvedIp != null) {
+      client.connectionFactory = (target, proxyHost, proxyPort) {
+        final rawFuture = Socket.connect(
+          resolvedIp,
+          target.port,
+          timeout: const Duration(seconds: 5),
+        );
+        final secureFuture = rawFuture.then<Socket>(
+          (socket) => SecureSocket.secure(socket, host: target.host),
+        );
+        return Future<ConnectionTask<Socket>>.value(
+          ConnectionTask.fromSocket<Socket>(secureFuture, () {
+            rawFuture.then<void>((s) => s.destroy(), onError: (Object _) {});
+          }),
+        );
+      };
+    }
     final request = await client
         .getUrl(uri)
         .timeout(const Duration(seconds: 5));
@@ -576,6 +663,49 @@ Future<bool> _defaultHealthChecker(Uri uri) async {
   } finally {
     client.close(force: true);
   }
+}
+
+Future<List<String>> _resolveViaDohA(String host) async {
+  final endpoints = <Uri>[
+    Uri.https('dns.google', '/resolve', {'name': host, 'type': 'A'}),
+    Uri.https('cloudflare-dns.com', '/dns-query', {'name': host, 'type': 'A'}),
+  ];
+  for (final endpoint in endpoints) {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+    try {
+      final request = await client
+          .getUrl(endpoint)
+          .timeout(const Duration(seconds: 4));
+      request.headers.set(HttpHeaders.acceptHeader, 'application/dns-json');
+      final response = await request.close().timeout(
+        const Duration(seconds: 4),
+      );
+      final body = await utf8.decoder
+          .bind(response)
+          .join()
+          .timeout(const Duration(seconds: 4));
+      if (response.statusCode != 200) continue;
+      final decoded = jsonDecode(body);
+      if (decoded is! Map || decoded['Status'] != 0) continue;
+      final answers = decoded['Answer'];
+      if (answers is! List) continue;
+      final out = <String>[];
+      for (final answer in answers) {
+        if (answer is! Map || answer['type'] != 1) continue;
+        final data = answer['data']?.toString().trim() ?? '';
+        final addr = InternetAddress.tryParse(data);
+        if (addr != null && addr.type == InternetAddressType.IPv4) {
+          out.add(data);
+        }
+      }
+      if (out.isNotEmpty) return out;
+    } catch (_) {
+      // Try the next DoH endpoint.
+    } finally {
+      client.close(force: true);
+    }
+  }
+  return const <String>[];
 }
 
 String _stripTrailingSlash(String value) =>

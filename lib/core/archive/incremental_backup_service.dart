@@ -68,12 +68,17 @@ class IncrementalBackupService {
   /// Reads the newest `.drbak` manifest in [outputDir] to continue an
   /// incremental chain (known blob inventory + previous backup id).
   Future<({String? backupId, Set<String> knownBlobs})> latestState(
-    Directory outputDir,
-  ) async {
+    Directory outputDir, {
+    String? vaultId,
+  }) async {
     try {
       if (!outputDir.existsSync()) {
         return (backupId: null, knownBlobs: <String>{});
       }
+      bool sameVault(Object? id) =>
+          vaultId == null ||
+          vaultId.isEmpty ||
+          (id ?? '').toString() == vaultId;
       // Fast path: latest manifest is mirrored in a tiny JSON sidecar so
       // continuing a chain never decompresses a multi-GB container.
       final sidecar = File(p.join(outputDir.path, '.drbak_state.json'));
@@ -83,7 +88,8 @@ class IncrementalBackupService {
               .cast<String, dynamic>();
           if (state['format'] == 2 &&
               state['kind'] == 'drbak_state' &&
-              state['backup_id'] != null) {
+              state['backup_id'] != null &&
+              sameVault(state['vault_id'])) {
             final id = state['backup_id'].toString();
             // Trust the sidecar only while its referenced backup file still
             // exists (otherwise the chain would point at a deleted base).
@@ -125,6 +131,9 @@ class IncrementalBackupService {
             utf8.decode(entry.content as List<int>),
           ) as Map).cast<String, dynamic>();
           if (manifest['format'] != 2 || manifest['kind'] != 'drbak') {
+            continue;
+          }
+          if (!sameVault(manifest['vault_id'])) {
             continue;
           }
           final known = (manifest['known_blobs'] as List? ?? const [])

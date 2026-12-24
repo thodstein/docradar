@@ -10,6 +10,7 @@ import '../ui/screens/duplicates_screen.dart';
 import '../ui/screens/help_screen.dart';
 import '../ui/screens/inbox_screen.dart';
 import '../ui/screens/registry_screen.dart';
+import '../ui/screens/releases_screen.dart';
 import '../ui/screens/reports_screen.dart';
 import '../ui/screens/scanner_screen.dart';
 import '../ui/screens/settings_screen.dart';
@@ -134,6 +135,10 @@ GoRouter createAppRouter(
           GoRoute(
             path: '/trash',
             builder: (context, state) => const TrashScreen(),
+          ),
+          GoRoute(
+            path: '/releases',
+            builder: (context, state) => const ReleasesScreen(),
           ),
           GoRoute(
             path: '/settings',

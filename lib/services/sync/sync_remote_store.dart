@@ -53,12 +53,14 @@ class LocalDirSyncStore implements SyncRemoteStore {
   @override
   String get stateKey => p.normalize(folder.absolute.path).toLowerCase();
 
-  File _file(String relPath) => File(p.joinAll([folder.path, ...relPath.split('/')]));
+  File _file(String relPath) =>
+      File(p.joinAll([folder.path, ...relPath.split('/')]));
 
   @override
   Future<void> prepare(String deviceId) async {
     folder.createSync(recursive: true);
-    Directory(p.join(folder.path, 'deltas', deviceId)).createSync(recursive: true);
+    Directory(p.join(folder.path, 'deltas', deviceId))
+        .createSync(recursive: true);
     Directory(p.join(folder.path, 'blobs')).createSync(recursive: true);
   }
 
@@ -131,10 +133,10 @@ class WebDavSyncStore implements SyncRemoteStore {
     required String password,
     String folder = 'docradar-sync',
     dav.Client? client,
-  })  : url = url.trim(),
-        user = user.trim(),
-        folder = folder.trim().replaceAll(RegExp(r'^/+|/+$'), ''),
-        _client = client ?? _createClient(url.trim(), user.trim(), password);
+  }) : url = url.trim(),
+       user = user.trim(),
+       folder = folder.trim().replaceAll(RegExp(r'^/+|/+$'), ''),
+       _client = client ?? _createClient(url.trim(), user.trim(), password);
 
   final String url;
   final String user;
@@ -147,7 +149,12 @@ class WebDavSyncStore implements SyncRemoteStore {
   bool _pinged = false;
 
   static dav.Client _createClient(String url, String user, String password) {
-    final client = dav.newClient(url, user: user, password: password, debug: false);
+    final client = dav.newClient(
+      url,
+      user: user,
+      password: password,
+      debug: false,
+    );
     client.setConnectTimeout(15000);
     client.setSendTimeout(120000);
     client.setReceiveTimeout(120000);
@@ -159,7 +166,8 @@ class WebDavSyncStore implements SyncRemoteStore {
   String _remote(String relPath) => '$_root/$relPath';
 
   @override
-  String get stateKey => 'webdav:${SyncAuth.sha256Hex(utf8.encode('$url\n$user\n$folder'))}';
+  String get stateKey =>
+      'webdav:${SyncAuth.sha256Hex(utf8.encode('$url\n$user\n$folder'))}';
 
   String? _parentRel(String relPath) {
     final index = relPath.lastIndexOf('/');
@@ -210,7 +218,9 @@ class WebDavSyncStore implements SyncRemoteStore {
       await _ensureDir('deltas/$deviceId');
       _dirCache.clear();
     } catch (_) {
-      throw const SyncFolderException('WebDAV: не удалось подготовить папку синхронизации. Проверьте адрес, логин и пароль в разделе «Резервные копии».');
+      throw const SyncFolderException(
+        'WebDAV: не удалось подготовить папку синхронизации. Проверьте адрес, логин и пароль в разделе «Резервные копии».',
+      );
     }
   }
 
@@ -225,25 +235,44 @@ class WebDavSyncStore implements SyncRemoteStore {
     }
   }
 
+  static bool _isNotFound(Object error) {
+    try {
+      final dynamic e = error;
+      final dynamic response = e.response;
+      final dynamic status = response?.statusCode;
+      return status is int && status == 404;
+    } catch (_) {
+      return false;
+    }
+  }
+
   @override
   Future<Uint8List?> readBytes(String relPath) async {
     try {
       final list = await _client.read(_remote(relPath));
       return Uint8List.fromList(list);
-    } catch (_) {
-      return null;
+    } catch (e) {
+      if (_isNotFound(e)) return null;
+      throw const SyncFolderException(
+        'WebDAV: ошибка чтения файла синхронизации. Проверьте сеть и сервер.',
+      );
     }
   }
 
   @override
   Future<bool> exists(String relPath) async {
     final parent = _parentRel(relPath) ?? '';
-    final name = relPath.contains('/') ? relPath.substring(relPath.lastIndexOf('/') + 1) : relPath;
+    final name = relPath.contains('/')
+        ? relPath.substring(relPath.lastIndexOf('/') + 1)
+        : relPath;
     try {
       final items = await _list(parent);
       return items.any((f) => f.isDir != true && _entryName(f) == name);
-    } catch (_) {
-      return false;
+    } catch (e) {
+      if (_isNotFound(e)) return false;
+      throw const SyncFolderException(
+        'WebDAV: ошибка проверки наличия файла. Проверьте сеть и сервер.',
+      );
     }
   }
 
@@ -269,8 +298,11 @@ class WebDavSyncStore implements SyncRemoteStore {
     List<dav.File> devices;
     try {
       devices = await _list('deltas');
-    } catch (_) {
-      return const [];
+    } catch (e) {
+      if (_isNotFound(e)) return const [];
+      throw const SyncFolderException(
+        'WebDAV: ошибка чтения списка изменений. Проверьте сеть и сервер.',
+      );
     }
     for (final d in devices) {
       if (d.isDir == false) continue;
@@ -279,8 +311,11 @@ class WebDavSyncStore implements SyncRemoteStore {
       List<dav.File> files;
       try {
         files = await _list('deltas/$name');
-      } catch (_) {
-        continue;
+      } catch (e) {
+        if (_isNotFound(e)) continue;
+        throw const SyncFolderException(
+          'WebDAV: ошибка чтения списка изменений устройства.',
+        );
       }
       for (final f in files) {
         if (f.isDir == true) continue;

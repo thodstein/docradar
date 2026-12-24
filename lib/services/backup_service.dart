@@ -455,13 +455,52 @@ class BackupService {
         workDir: workRoot,
         onStage: onStage,
       );
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      // Stage the restored tree next to the live vault, preserving device-local
+      // state (device identity, private workspace PINs, TLS identity, sync
+      // transport cursors, logs and backups) so pairings/pins keep working.
+      if (vaultDir.existsSync()) {
+        await _copyLocalState(vaultDir, unpacked);
+      }
+      final staged = Directory('${vaultDir.path}.restore-stage-$stamp');
+      if (staged.existsSync()) staged.deleteSync(recursive: true);
+      try {
+        await _copyDir(unpacked, staged);
+      } catch (e) {
+        try {
+          if (staged.existsSync()) staged.deleteSync(recursive: true);
+        } catch (_) {}
+        throw BackupException('Не удалось подготовить восстановление: $e');
+      }
       Directory? movedTo;
       if (vaultDir.existsSync()) {
-        final stamp = DateTime.now().millisecondsSinceEpoch;
         movedTo = Directory('${vaultDir.path}.pre-restore-$stamp');
-        await vaultDir.rename(movedTo.path);
+        try {
+          await vaultDir.rename(movedTo.path);
+        } catch (_) {
+          try {
+            if (staged.existsSync()) staged.deleteSync(recursive: true);
+          } catch (_) {}
+          rethrow;
+        }
       }
-      await _copyDir(unpacked, vaultDir);
+      try {
+        await staged.rename(vaultDir.path);
+      } catch (e) {
+        // Roll back: put the previous vault back and clean the staging tree.
+        try {
+          if (vaultDir.existsSync()) vaultDir.deleteSync(recursive: true);
+        } catch (_) {}
+        try {
+          if (movedTo != null && movedTo.existsSync()) {
+            await movedTo.rename(vaultDir.path);
+          }
+        } catch (_) {}
+        try {
+          if (staged.existsSync()) staged.deleteSync(recursive: true);
+        } catch (_) {}
+        throw BackupException('Не удалось заменить хранилище: $e');
+      }
       final meta = (jsonDecode(
         File(p.join(vaultDir.path, 'vault_meta.json')).readAsStringSync(),
       ) as Map).cast<String, dynamic>();
@@ -487,6 +526,26 @@ class BackupService {
       try {
         if (workRoot.existsSync()) workRoot.deleteSync(recursive: true);
       } catch (_) {}
+    }
+  }
+
+  Future<void> _copyLocalState(Directory from, Directory to) async {
+    for (final name in const [
+      'device.json',
+      'private_workspaces.json',
+      'sync_log.json',
+      'transport_state.json',
+    ]) {
+      final src = File(p.join(from.path, name));
+      if (src.existsSync()) {
+        await src.copy(p.join(to.path, name));
+      }
+    }
+    for (final name in const ['lan_tls', 'backups']) {
+      final src = Directory(p.join(from.path, name));
+      if (src.existsSync()) {
+        await _copyDir(src, Directory(p.join(to.path, name)));
+      }
     }
   }
 

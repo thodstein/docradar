@@ -99,6 +99,11 @@ class WebApiRoutes {
         final data = await backend.bootstrap();
         return _json({'enc': await WebCrypto.encryptJson(webKey, data)});
       }
+      if (method == 'GET' && path == '/api/v1/releases') {
+        final refresh = query['refresh'] == '1' || query['refresh'] == 'true';
+        final data = await backend.releases(refresh: refresh);
+        return _json({'enc': await WebCrypto.encryptJson(webKey, data)});
+      }
       if (method == 'GET' && path == '/api/v1/search') {
         final q = (query['q'] ?? '').trim();
         final items = q.isEmpty
@@ -222,6 +227,11 @@ class WebApiRoutes {
         }
         final filename = (body['filename'] ?? '').toString().trim();
         if (filename.isEmpty || filename.length > 255) {
+          return _json({'error': 'bad_filename'}, status: 400);
+        }
+        if (RegExp(r'[\\/:*?"<>|\x00-\x1f]').hasMatch(filename) ||
+            filename == '.' ||
+            filename == '..') {
           return _json({'error': 'bad_filename'}, status: 400);
         }
         Uint8List encryptedBlob;

@@ -649,17 +649,27 @@ void main() {
       final s = AppSettings()
         ..autoUpdateEnabled = false
         ..autoUpdateFolder = r'D:\Updates\DocRadar'
-        ..autoUpdateAutoInstall = true;
+        ..autoUpdateAutoInstall = true
+        ..autoUpdateOnlineEnabled = false
+        ..autoUpdateMirrorUrl = 'https://mirror.example.com/docradar/';
       await s.save(file);
       final loaded = AppSettings.load(file);
       expect(loaded.autoUpdateEnabled, isFalse);
       expect(loaded.autoUpdateFolder, r'D:\Updates\DocRadar');
       expect(loaded.autoUpdateAutoInstall, isTrue);
-      // Defaults for an older settings file: auto-check on, auto-install off.
+      expect(loaded.autoUpdateOnlineEnabled, isFalse);
+      expect(
+        loaded.autoUpdateMirrorUrl,
+        'https://mirror.example.com/docradar/',
+      );
+      // Defaults for an older settings file: auto-check on, auto-install off,
+      // background online checks on, no mirror configured.
       final old = AppSettings.fromJson({'theme_mode': 'dark'});
       expect(old.autoUpdateEnabled, isTrue);
       expect(old.autoUpdateFolder, '');
       expect(old.autoUpdateAutoInstall, isFalse);
+      expect(old.autoUpdateOnlineEnabled, isTrue);
+      expect(old.autoUpdateMirrorUrl, '');
     });
   });
 }

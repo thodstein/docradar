@@ -2567,6 +2567,7 @@ class VaultRepository extends ChangeNotifier {
             sha256Hash: sha,
             sortOrder: d.Value(list.where((a) => a.isDeleted == 0).length),
             ocrStatus: d.Value('pending'),
+            lastAccessedAt: d.Value(_nowMs),
             hlcUpdatedAt: hlc,
             originDeviceId: deviceId,
             createdAt: _nowMs,
@@ -2608,6 +2609,7 @@ class VaultRepository extends ChangeNotifier {
     String role = 'primary',
     String? parentAttachmentId,
     int pageCount = 1,
+    bool syncedToPrimary = false,
   }) async {
     await _requireEditableDocument(docId, 'добавление вложений');
     if (!RegExp(r'^[A-Za-z0-9_-]{8,64}$').hasMatch(blobUuid)) {
@@ -2642,6 +2644,10 @@ class VaultRepository extends ChangeNotifier {
             sha256Hash: sha256,
             sortOrder: d.Value(list.where((a) => a.isDeleted == 0).length),
             ocrStatus: d.Value('pending'),
+            localState: const d.Value('available'),
+            isCachedLocally: const d.Value(1),
+            syncedToPrimary: d.Value(syncedToPrimary ? 1 : 0),
+            lastAccessedAt: d.Value(_nowMs),
             hlcUpdatedAt: hlc,
             originDeviceId: deviceId,
             createdAt: _nowMs,

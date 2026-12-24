@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/app_version.dart';
 import '../core/webauth/web_crypto.dart';
 import 'web_api_client.dart';
 import 'web_dom.dart';
@@ -86,6 +87,8 @@ class _WebClientHomeState extends State<WebClientHome> {
   // Detailed document view.
   Map<String, dynamic>? _detail;
   bool _detailLoading = false;
+  int _searchSeq = 0;
+  int _detailSeq = 0;
   Map<String, List<String>> _previewUrls = {};
   final Set<String> _loadingPreviews = {};
   bool _dragging = false;
@@ -357,6 +360,7 @@ class _WebClientHomeState extends State<WebClientHome> {
 
   Future<void> _runSearch() async {
     final query = _search.text.trim();
+    final seq = ++_searchSeq;
     setState(() {
       _query = query;
       _searching = true;
@@ -379,7 +383,7 @@ class _WebClientHomeState extends State<WebClientHome> {
         token,
         query: {'q': query},
       );
-      if (!mounted || epoch != _sessionEpoch) return;
+      if (!mounted || epoch != _sessionEpoch || seq != _searchSeq) return;
       setState(() {
         _searchResults = [
           for (final raw in ((data as Map)['items'] as List? ?? const []))
@@ -387,9 +391,13 @@ class _WebClientHomeState extends State<WebClientHome> {
         ];
       });
     } on WebApiException catch (e) {
-      await _handleApiError(e);
+      if (epoch == _sessionEpoch && seq == _searchSeq) {
+        await _handleApiError(e);
+      }
     } finally {
-      if (mounted) setState(() => _searching = false);
+      if (mounted && seq == _searchSeq) {
+        setState(() => _searching = false);
+      }
     }
   }
 
@@ -428,6 +436,7 @@ class _WebClientHomeState extends State<WebClientHome> {
     final token = _token;
     if (webKey == null || token == null) return;
     final epoch = _sessionEpoch;
+    final seq = ++_detailSeq;
     _revokeAllPreviews();
     setState(() {
       _detailLoading = true;
@@ -442,17 +451,19 @@ class _WebClientHomeState extends State<WebClientHome> {
         webKey,
         token,
       );
-      if (!mounted || epoch != _sessionEpoch) return;
+      if (!mounted || epoch != _sessionEpoch || seq != _detailSeq) return;
       setState(() => _detail = (data as Map).cast<String, dynamic>());
     } on WebApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || epoch != _sessionEpoch || seq != _detailSeq) return;
       if (e.status == 401) {
         await _lock(message: 'Сессия истекла. Войдите заново.');
       } else {
         setState(() => _error = e.message);
       }
     } finally {
-      if (mounted) setState(() => _detailLoading = false);
+      if (mounted && epoch == _sessionEpoch && seq == _detailSeq) {
+        setState(() => _detailLoading = false);
+      }
     }
   }
 
@@ -1059,7 +1070,36 @@ class _WebClientHomeState extends State<WebClientHome> {
           ),
         ),
         for (final root in roots) ...buildTree(root, 0),
+        const Divider(),
+        tile(
+          label: 'Релизы GitHub',
+          icon: Icons.new_releases_outlined,
+          selected: false,
+          onTap: _showReleases,
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
+          child: Text(
+            'Версия $appVersionName ($appVersionCode)',
+            style: const TextStyle(fontSize: 11, color: Colors.white38),
+          ),
+        ),
       ],
+    );
+  }
+
+  Future<void> _showReleases() async {
+    final webKey = _webKey;
+    final token = _token;
+    if (webKey == null || token == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _WebReleasesDialog(
+        api: _api,
+        webKey: webKey,
+        token: token,
+        onError: _handleApiError,
+      ),
     );
   }
 
@@ -1487,4 +1527,345 @@ class _WebClientHomeState extends State<WebClientHome> {
     );
     if (format != null) await _export(ids, format);
   }
+}
+
+class _WebReleasesDialog extends StatefulWidget {
+  const _WebReleasesDialog({
+    required this.api,
+    required this.webKey,
+    required this.token,
+    required this.onError,
+  });
+
+  final WebApiClient api;
+  final Uint8List webKey;
+  final String token;
+  final Future<void> Function(WebApiException e, {String? fallback}) onError;
+
+  @override
+  State<_WebReleasesDialog> createState() => _WebReleasesDialogState();
+}
+
+class _WebReleasesDialogState extends State<_WebReleasesDialog> {
+  Map<String, dynamic>? _data;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load(false));
+  }
+
+  Future<void> _load(bool refresh) async {
+    if (_loading && _data != null) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final data = await widget.api.releases(
+        webKey: widget.webKey,
+        token: widget.token,
+        refresh: refresh,
+      );
+      if (!mounted) return;
+      setState(() {
+        _data = data;
+        _loading = false;
+      });
+    } on WebApiException catch (e) {
+      if (!mounted) return;
+      if (e.status == 401) {
+        Navigator.of(context).pop();
+        await widget.onError(e);
+        return;
+      }
+      setState(() {
+        _error = e.message;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _error = 'Не удалось загрузить релизы.';
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  String _date(dynamic millis) {
+    if (millis is! num || millis <= 0) return 'дата не указана';
+    final d = DateTime.fromMillisecondsSinceEpoch(millis.toInt()).toLocal();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(d.day)}.${two(d.month)}.${d.year} ${two(d.hour)}:${two(d.minute)}';
+  }
+
+  String _size(dynamic bytes) {
+    if (bytes is! num || bytes < 0) return '—';
+    final b = bytes.toDouble();
+    if (b < 1024) return '${b.toInt()} Б';
+    if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(1)} КБ';
+    return '${(b / (1024 * 1024)).toStringAsFixed(1)} МБ';
+  }
+
+  bool _open(String url) {
+    final ok = WebDom.openExternal(url);
+    if (!ok) setState(() => _error = 'Не удалось открыть ссылку.');
+    return ok;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = _data;
+    final width = (MediaQuery.sizeOf(context).width - 96).clamp(240.0, 740.0);
+    final height = (MediaQuery.sizeOf(context).height - 180).clamp(
+      280.0,
+      560.0,
+    );
+    final releases = [
+      for (final raw in (data?['releases'] as List? ?? const []))
+        (raw as Map).cast<String, dynamic>(),
+    ];
+    final manifest = data?['latest_manifest'] is Map
+        ? (data!['latest_manifest'] as Map).cast<String, dynamic>()
+        : null;
+    final dataError = (data?['error'] ?? '').toString().trim();
+    final fromCache = data?['from_cache'] == true;
+    final currentVersion = (data?['current_version'] ?? appVersionName)
+        .toString();
+    final currentBuild = data?['current_build'] ?? appVersionCode;
+    final repo = (data?['repo'] ?? 'thodstein/docradar').toString();
+    final fetchedAt = data?['fetched_at'];
+
+    return AlertDialog(
+      titlePadding: const EdgeInsets.fromLTRB(20, 18, 12, 6),
+      contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+      title: Row(
+        children: [
+          const Icon(Icons.new_releases_rounded, color: _accent, size: 22),
+          const SizedBox(width: 8),
+          const Expanded(child: Text('Релизы GitHub')),
+          IconButton(
+            tooltip: 'Обновить релизы',
+            onPressed: _loading ? null : () => _load(true),
+            icon: _loading
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded),
+          ),
+          IconButton(
+            tooltip: 'Закрыть',
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close_rounded),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: width,
+        height: height,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Текущая версия: $currentVersion (сборка $currentBuild) · $repo',
+              style: const TextStyle(fontSize: 12, color: Colors.white70),
+            ),
+            if (dataError.isNotEmpty || _error != null) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF7F1D1D),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  dataError.isNotEmpty
+                      ? (releases.isEmpty
+                            ? dataError
+                            : 'Нет связи с GitHub — показаны сохранённые данные от ${_date(fetchedAt)}. $dataError')
+                      : _error!,
+                  style: const TextStyle(fontSize: 12, color: Colors.white),
+                ),
+              ),
+            ] else if (fromCache && fetchedAt != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Показаны сохранённые данные кэша от ${_date(fetchedAt)}. Сеть на ПК используется только при обновлении списка или проверке обновлений.',
+                style: const TextStyle(fontSize: 11, color: Colors.white60),
+              ),
+            ] else if (fetchedAt != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Обновлено: ${_date(fetchedAt)}',
+                style: const TextStyle(fontSize: 11, color: Colors.white60),
+              ),
+            ],
+            if (manifest != null && data?['update_available'] == true) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: _accent.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: _accent.withValues(alpha: 0.4)),
+                ),
+                child: Text(
+                  'Доступно обновление ${manifest['version']} (сборка ${manifest['build_number']}). Скачайте и установите его в приложении DocRadar на ПК или Android.',
+                  style: const TextStyle(fontSize: 12, color: _accent),
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Expanded(
+              child: releases.isEmpty
+                  ? Center(
+                      child: Text(
+                        _loading ? 'Загрузка релизов…' : 'Релизы ещё не загружены. Нажмите «Обновить», чтобы запросить публичные релизы GitHub — данные сохраняются в кэше на ПК.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white60,
+                          fontSize: 13,
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: releases.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (_, i) => _releaseCard(releases[i]),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _releaseCard(Map<String, dynamic> r) {
+    final assets = [
+      for (final raw in (r['assets'] as List? ?? const []))
+        (raw as Map).cast<String, dynamic>(),
+    ];
+    final latest = r['is_latest_manifest'] == true;
+    final update = latest && _data?['update_available'] == true;
+    final body = (r['body'] ?? '').toString().trim();
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: update ? _accent.withValues(alpha: 0.6) : Colors.white12,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                (r['name'] ?? r['tag_name'] ?? '').toString(),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              _tag((r['tag_name'] ?? '').toString(), Colors.white70),
+              if (r['is_auto_latest'] == true) _tag('auto-latest', _blue),
+              if (r['prerelease'] == true) _tag('pre-release', _amber),
+              if (update)
+                _tag('Доступно обновление', _accent)
+              else if (latest)
+                _tag('Актуальный манифест', _accent),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            'Опубликовано: ${_date(r['published_at'])}',
+            style: const TextStyle(fontSize: 11, color: Colors.white54),
+          ),
+          if (body.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              body,
+              maxLines: 5,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12,
+                color: Colors.white70,
+                height: 1.35,
+              ),
+            ),
+          ],
+          if (assets.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            for (final a in assets)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.attachment_rounded,
+                      size: 14,
+                      color: Colors.white54,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '${a['name']} · ${_size(a['size'])}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.white70,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () =>
+                          _open((a['download_url'] ?? '').toString()),
+                      child: const Text(
+                        'Открыть',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => _open((r['html_url'] ?? '').toString()),
+              icon: const Icon(Icons.open_in_new_rounded, size: 15),
+              label: const Text(
+                'Открыть релиз на GitHub',
+                style: TextStyle(fontSize: 12),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tag(String text, Color color) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(999),
+      border: Border.all(color: color.withValues(alpha: 0.35)),
+    ),
+    child: Text(
+      text,
+      style: TextStyle(
+        fontSize: 10.5,
+        fontWeight: FontWeight.w600,
+        color: color,
+      ),
+    ),
+  );
 }

@@ -42,6 +42,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _davPwd = TextEditingController();
   final _watchFolder = TextEditingController();
   final _updateFolder = TextEditingController();
+  final _updateMirror = TextEditingController();
   final _telegramChat = TextEditingController();
   final _telegramToken = TextEditingController();
   int _davRetention = 7;
@@ -71,6 +72,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _davRetention = s.webdavRetention.clamp(1, 60);
       _watchFolder.text = s.watchFolderPath;
       _updateFolder.text = s.autoUpdateFolder;
+      _updateMirror.text = s.autoUpdateMirrorUrl;
       _telegramChat.text = s.telegramChatId;
       // ignore: discarded_futures
       _loadDavPassword();
@@ -90,6 +92,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _davPwd.dispose();
     _watchFolder.dispose();
     _updateFolder.dispose();
+    _updateMirror.dispose();
     _telegramChat.dispose();
     _telegramToken.dispose();
     super.dispose();
@@ -316,6 +319,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ? 'Папка обновлений по умолчанию: ${controller.updateFolder.path}'
           : 'Папка обновлений сохранена: ${_updateFolder.text.trim()}',
     );
+  }
+
+  Future<void> _saveUpdateMirror() async {
+    final raw = _updateMirror.text.trim();
+    final uri = Uri.tryParse(raw);
+    if (raw.isNotEmpty &&
+        uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        !_isValidMirrorUrl(uri)) {
+      _say(
+        'Зеркало должно использовать HTTPS (HTTP допустим только для localhost).',
+        error: true,
+      );
+      return;
+    }
+    final controller = AppScope.read(context);
+    await controller.updateSettings((s) => s.autoUpdateMirrorUrl = raw);
+    _say(
+      raw.isEmpty
+          ? 'Резервное зеркало не задано.'
+          : 'Резервное зеркало сохранено: $raw',
+    );
+  }
+
+  bool _isValidMirrorUrl(Uri uri) {
+    if (uri.host.isEmpty || uri.userInfo.isNotEmpty || uri.hasFragment) {
+      return false;
+    }
+    if (uri.scheme == 'https') return true;
+    final host = uri.host.toLowerCase();
+    return uri.scheme == 'http' &&
+        (host == 'localhost' || host == '127.0.0.1' || host == '::1');
   }
 
   Future<void> _checkUpdates() async {
@@ -905,6 +940,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<bool> _saveWebDav({bool test = false, bool quiet = false}) async {
+    if (!_davPwdLoaded) {
+      _say(
+        'Пароль WebDAV ещё загружается — повторите через секунду.',
+        error: true,
+      );
+      return false;
+    }
     final controller = AppScope.read(context);
     final url = _davUrl.text.trim();
     final user = _davUser.text.trim();
@@ -1787,9 +1829,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                     // ---------------- Auto-update ----------------
                     SectionCard(
-                      title: 'Автообновление (офлайн)',
+                      title: 'Автообновление и релизы GitHub',
                       subtitle:
-                          'Текущая версия: $appVersionName (сборка $appVersionCode). Обновления читаются только из локальной папки: docradar_update.json + пакет из GitHub Actions; сеть не используется',
+                          'Текущая версия: $appVersionName (сборка $appVersionCode). Источники: локальная/сетевая папка, резервное зеркало (URL или папка) и публичные GitHub Releases репозитория ${controller.releaseService.repo}. Пакет устанавливается только после проверки размера и SHA-256; токены не используются',
                       icon: Icons.system_update_rounded,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1806,10 +1848,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     if (v) unawaited(_checkUpdates());
                                   },
                             title: const Text(
-                              'Автоматически проверять папку обновлений',
+                              'Автоматически искать обновления',
                             ),
                             subtitle: Text(
-                              'При разблокировке и каждые 6 часов, пока приложение открыто',
+                              'При разблокировке и каждые 6 часов, пока приложение открыто (кнопка «Проверить обновления» ищет по всем источникам сразу)',
+                              style: theme.textTheme.labelSmall,
+                            ),
+                          ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            value: s.autoUpdateOnlineEnabled,
+                            onChanged: _working
+                                ? null
+                                : (v) => controller.updateSettings(
+                                    (x) => x.autoUpdateOnlineEnabled = v,
+                                  ),
+                            title: const Text(
+                              'Проверять GitHub и зеркало (URL) в фоне',
+                            ),
+                            subtitle: Text(
+                              'Фоновая проверка обращается к публичному GitHub API и зеркалу по URL; локальная/сетевая папка и папка-зеркало проверяются всегда. Выключите для полностью офлайн-фонового режима (ручная кнопка всё равно проверяет все источники)',
                               style: theme.textTheme.labelSmall,
                             ),
                           ),
@@ -1847,7 +1905,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'По умолчанию: ${controller.updateFolder.path}. Скопируйте сюда docradar_update.json и файл пакета (Windows — zip, Android — universal APK) из артефакта GitHub Actions или укажите общую/сетевую папку.',
+                            'По умолчанию: ${controller.updateFolder.path}. Локальная/сетевая папка с docradar_update.json и файлом пакета (Windows — zip, Android — universal APK) — работает полностью офлайн.',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              height: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _updateMirror,
+                                  enabled: !_working,
+                                  decoration: const InputDecoration(
+                                    labelText:
+                                        'Резервное зеркало (URL или папка)',
+                                    hintText: 'https://mirror.example.com/docradar/ или D:\\Mirror\\DocRadar',
+                                    prefixIcon: Icon(
+                                      Icons.cloud_outlined,
+                                      size: 18,
+                                    ),
+                                    isDense: true,
+                                  ),
+                                  onSubmitted: (_) => _saveUpdateMirror(),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Сохранить зеркало',
+                                onPressed: _working ? null : _saveUpdateMirror,
+                                icon: const Icon(Icons.check_rounded),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Зеркало: HTTPS-адрес каталога с docradar_update.json (или прямой JSON-манифест) либо локальная/сетевая папка. Используется, если GitHub недоступен или ограничен по запросам; HTTP разрешён только для localhost.',
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                               height: 1.4,
@@ -1904,8 +1997,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     'Установить ${controller.availableUpdate!.version}',
                                   ),
                                 ),
+                              OutlinedButton.icon(
+                                onPressed: () => context.go('/releases'),
+                                icon: const Icon(
+                                  Icons.new_releases_outlined,
+                                  size: 17,
+                                ),
+                                label: const Text('Релизы GitHub'),
+                              ),
                             ],
                           ),
+                          if (controller.updateChecking ||
+                              controller.updateProgress != null) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              controller.updateProgress?.message ??
+                                  'Проверка обновлений…',
+                              style: theme.textTheme.labelSmall,
+                            ),
+                            const SizedBox(height: 4),
+                            LinearProgressIndicator(
+                              value: controller.updateProgress?.fraction,
+                            ),
+                          ],
                           if (controller.availableUpdate != null) ...[
                             const SizedBox(height: 10),
                             Container(
@@ -1952,28 +2066,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                             ),
                           ],
-                          if (controller.updateCheck != null &&
-                              controller.updateCheck!.status !=
-                                  UpdateCheckStatus.updateAvailable) ...[
+                          if (controller.updateCheck != null) ...[
                             const SizedBox(height: 6),
-                            Text(
-                              controller.updateCheck!.message,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color:
-                                    controller.updateCheck!.status ==
-                                            UpdateCheckStatus.hashMismatch ||
-                                        controller.updateCheck!.status ==
-                                            UpdateCheckStatus.invalidManifest ||
-                                        controller.updateCheck!.status ==
-                                            UpdateCheckStatus.sizeMismatch ||
-                                        controller.updateCheck!.status ==
-                                            UpdateCheckStatus.error ||
-                                        controller.updateCheck!.status ==
-                                            UpdateCheckStatus.missingFile
-                                    ? theme.colorScheme.error
-                                    : theme.colorScheme.onSurfaceVariant,
+                            if (controller.updateCheck!.status !=
+                                UpdateCheckStatus.updateAvailable)
+                              Text(
+                                controller.updateCheck!.message,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color:
+                                      controller.updateCheck!.status ==
+                                              UpdateCheckStatus.hashMismatch ||
+                                          controller.updateCheck!.status ==
+                                              UpdateCheckStatus
+                                                  .invalidManifest ||
+                                          controller.updateCheck!.status ==
+                                              UpdateCheckStatus.sizeMismatch ||
+                                          controller.updateCheck!.status ==
+                                              UpdateCheckStatus.error ||
+                                          controller.updateCheck!.status ==
+                                              UpdateCheckStatus.missingFile
+                                      ? theme.colorScheme.error
+                                      : theme.colorScheme.onSurfaceVariant,
+                                ),
                               ),
-                            ),
+                            for (final attempt
+                                in controller.updateCheck!.attempts)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 3),
+                                child: Text(
+                                  '${attempt.label}: ${attempt.message}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: attempt.ok
+                                        ? theme.colorScheme.onSurfaceVariant
+                                        : theme.colorScheme.error,
+                                  ),
+                                ),
+                              ),
+                            if (controller.updateCheck!.usedFallback)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 3),
+                                child: Text(
+                                  'Использован резервный источник (fallback).',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
                           ],
                           if (controller.lastUpdateCheckAt != null)
                             Padding(
@@ -3253,6 +3392,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 child: TextField(
                                   controller: _davPwd,
                                   obscureText: true,
+                                  enabled: _davPwdLoaded,
                                   decoration: InputDecoration(
                                     labelText: _davPwdLoaded
                                         ? 'Пароль / токен приложения'
@@ -3338,7 +3478,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             runSpacing: 8,
                             children: [
                               OutlinedButton.icon(
-                                onPressed: _working || controller.busy
+                                onPressed:
+                                    _working ||
+                                        controller.busy ||
+                                        !_davPwdLoaded
                                     ? null
                                     : () => _saveWebDav(test: true),
                                 icon: const Icon(
@@ -3348,14 +3491,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 label: const Text('Проверить подключение'),
                               ),
                               OutlinedButton.icon(
-                                onPressed: _working || controller.busy
+                                onPressed:
+                                    _working ||
+                                        controller.busy ||
+                                        !_davPwdLoaded
                                     ? null
                                     : () => _saveWebDav(),
                                 icon: const Icon(Icons.save_outlined, size: 17),
                                 label: const Text('Сохранить параметры'),
                               ),
                               FilledButton.tonalIcon(
-                                onPressed: _working || controller.busy
+                                onPressed:
+                                    _working ||
+                                        controller.busy ||
+                                        !_davPwdLoaded
                                     ? null
                                     : _saveAndUpload,
                                 icon: const Icon(

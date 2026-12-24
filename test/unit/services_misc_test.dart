@@ -638,6 +638,14 @@ void main() {
       final target = Directory(p.join(targetRoot.path, 'vault'))..createSync(recursive: true);
       File(p.join(target.path, 'vault_meta.json')).writeAsStringSync('{"old":true}');
       File(p.join(target.path, 'old_marker.txt')).writeAsStringSync('keep me');
+      // Device-local state must survive a full backup restore.
+      File(p.join(target.path, 'device.json')).writeAsStringSync('{"id":"dev-local"}');
+      File(p.join(target.path, 'private_workspaces.json')).writeAsStringSync('{"pin":"x"}');
+      File(p.join(target.path, 'transport_state.json')).writeAsStringSync('{"folders":{}}');
+      Directory(p.join(target.path, 'lan_tls')).createSync();
+      File(p.join(target.path, 'lan_tls', 'cert.pem')).writeAsStringSync('CERT-LOCAL');
+      Directory(p.join(target.path, 'backups')).createSync();
+      File(p.join(target.path, 'backups', 'old.drbackup')).writeAsBytesSync([1, 2, 3]);
       final result = await svc.restoreBackup(backup: backup, dek: dek, vaultDir: target);
       expect(result.vaultId, 'vault-b1');
       expect(result.documentsInBackup, 7);
@@ -649,6 +657,11 @@ void main() {
       expect(jsonDecode(File(p.join(target.path, 'vault_meta.json')).readAsStringSync())['vault_id'], 'vault-b1');
       expect(File(p.join(target.path, 'backup_manifest.json')).existsSync(), isTrue, reason: 'unpacked tree is copied as-is');
       expect(File(p.join(target.path, 'blobs', 'blob-a.enc')).readAsStringSync(), 'cipher-a-marker');
+      expect(File(p.join(target.path, 'device.json')).readAsStringSync(), '{"id":"dev-local"}');
+      expect(File(p.join(target.path, 'private_workspaces.json')).readAsStringSync(), '{"pin":"x"}');
+      expect(File(p.join(target.path, 'transport_state.json')).existsSync(), isTrue);
+      expect(File(p.join(target.path, 'lan_tls', 'cert.pem')).readAsStringSync(), 'CERT-LOCAL');
+      expect(File(p.join(target.path, 'backups', 'old.drbackup')).readAsBytesSync(), [1, 2, 3]);
     });
 
     test('unpack rejects a backup whose manifest checksum or file list does not match', () async {

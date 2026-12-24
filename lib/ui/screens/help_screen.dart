@@ -280,7 +280,7 @@ class _HelpScreenState extends State<HelpScreen> {
                           ),
                           _StatChip(
                             label: 'Схема БД',
-                            value: 'v2 · SQLCipher + FTS5',
+                            value: 'v5 · SQLCipher + FTS5',
                           ),
                           _StatChip(
                             label: 'Масштаб текста',
@@ -293,7 +293,9 @@ class _HelpScreenState extends State<HelpScreen> {
                           _StatChip(
                             label: 'Автообновление',
                             value: controller.settings.autoUpdateEnabled
-                                ? 'включено (офлайн-папка)'
+                                ? controller.settings.autoUpdateOnlineEnabled
+                                      ? 'включено (папка + зеркало + GitHub)'
+                                      : 'включено (папка/зеркало без фоновой сети)'
                                 : 'выключено',
                           ),
                         ],

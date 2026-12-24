@@ -79,4 +79,9 @@ abstract interface class WebApiBackend {
     required String format,
     String? password,
   });
+
+  /// Public GitHub Releases metadata (and update manifest summary) for the
+  /// «Релизы GitHub» view. [refresh] asks the PC to re-fetch online sources;
+  /// otherwise cached data is returned. Never contains document data or keys.
+  Future<Map<String, dynamic>> releases({bool refresh = false});
 }

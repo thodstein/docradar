@@ -92,7 +92,6 @@ class SyncFolderTransport {
 
   static const int schemaVersion = 5;
   static const int batchSize = 200;
-  static const int _appliedCap = 600;
 
   CryptoService get _crypto => repo.crypto;
 
@@ -372,7 +371,7 @@ class SyncFolderTransport {
           if (await store.exists(rel)) {
             if (id == att.blobUuid) {
               await repo.db.customStatement(
-                "UPDATE attachments SET synced_to_primary = 1, is_cached_locally = 1, local_state = 'available' WHERE blob_uuid = ?",
+                "UPDATE attachments SET is_cached_locally = 1, local_state = 'available' WHERE blob_uuid = ?",
                 [id],
               );
             }
@@ -383,7 +382,7 @@ class SyncFolderTransport {
             blobsUploaded++;
             if (id == att.blobUuid) {
               await repo.db.customStatement(
-                "UPDATE attachments SET synced_to_primary = 1, is_cached_locally = 1, local_state = 'available' WHERE blob_uuid = ?",
+                "UPDATE attachments SET is_cached_locally = 1, local_state = 'available' WHERE blob_uuid = ?",
                 [id],
               );
             }
@@ -396,7 +395,9 @@ class SyncFolderTransport {
         }
       }
 
-      // 3) Pull remote deltas from other devices.
+      // 3) Pull remote deltas from other devices. The exact set of applied
+      // delta paths is persisted untrimmed: a lossy HLC watermark/cap would
+      // skip a delta that failed earlier or arrived out of order later.
       final applied = ((fstate['applied'] as List?) ?? const [])
           .map((e) => e.toString())
           .toSet();
@@ -449,13 +450,7 @@ class SyncFolderTransport {
           ),
         );
       }
-      if (applied.length > _appliedCap) {
-        fstate['applied'] = applied.toList().sublist(
-          applied.length - _appliedCap,
-        );
-      } else {
-        fstate['applied'] = applied.toList();
-      }
+      fstate['applied'] = applied.toList();
 
       // 4) Pull blobs that are not available locally yet. The download policy
       // (full / hybrid / on_demand) decides which missing blobs are fetched
@@ -560,10 +555,10 @@ class SyncFolderTransport {
           await (repo.db.update(
             repo.db.attachments,
           )..where((t) => t.id.equals(att.id))).write(
-            const AttachmentsCompanion(
-              localState: d.Value('available'),
-              isCachedLocally: d.Value(1),
-              syncedToPrimary: d.Value(1),
+            AttachmentsCompanion(
+              localState: const d.Value('available'),
+              isCachedLocally: const d.Value(1),
+              lastAccessedAt: d.Value(DateTime.now().millisecondsSinceEpoch),
             ),
           );
           blobsDownloaded++;

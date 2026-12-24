@@ -299,7 +299,7 @@ class BlobCacheManager {
           eligible = false;
           break;
         }
-        final accessed = att.lastAccessedAt ?? 0;
+        final accessed = att.lastAccessedAt ?? att.createdAt;
         if (accessed < oldest) oldest = accessed;
       }
       if (!eligible) continue;
@@ -349,7 +349,7 @@ class BlobCacheManager {
     final grouped = <String, List<Attachment>>{};
     for (final att in atts) {
       if (!repo.blobs.exists(att.blobUuid)) continue;
-      final ts = att.lastAccessedAt ?? 0;
+      final ts = att.lastAccessedAt ?? att.createdAt;
       if (ts > cutoff) continue;
       grouped.putIfAbsent(att.blobUuid, () => []).add(att);
     }

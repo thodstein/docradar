@@ -78,6 +78,7 @@ import '../services/sync/sync_log.dart';
 import '../services/sync/sync_remote_store.dart';
 import '../services/sync/sync_server.dart';
 import '../services/backup_service.dart' show BackupVerifyResult;
+import '../services/release_service.dart';
 import '../services/update_service.dart';
 import '../services/vault_health_service.dart';
 import '../services/watch_folder_service.dart';
@@ -375,15 +376,62 @@ class AppController extends ChangeNotifier {
   bool _initialized = false;
   StreamSubscription<dynamic>? _linkSub;
 
-  // Offline auto-update state
+  // Auto-update & GitHub Releases state
   UpdateService? _updateService;
   UpdateService get updateService => _updateService ??= UpdateService();
+  ReleaseService? _releaseService;
+  ReleaseService get releaseService =>
+      _releaseService ??= _updateService?.releaseService ?? ReleaseService();
   UpdateCheckResult? updateCheck;
   UpdateCandidate? availableUpdate;
   bool updateChecking = false;
   DateTime? lastUpdateCheckAt;
   String? _autoInstallAttempted;
   Timer? _updateTimer;
+  Timer? _updateKickTimer;
+  UpdateProgress? updateProgress;
+  String? updateMessage;
+
+  /// Cached/latest GitHub Releases snapshot (public metadata only).
+  ReleaseSnapshot? releaseSnapshot;
+  bool releasesLoading = false;
+  String? releasesError;
+  bool releasesFromCache = false;
+  String? releaseDownloadAssetName;
+  double? releaseDownloadProgress;
+  bool releaseDownloading = false;
+  DateTime? _lastUpdateProgressNotify;
+
+  List<ReleaseInfo> get githubReleases =>
+      releaseSnapshot?.releases ?? const <ReleaseInfo>[];
+  DateTime? get releasesFetchedAt => releaseSnapshot?.fetchedAt;
+  UpdateManifest? get cachedReleaseManifest => releaseSnapshot?.latestManifest;
+
+  /// Isolated folder for packages downloaded from GitHub/mirror.
+  Directory get updateDownloadsFolder => UpdateService.downloadFolder(appDir);
+
+  File get releasesCacheFile =>
+      File(p.join(appDir.path, 'releases_cache.json'));
+
+  /// Whether the newest cached release manifest is newer than this build.
+  bool get releaseHasUpdate {
+    final manifest = cachedReleaseManifest;
+    if (manifest == null) return false;
+    return isNewerAppVersion(
+      candidateVersion: manifest.version,
+      candidateBuild: manifest.buildNumber,
+    );
+  }
+
+  void _loadReleasesCache() {
+    try {
+      final cached = releaseService.loadCache(releasesCacheFile);
+      if (cached != null) {
+        releaseSnapshot = cached;
+        releasesFromCache = true;
+      }
+    } catch (_) {}
+  }
 
   // ---------------------------------------------------------------------------
   // Initialization
@@ -433,6 +481,7 @@ class AppController extends ChangeNotifier {
       try {
         UpdateService.defaultFolder(appDir).createSync(recursive: true);
       } catch (_) {}
+      _loadReleasesCache();
       calendar = await _loadCalendar();
       templates = await DefaultTemplates.load();
       vault = VaultManager(
@@ -1180,18 +1229,104 @@ class AppController extends ChangeNotifier {
   void _armAutoUpdate() {
     _updateTimer?.cancel();
     _updateTimer = null;
+    _updateKickTimer?.cancel();
+    _updateKickTimer = null;
     if (!settings.autoUpdateEnabled) return;
     _updateTimer = Timer.periodic(const Duration(hours: 6), (_) {
       if (isUnlocked && settings.autoUpdateEnabled)
         unawaited(checkForUpdates(silent: true));
     });
-    unawaited(checkForUpdates(silent: true));
+    // Small delay so unlock/navigation settles before optional network checks.
+    _updateKickTimer = Timer(const Duration(milliseconds: 600), () {
+      _updateKickTimer = null;
+      if (isUnlocked && settings.autoUpdateEnabled)
+        unawaited(checkForUpdates(silent: true));
+    });
   }
 
-  /// Checks [updateFolder] for a newer verified build. Never throws; when
-  /// `autoUpdateAutoInstall` is on, a verified update is installed once
-  /// automatically (per version/build).
-  Future<UpdateCheckResult> checkForUpdates({bool silent = false}) async {
+  void _applyReleaseSnapshot(
+    ReleaseSnapshot snapshot, {
+    bool fromCache = false,
+  }) {
+    if (_disposed) return;
+    releaseSnapshot = snapshot;
+    releasesFromCache = fromCache;
+    releasesError = null;
+    unawaited(releaseService.saveCache(releasesCacheFile, snapshot));
+  }
+
+  void _cleanupUpdateDownloads({bool all = false}) {
+    try {
+      final dir = updateDownloadsFolder;
+      if (!dir.existsSync()) return;
+      final cutoff = DateTime.now().subtract(const Duration(hours: 24));
+      for (final entity in dir.listSync()) {
+        try {
+          if (!all && entity.statSync().modified.isAfter(cutoff)) continue;
+          entity.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  void _deleteDownloadedUpdateFile(File? file) {
+    if (file == null) return;
+    try {
+      final dir = updateDownloadsFolder.path;
+      if (p.isWithin(dir, file.path) && file.existsSync()) {
+        file.deleteSync();
+      }
+    } catch (_) {}
+  }
+
+  void _notifyUpdateProgress(UpdateProgress progress, {bool silent = false}) {
+    if (_disposed) return;
+    updateProgress = progress;
+    final now = DateTime.now();
+    final last = _lastUpdateProgressNotify;
+    if (silent &&
+        progress.stage == 'downloading' &&
+        last != null &&
+        now.difference(last) < const Duration(milliseconds: 120)) {
+      return;
+    }
+    _lastUpdateProgressNotify = now;
+    notifyListeners();
+  }
+
+  /// Loads public GitHub Releases metadata (and the newest manifest) on
+  /// explicit request. Keeps cached data and reports an offline/error state on
+  /// failure. Never throws; returns an error message or null on success.
+  Future<String?> refreshReleases({bool silent = false}) async {
+    if (releasesLoading) return null;
+    releasesLoading = true;
+    releasesError = null;
+    if (!silent) notifyListeners();
+    try {
+      final res = await releaseService.fetchReleases();
+      if (_disposed) return null;
+      final snapshot = res.snapshot;
+      if (snapshot != null) {
+        _applyReleaseSnapshot(snapshot);
+        return null;
+      }
+      final error = res.error ?? 'Не удалось загрузить релизы GitHub.';
+      releasesError = error;
+      if (releaseSnapshot != null) releasesFromCache = true;
+      return error;
+    } finally {
+      releasesLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Checks local folder + mirror + GitHub Releases for a newer verified
+  /// build. Never throws; when `autoUpdateAutoInstall` is on, a verified update
+  /// is installed once automatically (per version/build).
+  Future<UpdateCheckResult> checkForUpdates({
+    bool silent = false,
+    bool forceOnline = false,
+  }) async {
     if (updateChecking) {
       return updateCheck ??
           const UpdateCheckResult(
@@ -1200,15 +1335,59 @@ class AppController extends ChangeNotifier {
           );
     }
     updateChecking = true;
+    updateMessage = null;
+    _cleanupUpdateDownloads();
+    final session = _vaultSession;
+    final useOnline =
+        !kIsWeb && (forceOnline || !silent || settings.autoUpdateOnlineEnabled);
+    _notifyUpdateProgress(
+      UpdateProgress(
+        stage: 'checking',
+        message: useOnline
+            ? 'Проверка обновлений (папка, зеркало, GitHub)…'
+            : 'Проверка локальной папки обновлений…',
+      ),
+      silent: silent,
+    );
     if (!silent) notifyListeners();
     try {
-      final result = await updateService.checkFolder(updateFolder);
+      final mirror = settings.autoUpdateMirrorUrl.trim();
+      final mirrorParsed = Uri.tryParse(mirror);
+      final mirrorIsUrl =
+          mirror.isNotEmpty &&
+          mirrorParsed != null &&
+          (mirrorParsed.scheme == 'http' || mirrorParsed.scheme == 'https');
+      // "Фоновая сеть выключена" must not perform HTTPS mirror requests; a
+      // local/UNC folder mirror is still offline-safe and always checked.
+      final includeMirror = mirror.isNotEmpty && (useOnline || !mirrorIsUrl);
+      final result = await updateService.checkSources(
+        localFolder: updateFolder,
+        mirrorSource: mirror,
+        includeLocal: true,
+        includeMirror: includeMirror,
+        includeGitHub: useOnline,
+        downloadDir: updateDownloadsFolder,
+        onProgress: (p) {
+          if (_disposed || session != _vaultSession) return;
+          _notifyUpdateProgress(p, silent: silent);
+        },
+        onReleases: (snapshot) {
+          if (!_disposed && isUnlocked && session == _vaultSession) {
+            _applyReleaseSnapshot(snapshot);
+          }
+        },
+      );
+      if (_disposed || session != _vaultSession) {
+        _deleteDownloadedUpdateFile(result.candidate?.file);
+        return result;
+      }
       updateCheck = result;
       availableUpdate = result.hasUpdate ? result.candidate : null;
       lastUpdateCheckAt = DateTime.now();
+      updateMessage = result.message;
       if (result.hasUpdate) {
         SafeLog.info(
-          'Update available: ${result.latestVersion} (${result.latestBuild})',
+          'Update available: ${result.latestVersion} (${result.latestBuild}) via ${result.source ?? 'unknown'}',
           name: 'update',
         );
       } else if (result.status != UpdateCheckStatus.noManifest &&
@@ -1225,13 +1404,25 @@ class AppController extends ChangeNotifier {
       }
       return result;
     } finally {
-      updateChecking = false;
-      notifyListeners();
+      // If the vault was locked/reopened while the check was in flight, this
+      // old invocation must not touch the new session's state or notify the
+      // UI while it is showing the lock/onboarding screen.
+      if (session == _vaultSession) {
+        updateChecking = false;
+        updateProgress = null;
+        if (!_disposed) notifyListeners();
+      }
     }
   }
 
   /// Installs [availableUpdate] (verified again before installation).
   Future<UpdateInstallResult> installAvailableUpdate() async {
+    if (_disposed) {
+      return const UpdateInstallResult(
+        ok: false,
+        message: 'Приложение завершает работу.',
+      );
+    }
     final candidate = availableUpdate;
     if (candidate == null) {
       return const UpdateInstallResult(
@@ -1239,6 +1430,14 @@ class AppController extends ChangeNotifier {
         message: 'Нет проверенного обновления для установки. Сначала выполните проверку.',
       );
     }
+    updateMessage = 'Установка обновления ${candidate.version}…';
+    _notifyUpdateProgress(
+      UpdateProgress(
+        stage: 'installing',
+        message: 'Установка обновления ${candidate.version}…',
+        source: candidate.source,
+      ),
+    );
     try {
       final result = await updateService.installUpdate(
         candidate,
@@ -1249,13 +1448,15 @@ class AppController extends ChangeNotifier {
           if (isUnlocked) await lock();
         },
       );
+      updateProgress = null;
+      updateMessage = result.message;
       if (!result.ok) {
         SafeLog.warn(
           'Update install failed: ${result.permissionRequired ? 'permission_required' : 'error'}',
           name: 'update',
         );
       }
-      notifyListeners();
+      if (!_disposed) notifyListeners();
       return result;
     } catch (e) {
       SafeLog.warn('Update install failed: ${e.runtimeType}', name: 'update');
@@ -1263,9 +1464,181 @@ class AppController extends ChangeNotifier {
         ok: false,
         message: 'Не удалось установить обновление: $e',
       );
-      notifyListeners();
+      updateProgress = null;
+      updateMessage = result.message;
+      if (!_disposed) notifyListeners();
       return result;
     }
+  }
+
+  /// Downloads an asset from a GitHub release (manifest/APK/ZIP/AAB) with
+  /// progress and SHA-256 verification when the cached manifest knows the
+  /// package. Never throws.
+  Future<ReleaseAssetDownloadResult> downloadReleaseAsset(
+    ReleaseInfo release,
+    ReleaseAsset asset,
+  ) async {
+    if (_disposed || !isUnlocked) {
+      return const ReleaseAssetDownloadResult(
+        ok: false,
+        message: 'Хранилище заблокировано.',
+      );
+    }
+    if (releaseDownloading) {
+      return const ReleaseAssetDownloadResult(
+        ok: false,
+        message: 'Другое скачивание уже выполняется.',
+      );
+    }
+    final session = _vaultSession;
+    releaseDownloading = true;
+    releaseDownloadAssetName = asset.name;
+    releaseDownloadProgress = 0;
+    notifyListeners();
+    try {
+      UpdateFileSpec? spec;
+      UpdateManifest? releaseManifestInfo;
+      if (releaseSnapshot?.latestManifestTag == release.tagName) {
+        final manifest = releaseSnapshot?.latestManifest;
+        if (manifest != null) {
+          final s = manifest.files[updateService.platformKey];
+          if (s != null && s.fileName == asset.name) {
+            spec = s;
+            releaseManifestInfo = manifest;
+          }
+        }
+      }
+      var lastNotify = DateTime.now();
+      final result = await updateService.downloadReleaseAsset(
+        release: release,
+        asset: asset,
+        targetDir: updateDownloadsFolder,
+        expectedSha256: spec?.sha256,
+        expectedSize: spec?.sizeBytes,
+        onProgress: (received, total) {
+          if (_disposed || session != _vaultSession) return;
+          final denom = total != null && total > 0
+              ? total
+              : (asset.sizeBytes > 0 ? asset.sizeBytes : null);
+          releaseDownloadProgress = denom == null
+              ? null
+              : (received / denom).clamp(0.0, 1.0);
+          final now = DateTime.now();
+          if (now.difference(lastNotify) >= const Duration(milliseconds: 120)) {
+            lastNotify = now;
+            notifyListeners();
+          }
+        },
+      );
+      if (_disposed || session != _vaultSession || !isUnlocked) {
+        _deleteDownloadedUpdateFile(result.file);
+        releaseDownloadProgress = null;
+        return const ReleaseAssetDownloadResult(
+          ok: false,
+          message: 'Хранилище заблокировано — скачивание отменено.',
+        );
+      }
+      if (!result.ok) {
+        releaseDownloadProgress = null;
+        notifyListeners();
+        return result;
+      }
+      var message = result.message;
+      if (!asset.isManifest &&
+          result.file != null &&
+          releaseManifestInfo != null &&
+          spec != null &&
+          isNewerAppVersion(
+            candidateVersion: releaseManifestInfo.version,
+            candidateBuild: releaseManifestInfo.buildNumber,
+          )) {
+        availableUpdate = UpdateCandidate(
+          manifest: releaseManifestInfo,
+          spec: spec,
+          file: result.file!,
+          platformKey: updateService.platformKey,
+          source: 'github',
+          sourceLabel: 'GitHub Releases',
+        );
+        message = '$message Можно установить кнопкой «Установить».';
+      }
+      releaseDownloadProgress = 1;
+      notifyListeners();
+      return ReleaseAssetDownloadResult(
+        ok: true,
+        message: message,
+        file: result.file,
+        manifest: result.manifest,
+      );
+    } catch (e) {
+      releaseDownloadProgress = null;
+      if (!_disposed) notifyListeners();
+      return ReleaseAssetDownloadResult(
+        ok: false,
+        message: 'Не удалось скачать файл релиза: $e',
+      );
+    } finally {
+      releaseDownloading = false;
+      releaseDownloadAssetName = null;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// Opens a validated external https URL in the system browser.
+  Future<bool> openExternalUrl(String url) => PlatformLinks.openExternal(url);
+
+  /// Public releases payload for the embedded Web client (encrypted by the
+  /// API route with the session web key). Contains no vault data or secrets.
+  Future<Map<String, dynamic>> webReleasesPayload({
+    bool refresh = false,
+  }) async {
+    if (refresh) {
+      await refreshReleases(silent: true);
+    }
+    final snap = releaseSnapshot;
+    final manifest = snap?.latestManifest;
+    final latestTag = snap?.latestManifestTag;
+    return {
+      'current_version': appVersionName,
+      'current_build': appVersionCode,
+      'repo': releaseService.repo,
+      'fetched_at': snap?.fetchedAt.millisecondsSinceEpoch,
+      'from_cache': releasesFromCache,
+      'error': releasesError,
+      'update_available': releaseHasUpdate,
+      'latest_manifest': manifest == null
+          ? null
+          : {
+              'version': manifest.version,
+              'build_number': manifest.buildNumber,
+              'released_at': manifest.releasedAt?.millisecondsSinceEpoch,
+              'notes': manifest.notes,
+              'tag': latestTag,
+            },
+      'releases': [
+        for (final r in githubReleases)
+          {
+            'tag_name': r.tagName,
+            'name': r.displayName,
+            'prerelease': r.prerelease,
+            'is_auto_latest': r.isAutoLatest,
+            'published_at': r.effectiveDate?.millisecondsSinceEpoch,
+            'html_url': r.htmlUrl,
+            'body': r.body.length > 4000 ? r.body.substring(0, 4000) : r.body,
+            'is_latest_manifest': latestTag == r.tagName,
+            'assets': [
+              for (final a in r.assets)
+                {
+                  'name': a.name,
+                  'size': a.sizeBytes,
+                  'download_url': a.downloadUrl,
+                  'is_manifest': a.isManifest,
+                  'is_update_package': a.isUpdatePackage,
+                },
+            ],
+          },
+      ],
+    };
   }
 
   Future<void> _autoSyncOnUnlock() async {
@@ -1301,10 +1674,18 @@ class AppController extends ChangeNotifier {
     notificationsScheduled = 0;
     _updateTimer?.cancel();
     _updateTimer = null;
+    _updateKickTimer?.cancel();
+    _updateKickTimer = null;
     updateCheck = null;
     availableUpdate = null;
     updateChecking = false;
+    updateProgress = null;
+    updateMessage = null;
     _autoInstallAttempted = null;
+    releaseDownloading = false;
+    releaseDownloadAssetName = null;
+    releaseDownloadProgress = null;
+    _cleanupUpdateDownloads(all: true);
     _stopWatchFolder();
     _pendingSharedPaths = [];
     _scrubSharedTmp();
@@ -1992,6 +2373,8 @@ class AppController extends ChangeNotifier {
     final autoUpdateWas = settings.autoUpdateEnabled;
     final autoUpdateFolderWas = settings.autoUpdateFolder;
     final autoInstallWas = settings.autoUpdateAutoInstall;
+    final autoUpdateOnlineWas = settings.autoUpdateOnlineEnabled;
+    final autoUpdateMirrorWas = settings.autoUpdateMirrorUrl;
     final trashRetentionWas = settings.trashRetentionDays;
     mutate(settings);
     _settingsWritesPending++;
@@ -2025,7 +2408,9 @@ class AppController extends ChangeNotifier {
       unawaited(runArchiveCacheMaintenance());
       if (settings.autoUpdateEnabled != autoUpdateWas ||
           settings.autoUpdateFolder != autoUpdateFolderWas ||
-          settings.autoUpdateAutoInstall != autoInstallWas) {
+          settings.autoUpdateAutoInstall != autoInstallWas ||
+          settings.autoUpdateOnlineEnabled != autoUpdateOnlineWas ||
+          settings.autoUpdateMirrorUrl != autoUpdateMirrorWas) {
         if (!settings.autoUpdateEnabled) {
           availableUpdate = null;
           updateCheck = null;
@@ -4579,6 +4964,7 @@ class AppController extends ChangeNotifier {
       }
     }
     _setBusy(true, 'Сопряжение с компьютером');
+    final hadVault = vault.hasVault;
     try {
       final joined = await PairingClient.join(
         link: link,
@@ -4599,7 +4985,12 @@ class AppController extends ChangeNotifier {
       // self-signed TLS certificate (from the QR payload's cert_sha256).
       final fingerprint = link.certSha256.isNotEmpty
           ? link.certSha256
-          : SyncAuth.sha256Hex(joined.dek);
+          : joined.serverCertSha256;
+      if (fingerprint.isEmpty) {
+        throw const SyncClientException(
+          'Не удалось закрепить TLS-сертификат компьютера. Создайте новый QR-код и повторите сопряжение.',
+        );
+      }
       final existing =
           await (repo.db.select(repo.db.pairedDevices)
                 ..where((t) => t.deviceId.equals(joined.serverDeviceId)))
@@ -4623,6 +5014,13 @@ class AppController extends ChangeNotifier {
               lastPushedHlc: d.Value(existing?.lastPushedHlc ?? ''),
               lastSyncAt: d.Value(existing?.lastSyncAt ?? 0),
               isRevoked: const d.Value(0),
+              deviceRole: d.Value(
+                existing?.deviceRole ??
+                    ((joined.serverPlatform.toLowerCase().contains('android') ||
+                            joined.serverPlatform.toLowerCase().contains('ios'))
+                        ? 'on_demand_client'
+                        : 'primary_vault'),
+              ),
               createdAt:
                   existing?.createdAt ?? DateTime.now().millisecondsSinceEpoch,
             ),
@@ -4637,10 +5035,26 @@ class AppController extends ChangeNotifier {
       return result.recoveryKey;
     } catch (e) {
       errorMessage = _friendlyError(e);
-      // Roll back a half-created vault so the user can retry cleanly.
+      // Roll back a half-created vault (even if it was already opened) so the
+      // user can retry cleanly and no unpaired vault is left behind.
       try {
-        if (stage != VaultStage.unlocked && vault.hasVault) {
-          vault.metaFile.deleteSync();
+        if (!hadVault && vault.hasVault) {
+          try {
+            if (isUnlocked || _repo != null) await _closeVault();
+          } catch (_) {}
+          try {
+            vault.lock();
+          } catch (_) {}
+          for (final f in [
+            vault.metaFile,
+            vault.dbFile,
+            File('${vault.dbFile.path}-wal'),
+            File('${vault.dbFile.path}-shm'),
+          ]) {
+            try {
+              if (f.existsSync()) f.deleteSync();
+            } catch (_) {}
+          }
         }
       } catch (_) {}
       return null;
@@ -4653,16 +5067,36 @@ class AppController extends ChangeNotifier {
   // Backups
   // ---------------------------------------------------------------------------
 
+  /// Flushes the encrypted DB WAL into the main DB file (busy-aware, FULL
+  /// checkpoint) so a copied snapshot is self-consistent; aborts when the WAL
+  /// stays busy after retries.
+  Future<void> _flushWalForBackup() async {
+    var busy = true;
+    for (var attempt = 0; attempt < 5 && busy; attempt++) {
+      final rows = await repo.db
+          .customSelect('PRAGMA wal_checkpoint(FULL)')
+          .get();
+      busy =
+          rows.isNotEmpty &&
+          ((rows.first.data.values.first as num?)?.toInt() ?? 0) != 0;
+      if (busy && attempt < 4) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+    if (busy) {
+      throw const BackupException(
+        'Не удалось зафиксировать журнал WAL: повторите создание резервной копии.',
+      );
+    }
+  }
+
   Future<File?> createBackup({bool uploadWebDav = false}) async {
     if (!isUnlocked || busy) return null;
     errorMessage = null;
     _setBusy(true, 'Создание резервной копии');
     File? created;
     try {
-      final repository = repo;
-      try {
-        await repository.db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
-      } catch (_) {}
+      await _flushWalForBackup();
       created = await backupService.createBackup(
         vaultDir: vaultDir,
         dek: vault.dek,
@@ -4783,43 +5217,107 @@ class AppController extends ChangeNotifier {
   }
 
   /// Restores a backup into the (locked) vault. Returns a message on error.
+  ///
+  /// The backup is first unpacked/verified and unlocked in an isolated staging
+  /// directory; only then is the live vault swapped (previous vault kept as
+  /// `vault.pre-restore-*`). Device-local state is preserved and a failed
+  /// swap/unlock rolls back to the previous vault.
   Future<String?> restoreBackup(File backup, String password) async {
     if (busy) return 'Дождитесь завершения текущей операции.';
     errorMessage = null;
     _setBusy(true, 'Восстановление из резервной копии');
+    Directory? stageRoot;
+    Directory? previous;
     try {
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      stageRoot = Directory(
+        p.join(vaultDir.parent.path, 'restore_full_stage_$stamp'),
+      )..createSync(recursive: true);
+      final stagedVault = Directory(p.join(stageRoot.path, 'vault'));
       final dek = await backupService.unlockBackup(backup, password);
-      // Ensure everything is closed before touching vaultDir.
+      try {
+        await backupService.restoreBackup(
+          backup: backup,
+          dek: dek,
+          vaultDir: stagedVault,
+          onStage: (s) {
+            busyLabel = s;
+            notifyListeners();
+          },
+        );
+      } finally {
+        dek.fillRange(0, dek.length, 0);
+      }
+      // Validate the master password against the staged vault before touching
+      // the live vault.
+      final probe = VaultManager(
+        crypto: cryptoService,
+        vaultDir: stagedVault,
+        secureStore: secureStore,
+        kdfParams: kdfParams,
+      );
+      try {
+        await probe.unlockWithPassword(password);
+      } finally {
+        probe.lock();
+      }
       if (isUnlocked) {
         await _closeVault();
         vault.lock();
         stage = VaultStage.locked;
       }
-      await backupService.restoreBackup(
-        backup: backup,
-        dek: dek,
-        vaultDir: vaultDir,
-        onStage: (s) {
-          busyLabel = s;
-          notifyListeners();
-        },
-      );
-      dek.fillRange(0, dek.length, 0);
-      // Rebind the vault manager to the replaced directory.
-      vault = VaultManager(
-        crypto: cryptoService,
-        vaultDir: vaultDir,
-        secureStore: secureStore,
-        kdfParams: kdfParams,
-      );
-      device = _loadOrCreateDevice();
-      await vault.unlockWithPassword(password);
-      await _openVault();
-      return null;
+      if (vaultDir.existsSync()) {
+        // Copy local state while the live vault still exists: a copy failure
+        // must leave the live vault untouched.
+        _copyVaultLocalState(vaultDir, stagedVault);
+        previous = Directory('${vaultDir.path}.pre-restore-$stamp');
+        vaultDir.renameSync(previous.path);
+      }
+      try {
+        stagedVault.renameSync(vaultDir.path);
+        vault = VaultManager(
+          crypto: cryptoService,
+          vaultDir: vaultDir,
+          secureStore: secureStore,
+          kdfParams: kdfParams,
+        );
+        device = _loadOrCreateDevice();
+        await vault.unlockWithPassword(password);
+        await _openVault();
+        return null;
+      } catch (e) {
+        try {
+          if (isUnlocked) await _closeVault();
+        } catch (_) {}
+        try {
+          vault.lock();
+        } catch (_) {}
+        try {
+          if (vaultDir.existsSync()) vaultDir.deleteSync(recursive: true);
+          if (previous != null && previous.existsSync()) {
+            previous.renameSync(vaultDir.path);
+          }
+        } catch (_) {}
+        try {
+          vault = VaultManager(
+            crypto: cryptoService,
+            vaultDir: vaultDir,
+            secureStore: secureStore,
+            kdfParams: kdfParams,
+          );
+          device = _loadOrCreateDevice();
+        } catch (_) {}
+        rethrow;
+      }
     } catch (e) {
       errorMessage = _friendlyError(e);
       return errorMessage;
     } finally {
+      try {
+        if (stageRoot != null && stageRoot.existsSync()) {
+          stageRoot.deleteSync(recursive: true);
+        }
+      } catch (_) {}
       _setBusy(false);
     }
   }
@@ -4855,7 +5353,10 @@ class AppController extends ChangeNotifier {
       }
       final outputDir = Directory(p.join(vaultDir.path, 'backups'))
         ..createSync(recursive: true);
-      final state = await incrementalBackup.latestState(outputDir);
+      final state = await incrementalBackup.latestState(
+        outputDir,
+        vaultId: vault.vaultId,
+      );
       final result = await incrementalBackup.createIncrementalBackup(
         vaultDir: vaultDir,
         vaultId: vault.vaultId,
@@ -4967,9 +5468,11 @@ class AppController extends ChangeNotifier {
         stage = VaultStage.locked;
       }
       if (vaultDir.existsSync()) {
+        // Copy local state while the live vault still exists: a copy failure
+        // must leave the live vault untouched.
+        _copyVaultLocalState(vaultDir, stagedVault);
         previous = Directory('${vaultDir.path}.pre-restore-$stamp');
         vaultDir.renameSync(previous.path);
-        _copyVaultLocalState(previous, stagedVault);
       }
       try {
         stagedVault.renameSync(vaultDir.path);
@@ -6252,6 +6755,15 @@ class AppController extends ChangeNotifier {
         await _persistSettingsQuietly();
       }
     } catch (_) {
+      if (isPortable) {
+        // Portable invariant: never write the web PIN in plaintext into
+        // data/config.json. Keep it in memory for the current session only.
+        SafeLog.warn(
+          'Portable secure store failed; web PIN kept in memory only',
+          name: 'web',
+        );
+        return;
+      }
       // Secure storage unavailable: keep an old-build fallback so the user
       // does not lose access to the web PIN; migrated on next successful init.
       settings.webAccessPin = pin;
@@ -6329,6 +6841,7 @@ class AppController extends ChangeNotifier {
           isWorkspaceAccessible: (id) =>
               !inspectionMode && isWorkspaceAccessible(id),
           canUpload: () => !inspectionMode,
+          releasesProvider: (refresh) => webReleasesPayload(refresh: refresh),
         );
         final server = WebAccessServer(
           webClientDir: _resolveWebClientDir(),
@@ -6386,19 +6899,41 @@ class AppController extends ChangeNotifier {
         await stopWebAccess(disableSetting: false);
         return 'Веб-доступ остановлен.';
       }
+      var tailscalePath = 'tailscale';
+      if (Platform.isWindows) {
+        for (final candidate in const [
+          r'C:\Program Files\Tailscale\tailscale.exe',
+          r'C:\Program Files (x86)\Tailscale\tailscale.exe',
+        ]) {
+          if (File(candidate).existsSync()) {
+            tailscalePath = candidate;
+            break;
+          }
+        }
+      }
       final tunnel = TunnelManager(
         localPort: webAccessServer!.actualPort,
         cloudflaredPath: cloudflaredPath,
-        healthTimeout: const Duration(seconds: 25),
+        tailscalePath: tailscalePath,
+        preferredProtocol: 'http2',
+        // Quick Tunnel DNS may need tens of seconds to propagate; the health
+        // check retries until this deadline (with a DoH fallback).
+        healthTimeout: const Duration(seconds: 60),
       );
       tunnelManager = tunnel;
       _tunnelSub = tunnel.stream.listen((state) {
         webAccessMessage = state.status == TunnelStatus.error
             ? state.message
             : null;
-        unawaited(
-          DesktopService.instance.updateWebAccessStatus(state.publicUrl),
-        );
+        // Keep the tray Kill Switch visible while starting/reconnecting; only
+        // update it when the public URL becomes available or the tunnel stops.
+        if (state.status == TunnelStatus.online) {
+          unawaited(
+            DesktopService.instance.updateWebAccessStatus(state.publicUrl),
+          );
+        } else if (state.status == TunnelStatus.offline) {
+          unawaited(DesktopService.instance.updateWebAccessStatus(null));
+        }
         notifyListeners();
       });
       final state = await tunnel.start(
@@ -6760,6 +7295,8 @@ class AppController extends ChangeNotifier {
     _linkSub?.cancel();
     _updateTimer?.cancel();
     _updateTimer = null;
+    _updateKickTimer?.cancel();
+    _updateKickTimer = null;
     unawaited(_syncDiscovery.dispose());
     unawaited(_tunnelSub?.cancel());
     final tunnel = tunnelManager;

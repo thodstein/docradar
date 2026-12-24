@@ -53,6 +53,24 @@ class MainActivity : FlutterFragmentActivity() {
                 channel.setMethodCallHandler { call, result ->
                     when (call.method) {
                         "getInitialLink" -> result.success(initialDeepLink())
+                        "openUrl" -> {
+                            val raw = (call.arguments as? String)?.trim() ?: ""
+                            val uri = runCatching { Uri.parse(raw) }.getOrNull()
+                            if (uri == null || uri.scheme != "https" || uri.host.isNullOrEmpty() || raw.any { it.isWhitespace() }) {
+                                result.success(false)
+                            } else {
+                                try {
+                                    val intent =
+                                        Intent(Intent.ACTION_VIEW, uri).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    startActivity(intent)
+                                    result.success(true)
+                                } catch (e: Exception) {
+                                    result.success(false)
+                                }
+                            }
+                        }
                         else -> result.notImplemented()
                     }
                 }

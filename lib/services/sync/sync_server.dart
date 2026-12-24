@@ -256,9 +256,19 @@ class SyncServer {
       final int maxBody = method == 'PUT' && path.startsWith('/api/v1/blobs/')
           ? 8 * 1024 * 1024
           : maxSyncBodyBytes;
-      final Uint8List body = method == 'GET' || method == 'HEAD'
-          ? Uint8List(0)
-          : await _readBody(request, maxBytes: maxBody);
+      final bool hasBody = method != 'GET' && method != 'HEAD';
+      if (hasBody) {
+        // Reject missing/stale/unknown/revoked credentials before buffering a
+        // potentially large request body (unauthenticated memory/bandwidth
+        // DoS protection). HMAC over the body is still verified below.
+        final pre = await _preAuthenticate(request);
+        if (pre.error != null) {
+          return _json({'error': pre.error}, status: pre.status);
+        }
+      }
+      final Uint8List body = hasBody
+          ? await _readBody(request, maxBytes: maxBody)
+          : Uint8List(0);
       final auth = await _authenticate(
         request,
         method: method,
@@ -594,6 +604,13 @@ class SyncServer {
               lastPushedHlc: d.Value(existing?.lastPushedHlc ?? ''),
               lastSyncAt: d.Value(existing?.lastSyncAt),
               isRevoked: const d.Value(0),
+              deviceRole: d.Value(
+                existing?.deviceRole ??
+                    ((platform.toLowerCase().contains('android') ||
+                            platform.toLowerCase().contains('ios'))
+                        ? 'on_demand_client'
+                        : 'primary_vault'),
+              ),
               createdAt: existing?.createdAt ?? now,
             ),
           );
@@ -611,6 +628,7 @@ class SyncServer {
         'vault_id': vaultId,
         'device_id': repo.deviceId,
         'device_name': deviceName,
+        'platform': Platform.operatingSystem,
         'schema_version': schemaVersion,
         'server_time': now,
         'nonce_b64': bundle.nonceB64,
@@ -630,6 +648,30 @@ class SyncServer {
   // ---------------------------------------------------------------------------
   // Auth
   // ---------------------------------------------------------------------------
+
+  Future<({String? error, int status})> _preAuthenticate(
+    Request request,
+  ) async {
+    final deviceId = request.headers['x-docradar-device'];
+    final ts = int.tryParse(request.headers['x-docradar-ts'] ?? '');
+    final sig = request.headers['x-docradar-sig'];
+    if (deviceId == null || ts == null || sig == null) {
+      return (error: 'missing_auth', status: 401);
+    }
+    if (!SyncAuth.isFresh(ts)) {
+      return (error: 'stale_timestamp', status: 401);
+    }
+    final rows = await repo.db
+        .customSelect(
+          'SELECT device_id FROM paired_devices WHERE device_id = ? AND is_revoked = 0 LIMIT 1',
+          variables: [d.Variable(deviceId)],
+        )
+        .get();
+    if (rows.isEmpty) {
+      return (error: 'unknown_device', status: 403);
+    }
+    return (error: null, status: 200);
+  }
 
   Future<({Map<String, dynamic>? device, String? error, int status})>
   _authenticate(
@@ -877,8 +919,8 @@ class SyncServer {
     }
     // Primary now stores the uploaded blob: allow mobile LRU/offload.
     await repo.db.customStatement(
-      'UPDATE attachments SET synced_to_primary = 1, is_cached_locally = 1 WHERE blob_uuid = ?',
-      [uuid],
+      'UPDATE attachments SET synced_to_primary = 1, is_cached_locally = 1, last_accessed_at = ? WHERE blob_uuid = ?',
+      [DateTime.now().millisecondsSinceEpoch, uuid],
     );
     // Attach metadata for `received_bytes`.
     SafeLog.info('Blob uploaded ($size bytes)', name: 'sync');

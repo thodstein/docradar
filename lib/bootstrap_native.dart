@@ -74,8 +74,10 @@ Future<void> _runSetupWebTunnel(AppPathsResolver resolver, CliArgs cli) async {
       };
       final err = await controller.startWebAccess(
         modeOverride: mode,
-        tokenOverride: cli['token'],
-        domainOverride: cli['domain'],
+        tokenOverride:
+            cli['token'] ?? Platform.environment['DOCRADAR_TUNNEL_TOKEN'],
+        domainOverride:
+            cli['domain'] ?? Platform.environment['DOCRADAR_TUNNEL_DOMAIN'],
         persistEnabled: false,
       );
       final state = controller.tunnelState;

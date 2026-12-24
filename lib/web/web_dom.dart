@@ -10,6 +10,29 @@ import 'package:web/web.dart' as web;
 class WebDom {
   WebDom._();
 
+  /// Opens a validated external https URL in a new browser tab.
+  static bool openExternal(String url) {
+    final value = url.trim();
+    if (value.isEmpty ||
+        value.length > 2048 ||
+        RegExp(r'[\x00-\x1f\s]').hasMatch(value)) {
+      return false;
+    }
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return false;
+    }
+    try {
+      web.window.open(uri.toString(), '_blank', 'noopener,noreferrer');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<void> copyText(String text) async {
     await web.window.navigator.clipboard.writeText(text).toDart;
   }

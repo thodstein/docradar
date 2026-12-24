@@ -4,6 +4,7 @@ import '../../app/scope.dart';
 import '../../core/calendar/traffic_light_evaluator.dart';
 import '../../core/utils/dr_date.dart';
 import '../../data/models.dart';
+import '../archive/presentation/on_demand_pdf_viewer.dart';
 import '../../ui/widgets/common.dart';
 import '../../ui/widgets/step_up_auth.dart';
 
@@ -299,6 +300,22 @@ class _InspectionDocDialogState extends State<_InspectionDocDialog> {
                       '${a.role == 'signature' ? 'ЭЦП' : a.mimeType} · ${formatBytes(a.sizeBytes)}',
                     ),
                     children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) =>
+                                    OnDemandPdfViewerScreen(attachmentId: a.id),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.visibility_outlined, size: 16),
+                          label: const Text('Открыть файл'),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(10),
