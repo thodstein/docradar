@@ -38,9 +38,8 @@ android {
 
     signingConfigs {
         create("release") {
-            // Include JAR (v1) + APK Signature Scheme v2/v3 so the same APK
-            // verifies on every supported Android version and installer.
-            enableV1Signing = true
+            // APK Signature Scheme v2+v3 (minSdk 24 supports v2; v3 is
+            // verified on newer Android versions).
             enableV2Signing = true
             enableV3Signing = true
             if (keystorePropertiesFile.exists()) {
