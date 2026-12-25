@@ -2,7 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:docradar/app/web_vault_backend.dart';
+import 'package:docradar/core/app_version.dart';
 import 'package:docradar/core/crypto/crypto_service.dart';
+import 'package:docradar/core/crypto/vault_manager.dart';
 import 'package:docradar/core/crypto/drb1.dart';
 import 'package:docradar/core/database/app_database.dart';
 import 'package:docradar/core/webauth/web_crypto.dart';
@@ -11,6 +14,7 @@ import 'package:docradar/core/web_server/web_api_backend.dart';
 import 'package:docradar/core/web_server/web_auth_middleware.dart';
 import 'package:docradar/core/web_server/web_static_handler.dart';
 import 'package:docradar/web/web_api_client.dart';
+import '../support/repo_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
@@ -714,6 +718,29 @@ void main() {
         expect(resp.headers['x-frame-options'], 'DENY');
         expect(resp.headers['cache-control'], contains('no-store'));
       }
+    });
+
+    test('WebVaultBackend.releases falls back to appVersionName/Code without provider', () async {
+      final h = await openTestRepo(name: 'web_rel_ver_${DateTime.now().millisecondsSinceEpoch}');
+      final vault = VaultManager(
+        vaultDir: h.dir,
+        crypto: DefaultCryptoService(),
+        kdfParams: KdfParams.fast,
+      );
+      addTearDown(() async {
+        await h.dispose();
+        vault.lock();
+      });
+      final backend = WebVaultBackend(
+        repo: h.repo,
+        vault: vault,
+        deviceName: 'Test PC',
+        schemaVersion: 5,
+      );
+      final payload = await backend.releases();
+      expect(payload['current_version'], appVersionName);
+      expect(payload['current_build'], appVersionCode);
+      expect(payload['repo'], 'thodstein/docradar');
     });
   });
 }

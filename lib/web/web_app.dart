@@ -142,11 +142,13 @@ class _WebClientHomeState extends State<WebClientHome> {
       },
     );
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
-    _idleTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+    _idleTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!_unlocked) return;
       final elapsed = DateTime.now().difference(_lastActivity);
       if (elapsed >= Duration(minutes: _idleMinutes)) {
         unawaited(_lock(message: 'Сессия заблокирована по неактивности.'));
+      } else if (mounted) {
+        setState(() {});
       }
     });
     unawaited(_checkServerHealth());
@@ -780,12 +782,164 @@ class _WebClientHomeState extends State<WebClientHome> {
     return parts.isEmpty ? '0 ₽' : parts.join(' · ');
   }
 
+  int get _idleRemainingSeconds {
+    final total = _idleMinutes * 60;
+    final elapsed = DateTime.now().difference(_lastActivity).inSeconds;
+    final rem = total - elapsed;
+    return rem < 0 ? 0 : (rem > total ? total : rem);
+  }
+
+  String _formatCountdown(int seconds) {
+    final m = (seconds ~/ 60).toString().padLeft(2, '0');
+    final s = (seconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  Widget _highlightedTitle(String text, String query, TextStyle baseStyle) {
+    final q = query.trim();
+    if (q.isEmpty) {
+      return Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: baseStyle,
+      );
+    }
+    final lower = text.toLowerCase();
+    final qLower = q.toLowerCase();
+    final spans = <TextSpan>[];
+    var cursor = 0;
+    while (cursor < text.length) {
+      final idx = lower.indexOf(qLower, cursor);
+      if (idx < 0) {
+        spans.add(TextSpan(text: text.substring(cursor)));
+        break;
+      }
+      if (idx > cursor) {
+        spans.add(TextSpan(text: text.substring(cursor, idx)));
+      }
+      spans.add(
+        TextSpan(
+          text: text.substring(idx, idx + q.length),
+          style: baseStyle.copyWith(
+            backgroundColor: _accent.withValues(alpha: 0.28),
+          ),
+        ),
+      );
+      cursor = idx + q.length;
+    }
+    return Text.rich(
+      TextSpan(style: baseStyle, children: spans),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
+  Future<void> _openPreviewLightbox(
+    List<String> urls,
+    int initialIndex,
+    String filename,
+  ) async {
+    if (urls.isEmpty) return;
+    var index = initialIndex.clamp(0, urls.length - 1);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final scheme = Theme.of(ctx).colorScheme;
+          return Dialog.fullscreen(
+            backgroundColor: scheme.surface,
+            child: SafeArea(
+              child: Column(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(color: scheme.outlineVariant),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '$filename · Стр. ${index + 1} / ${urls.length}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        if (urls.length > 1) ...[
+                          IconButton(
+                            tooltip: 'Предыдущая страница',
+                            onPressed: index > 0
+                                ? () => setModalState(() => index--)
+                                : null,
+                            icon: const Icon(Icons.chevron_left_rounded),
+                          ),
+                          IconButton(
+                            tooltip: 'Следующая страница',
+                            onPressed: index < urls.length - 1
+                                ? () => setModalState(() => index++)
+                                : null,
+                            icon: const Icon(Icons.chevron_right_rounded),
+                          ),
+                        ],
+                        IconButton(
+                          tooltip: 'Закрыть просмотр',
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: InteractiveViewer(
+                      minScale: 0.5,
+                      maxScale: 5.0,
+                      child: Center(
+                        child: Image.network(
+                          urls[index],
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => Text(
+                            'Не удалось отобразить страницу.',
+                            style: TextStyle(color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
           if (_unlocked) _searchFocus.requestFocus();
+        },
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (!_unlocked) return;
+          if (_detail != null) {
+            _revokeAllPreviews();
+            setState(() => _detail = null);
+          } else if (_query.isNotEmpty || _search.text.isNotEmpty) {
+            _search.clear();
+            setState(() {
+              _query = '';
+              _searchResults = const [];
+            });
+          }
         },
         const SingleActivator(
           LogicalKeyboardKey.keyL,
@@ -891,6 +1045,59 @@ class _WebClientHomeState extends State<WebClientHome> {
           ],
         ),
         actions: [
+          if (width >= 520) ...[
+            Tooltip(
+              message: 'До автоблокировки вкладки (нажмите, чтобы продлить)',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () {
+                  _markActivity();
+                  setState(() {});
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (_idleRemainingSeconds <= 60 ? _amber : scheme.primary)
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: (_idleRemainingSeconds <= 60
+                              ? _amber
+                              : scheme.primary)
+                          .withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.timer_outlined,
+                        size: 14,
+                        color: _idleRemainingSeconds <= 60
+                            ? _amber
+                            : scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _formatCountdown(_idleRemainingSeconds),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: _idleRemainingSeconds <= 60
+                              ? _amber
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+          ],
           if (widget.onToggleTheme != null)
             IconButton(
               tooltip: widget.isDark ? 'Светлая тема' : 'Тёмная тема',
@@ -1715,13 +1922,10 @@ class _WebClientHomeState extends State<WebClientHome> {
                       title: Row(
                         children: [
                           Expanded(
-                            child: Text(
+                            child: _highlightedTitle(
                               (d['title'] ?? '').toString(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                              ),
+                              _query,
+                              const TextStyle(fontWeight: FontWeight.w700),
                             ),
                           ),
                           if (d['has_signature'] == true) ...[
@@ -2048,18 +2252,44 @@ class _WebClientHomeState extends State<WebClientHome> {
             ),
             if (urls.isNotEmpty) ...[
               const SizedBox(height: 8),
-              for (final url in urls)
+              for (var pageIdx = 0; pageIdx < urls.length; pageIdx++)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
-                  child: ClipRRect(
+                  child: InkWell(
                     borderRadius: BorderRadius.circular(8),
-                    child: Image.network(
-                      url,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => Text(
-                        'Не удалось отобразить страницу.',
-                        style: TextStyle(color: muted),
-                      ),
+                    onTap: () => _openPreviewLightbox(
+                      urls,
+                      pageIdx,
+                      (att['filename'] ?? 'Документ').toString(),
+                    ),
+                    child: Stack(
+                      alignment: Alignment.bottomRight,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.network(
+                            urls[pageIdx],
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) => Text(
+                              'Не удалось отобразить страницу.',
+                              style: TextStyle(color: muted),
+                            ),
+                          ),
+                        ),
+                        Container(
+                          margin: const EdgeInsets.all(6),
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Icon(
+                            Icons.zoom_in_rounded,
+                            size: 16,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -2204,9 +2434,11 @@ class _WebReleasesDialogState extends State<_WebReleasesDialog> {
         : null;
     final dataError = (data?['error'] ?? '').toString().trim();
     final fromCache = data?['from_cache'] == true;
-    final currentVersion = (data?['current_version'] ?? appVersionName)
-        .toString();
-    final currentBuild = data?['current_build'] ?? appVersionCode;
+    final rawVer = (data?['current_version'] ?? '').toString().trim();
+    final currentVersion = rawVer.isEmpty ? appVersionName : rawVer;
+    final rawBuild = data?['current_build'];
+    final currentBuild =
+        (rawBuild is int && rawBuild > 0) ? rawBuild : appVersionCode;
     final repo = (data?['repo'] ?? 'thodstein/docradar').toString();
     final fetchedAt = data?['fetched_at'];
 

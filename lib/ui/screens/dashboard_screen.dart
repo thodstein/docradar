@@ -17,6 +17,7 @@ import '../../core/tunnel/tunnel_state.dart';
 import '../../core/utils/clipboard_guard.dart';
 import '../../core/utils/dr_date.dart';
 import '../../data/models.dart';
+import '../../features/archive/presentation/widgets/pc_connection_badge.dart';
 import '../../services/update_service.dart';
 import '../widgets/common.dart';
 import '../widgets/new_document_dialog.dart';
@@ -461,6 +462,13 @@ class DashboardScreen extends StatelessWidget {
                         ],
                       ),
                       const SizedBox(height: 18),
+                      if (!kIsWeb && Platform.isAndroid) ...[
+                        const Align(
+                          alignment: Alignment.centerLeft,
+                          child: PcConnectionBadge(),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
                       _HeroBanner(
                         overdue: overdue,
                         critical: critical,
@@ -469,6 +477,26 @@ class DashboardScreen extends StatelessWidget {
                         total: views.length,
                         onInbox: () => context.go('/inbox'),
                       ),
+                      if (!kIsWeb &&
+                          (Platform.isWindows ||
+                              Platform.isLinux ||
+                              Platform.isMacOS) &&
+                          controller.webAccessActive) ...[
+                        const SizedBox(height: 12),
+                        _WebServerActiveBanner(
+                          controller: controller,
+                          onSettings: () => context.go('/web-access'),
+                          onStop: () async {
+                            await controller.stopWebAccess();
+                            if (context.mounted) {
+                              showSnack(
+                                context,
+                                'Веб-сервер и туннель остановлены.',
+                              );
+                            }
+                          },
+                        ),
+                      ],
                       const SizedBox(height: 16),
                       Wrap(
                         spacing: 12,
@@ -1004,6 +1032,126 @@ class _PinnedDocumentsCard extends StatelessWidget {
             ),
             if (i < shown.length - 1) const Divider(height: 1),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _WebServerActiveBanner extends StatelessWidget {
+  const _WebServerActiveBanner({
+    required this.controller,
+    required this.onSettings,
+    required this.onStop,
+  });
+
+  final AppController controller;
+  final VoidCallback onSettings;
+  final Future<void> Function() onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tunnel = controller.tunnelState;
+    final online = tunnel.status == TunnelStatus.online;
+    final color = online
+        ? DocRadarColors.trafficOk
+        : DocRadarColors.trafficWarning;
+    final url =
+        controller.webAccessPublicUrl ?? controller.webAccessLocalUrl ?? '';
+    final pin = controller.currentWebAccessPin;
+    return Container(
+      key: const Key('dashboard-web-banner'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.42)),
+      ),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                online ? Icons.cloud_done_rounded : Icons.sync_rounded,
+                size: 18,
+                color: color,
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      online
+                          ? 'Публичный HTTPS-доступ активен'
+                          : 'Локальный сервер активен · автовосстановление туннеля…',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      [
+                        if (url.isNotEmpty) url,
+                        'PIN: $pin',
+                        'Автоподдержание 15с/30с',
+                      ].join(' · '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              OutlinedButton.icon(
+                onPressed: url.isEmpty
+                    ? null
+                    : () async {
+                        await ClipboardGuard.copy(
+                          'DocRadar Web: $url\nPIN веб-сессии: $pin',
+                        );
+                        if (context.mounted) {
+                          showSnack(context, 'Ссылка и PIN скопированы.');
+                        }
+                      },
+                icon: const Icon(Icons.copy_rounded, size: 15),
+                label: const Text('Ссылка + PIN'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+              OutlinedButton(
+                onPressed: onSettings,
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text('Настройки'),
+              ),
+              FilledButton.icon(
+                key: const Key('dashboard-web-banner-stop'),
+                onPressed: onStop,
+                style: FilledButton.styleFrom(
+                  backgroundColor: DocRadarColors.trafficOverdue,
+                  visualDensity: VisualDensity.compact,
+                ),
+                icon: const Icon(Icons.power_settings_new_rounded, size: 15),
+                label: const Text('Остановить'),
+              ),
+            ],
+          ),
         ],
       ),
     );

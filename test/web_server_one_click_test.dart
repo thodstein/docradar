@@ -84,8 +84,16 @@ void main() {
       expect(controller.webAccessKeepAlive, isTrue);
       expect(controller.webAccessLocalUrl, isNotNull);
 
-      // Tapping again opens status dialog with PIN, local URL and stop button.
+      // Live active banner appears directly on Dashboard.
       await tester.pump();
+      expect(find.byKey(const Key('dashboard-web-banner')), findsOneWidget);
+      expect(
+        find.byKey(const Key('dashboard-web-banner-stop')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+
+      // Tapping header button opens status dialog with PIN, local URL and stop button.
       await tester.tap(find.byKey(const Key('dashboard-web-server-button')));
       await tester.pump();
       expect(find.text('Веб-сервер DocRadar'), findsOneWidget);

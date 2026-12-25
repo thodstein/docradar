@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 
+import '../core/app_version.dart';
 import '../core/archive/on_demand/page_preview_server.dart';
 import '../core/calendar/financial_calendar.dart';
 import '../core/calendar/traffic_light_evaluator.dart';
@@ -598,8 +599,9 @@ class WebVaultBackend implements WebApiBackend {
     final provider = releasesProvider;
     if (provider == null) {
       return const <String, dynamic>{
-        'current_version': '',
-        'current_build': 0,
+        'current_version': appVersionName,
+        'current_build': appVersionCode,
+        'repo': 'thodstein/docradar',
         'releases': <Map<String, dynamic>>[],
         'update_available': false,
       };

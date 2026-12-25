@@ -12,6 +12,7 @@ import '../../../ui/widgets/common.dart';
 import '../../../ui/widgets/new_document_dialog.dart';
 import 'dry_run_sort_dialog.dart';
 import 'archive_shell_screen.dart' show SnippetHighlight;
+import '../domain/smart_folder_query.dart';
 import 'on_demand_pdf_viewer.dart';
 import 'widgets/folder_tree_widget.dart';
 import 'widgets/pc_connection_badge.dart';
@@ -37,6 +38,7 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
   Timer? _debounce;
   String? _folderId;
   String? _workspaceId;
+  String? _selectedSmartFolderId;
   Map<String, FtsSnippetHit> _snippets = const {};
   int _generation = 0;
   bool _onlyWithoutPaper = false;
@@ -114,6 +116,15 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
         .toList();
     final folderSet = _descendants(controller, _folderId);
     final effectiveWorkspace = _effectiveWorkspace(controller);
+    SmartFolderQuery? activeSmartQuery;
+    if (_selectedSmartFolderId != null) {
+      final sf = controller.smartFolders
+          .where((s) => s.id == _selectedSmartFolderId && s.isDeleted == 0)
+          .firstOrNull;
+      if (sf != null) {
+        activeSmartQuery = SmartFolderQuery.decode(sf.filterQueryJson);
+      }
+    }
     final out = <DocumentView>[];
     for (final v in controller.visibleViews) {
       if (v.doc.isDeleted != 0) continue;
@@ -121,6 +132,7 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
           v.doc.workspaceId != effectiveWorkspace) {
         continue;
       }
+      if (activeSmartQuery != null && !activeSmartQuery.matches(v)) continue;
       if (_folderId != null && !folderSet.contains(v.doc.folderId)) continue;
       if (_onlyWithoutPaper && v.doc.physicalStatus != 'digital_only') {
         continue;
@@ -275,6 +287,38 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
                 ),
               ),
               const SizedBox(height: 8),
+              if (controller.smartFolders.any((s) => s.isDeleted == 0)) ...[
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final sf in controller.smartFolders.where(
+                        (s) => s.isDeleted == 0,
+                      ))
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: FilterChip(
+                            key: Key('mobile-smart-folder-${sf.id}'),
+                            avatar: const Icon(
+                              Icons.auto_awesome_outlined,
+                              size: 15,
+                            ),
+                            label: Text(
+                              '${sf.name} · ${controller.visibleViews.where((v) => v.doc.isDeleted == 0 && (effectiveWorkspace == null || v.doc.workspaceId == effectiveWorkspace) && SmartFolderQuery.decode(sf.filterQueryJson).matches(v)).length}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            selected: _selectedSmartFolderId == sf.id,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (selected) => setState(() {
+                              _selectedSmartFolderId = selected ? sf.id : null;
+                            }),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+              ],
               Row(
                 children: [
                   if (_folderId != null)

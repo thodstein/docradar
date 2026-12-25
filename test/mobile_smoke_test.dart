@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:docradar/app/app.dart';
 import 'package:docradar/app/app_controller.dart';
 import 'package:docradar/data/models.dart';
+import 'package:docradar/features/archive/domain/smart_folder_query.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -249,6 +250,26 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('Тема оформления'), findsOneWidget);
       expect(find.text('Акцентный цвет'), findsOneWidget);
+
+      // Архив на мобильном показывает умные папки без переполнений на 390x844.
+      await tester.runAsync(() async {
+        await controller.archiveRepo.saveSmartFolder(
+          name: 'Без бумаги',
+          query: const SmartFolderQuery(onlyWithoutPaper: true),
+          icon: 'cloud_off',
+          id: 'mobile_sf_test',
+        );
+        await controller.refresh();
+      });
+      await tester.tap(find.byTooltip('Ещё'));
+      await idle(tester, rounds: 24);
+      await tester.tap(find.text('Архив документов'));
+      await idle(tester, rounds: 20);
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const Key('mobile-smart-folder-mobile_sf_test')),
+        findsOneWidget,
+      );
       await tester.runAsync(() async {
         try {
           await controller.db?.close();
