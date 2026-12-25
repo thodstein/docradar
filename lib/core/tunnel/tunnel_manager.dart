@@ -746,6 +746,8 @@ Future<bool> _probeHealth(Uri uri, {String? resolvedIp}) async {
           }),
         );
       };
+    } else {
+      client.findProxy = HttpClient.findProxyFromEnvironment;
     }
     final request = await client
         .getUrl(uri)
@@ -766,7 +768,9 @@ Future<List<String>> _resolveViaDohA(String host) async {
     Uri.https('cloudflare-dns.com', '/dns-query', {'name': host, 'type': 'A'}),
   ];
   for (final endpoint in endpoints) {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 4)
+      ..findProxy = HttpClient.findProxyFromEnvironment;
     try {
       final request = await client
           .getUrl(endpoint)

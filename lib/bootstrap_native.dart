@@ -53,7 +53,11 @@ Future<void> _runSetupWebTunnel(AppPathsResolver resolver, CliArgs cli) async {
                 '')
             .toString();
     if (controller.vault.hasVault && !controller.isUnlocked) {
-      if (password.isEmpty) {
+      if (password.isEmpty && controller.hasQuickStartKey) {
+        controller.settings.webAccessEnabled = false;
+        final ok = await controller.unlockWithQuickStart();
+        if (!ok) result['error'] = 'unlock_failed';
+      } else if (password.isEmpty) {
         result['error'] = 'vault_locked_password_required';
       } else {
         // The CLI starts the tunnel explicitly below; avoid a racing auto-start
@@ -63,7 +67,12 @@ Future<void> _runSetupWebTunnel(AppPathsResolver resolver, CliArgs cli) async {
         if (!ok) result['error'] = 'unlock_failed';
       }
     } else if (!controller.vault.hasVault) {
-      result['error'] = 'vault_not_created';
+      if (cli.has('quickstart')) {
+        final ok = await controller.quickStartVault(autoStartWebAccess: false);
+        if (!ok) result['error'] = 'quickstart_failed';
+      } else {
+        result['error'] = 'vault_not_created';
+      }
     }
     if (controller.isUnlocked) {
       final modeRaw = (cli['mode'] ?? 'quick').toString().toLowerCase();

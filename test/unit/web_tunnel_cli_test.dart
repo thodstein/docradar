@@ -1,3 +1,4 @@
+import 'package:docradar/core/platform/app_paths_resolver.dart';
 import 'package:docradar/core/tunnel/tunnel_manager.dart';
 import 'package:docradar/core/tunnel/tunnel_state.dart';
 import 'package:docradar/core/tunnel/web_tunnel_cli.dart';
@@ -55,5 +56,18 @@ void main() {
       TunnelException('checksum_mismatch').toString(),
       contains('checksum_mismatch'),
     );
+  });
+
+  test('CliArgs parses --portable, --setup-web-tunnel, --mode and --quickstart', () {
+    final cli = CliArgs.parse([
+      '--portable',
+      '--setup-web-tunnel',
+      '--mode=quick',
+      '--quickstart',
+    ]);
+    expect(cli.has('portable'), isTrue);
+    expect(cli.has('setup-web-tunnel'), isTrue);
+    expect(cli.has('quickstart'), isTrue);
+    expect(cli['mode'], 'quick');
   });
 }
