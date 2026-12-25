@@ -51,6 +51,8 @@ class WebStaticHandler {
     '/trash',
     '/sync',
     '/reports',
+    '/releases',
+    '/web-access',
   };
 
   static bool _isSpaPath(String path) {

@@ -480,6 +480,19 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                       label: const Text('Пресеты'),
                     ),
                     OutlinedButton.icon(
+                      onPressed: controller.busy
+                          ? null
+                          : () async {
+                              final res = await controller
+                                  .populateStarterWorkspace();
+                              if (res != null && context.mounted) {
+                                showSnack(context, res.summary);
+                              }
+                            },
+                      icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
+                      label: const Text('Готовый комплект'),
+                    ),
+                    OutlinedButton.icon(
                       onPressed: controller.lastRoutingBatchId == null
                           ? null
                           : () async {

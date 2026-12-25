@@ -52,6 +52,19 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     return score;
   }
 
+  Future<void> _quickStart() async {
+    final controller = AppScope.read(context);
+    setState(() => _localError = null);
+    final ok = await controller.quickStartVault();
+    if (!mounted) return;
+    if (!ok) {
+      setState(
+        () => _localError =
+            controller.errorMessage ?? 'Не удалось запустить быстрый старт.',
+      );
+    }
+  }
+
   Future<void> _create() async {
     final controller = AppScope.read(context);
     final p = _password.text;
@@ -288,8 +301,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             label: Text(controller.busy ? 'Создание…' : 'Создать хранилище'),
           ),
           const SizedBox(height: 10),
+          OutlinedButton.icon(
+            key: const Key('onboarding-quickstart-button'),
+            onPressed: controller.busy ? null : _quickStart,
+            icon: const Icon(Icons.rocket_launch_rounded, size: 18),
+            label: const Text('Быстрый старт без ввода данных'),
+          ),
+          const SizedBox(height: 8),
           Text(
-            'Пароль не покидает устройство. Хранилище будет создано в «Документах приложения» и зашифровано SQLCipher + AES-256-GCM.',
+            'Быстрый старт создаст зашифрованное хранилище, заполнит папки Архива, умные папки, правила автосортировки, досье и примеры документов, а на ПК подготовит удалённый веб-доступ в 1 клик. Мастер-пароль и ключ восстановления можно задать позже в Настройках.',
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,

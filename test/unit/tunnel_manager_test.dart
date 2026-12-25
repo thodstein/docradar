@@ -847,5 +847,101 @@ void main() {
       expect(manager.isRunning, isFalse);
       await manager.dispose();
     });
+
+    test(
+      'keepAlive recovers automatically after initial url_timeout and reaches online',
+      () async {
+        final processes = <_FakeTunnelProcess>[];
+        var attempts = 0;
+        final manager = TunnelManager(
+          localPort: 47821,
+          cloudflaredPath: 'C:/tools/cloudflared.exe',
+          processStarter: (exe, args) async {
+            attempts++;
+            final process = _FakeTunnelProcess();
+            processes.add(process);
+            if (attempts >= 2) {
+              process.emit('https://recovered-timeout.trycloudflare.com');
+            }
+            return process;
+          },
+          healthChecker: (_) async => true,
+          restartBackoff: const <Duration>[
+            Duration(milliseconds: 15),
+            Duration(milliseconds: 30),
+          ],
+          healthTimeout: const Duration(milliseconds: 40),
+          keepAlive: true,
+        );
+
+        final first = await manager.start(mode: TunnelMode.quick);
+        expect(first.status, TunnelStatus.error);
+        expect(first.message, 'url_timeout');
+        expect(processes.first.killed, isTrue);
+
+        await _waitFor(
+          () =>
+              attempts >= 2 &&
+              manager.state.status == TunnelStatus.online,
+        );
+        expect(
+          manager.state.publicUrl,
+          'https://recovered-timeout.trycloudflare.com',
+        );
+        expect(manager.state.restartCount, greaterThanOrEqualTo(1));
+
+        await manager.stop();
+        expect(manager.state.status, TunnelStatus.offline);
+        await manager.dispose();
+      },
+    );
+
+    test(
+      'periodic monitor detects stale online tunnel, kills it and restarts with fresh URL',
+      () async {
+        final processes = <_FakeTunnelProcess>[];
+        var healthy = true;
+        final manager = TunnelManager(
+          localPort: 47821,
+          cloudflaredPath: 'C:/tools/cloudflared.exe',
+          processStarter: (exe, args) async {
+            final process = _FakeTunnelProcess();
+            processes.add(process);
+            process.emit('https://monitored-${processes.length}.trycloudflare.com');
+            return process;
+          },
+          healthChecker: (uri) async {
+            if (uri.host == 'monitored-2.trycloudflare.com') return true;
+            return healthy;
+          },
+          restartBackoff: const <Duration>[Duration(milliseconds: 15)],
+          healthTimeout: const Duration(milliseconds: 200),
+          keepAlive: true,
+          monitorInterval: const Duration(milliseconds: 30),
+          monitorFailureThreshold: 2,
+        );
+
+        final first = await manager.start(mode: TunnelMode.quick);
+        expect(first.status, TunnelStatus.online);
+        expect(first.publicUrl, 'https://monitored-1.trycloudflare.com');
+
+        // Simulate a frozen/dropped tunnel whose process has not exited yet.
+        healthy = false;
+        await _waitFor(
+          () =>
+              processes.length >= 2 &&
+              manager.state.status == TunnelStatus.online &&
+              manager.state.publicUrl ==
+                  'https://monitored-2.trycloudflare.com',
+        );
+        expect(processes[0].killed, isTrue);
+        expect(processes[1].killed, isFalse);
+        expect(manager.state.restartCount, greaterThanOrEqualTo(1));
+
+        await manager.stop();
+        expect(processes[1].killed, isTrue);
+        await manager.dispose();
+      },
+    );
   });
 }

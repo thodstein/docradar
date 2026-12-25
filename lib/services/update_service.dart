@@ -1225,6 +1225,17 @@ class UpdateService {
     return out;
   }
 
+  /// Safely removes leftover downloaded APKs in `<temp>/docradar_updates`
+  /// after an Android in-place update completes. Never throws.
+  static Future<void> cleanupStaleAndroidCache() async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      final cacheRoot = await getTemporaryDirectory();
+      final dir = Directory(p.join(cacheRoot.path, 'docradar_updates'));
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    } catch (_) {}
+  }
+
   static const String _windowsUpdaterScript = r'''
 $ErrorActionPreference = 'Stop'
 $pidToWait = [int]$env:DOCRADAR_UPDATE_PID
@@ -1232,16 +1243,74 @@ $zip = $env:DOCRADAR_UPDATE_ZIP
 $target = $env:DOCRADAR_UPDATE_TARGET
 $exe = $env:DOCRADAR_UPDATE_EXE
 $log = $env:DOCRADAR_UPDATE_LOG
+$isPortable = $env:DOCRADAR_UPDATE_PORTABLE -eq '1'
+$noLaunch = $env:DOCRADAR_UPDATE_NO_LAUNCH -eq '1'
+$stage = Join-Path (Split-Path -Parent $zip) 'extract'
 try {
   try { Wait-Process -Id $pidToWait -Timeout 120 -ErrorAction SilentlyContinue } catch {}
-  Start-Sleep -Milliseconds 800
-  Expand-Archive -LiteralPath $zip -DestinationPath $target -Force
-  Start-Process -FilePath $exe
-  Start-Sleep -Milliseconds 800
-  Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 600
+  if (Test-Path -LiteralPath $stage) {
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  New-Item -ItemType Directory -Path $stage -Force | Out-Null
+  Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force
+  $portableMarker = Join-Path $target 'portable.mode'
+  $hadPortable = Test-Path -LiteralPath $portableMarker
+  $files = Get-ChildItem -LiteralPath $stage -Recurse -File
+  foreach ($f in $files) {
+    $rel = $f.FullName.Substring($stage.Length).TrimStart('\', '/')
+    $norm = $rel.Replace('/', '\')
+    if ($norm -ieq 'portable.mode') { continue }
+    if ($norm -imatch '^data\\(vault|logs|backups|updates|bin|tmp)(\\|$)') { continue }
+    if ($norm -imatch '^data\\(config\.json|settings\.json|secrets\.enc|\.secrets\.key|device\.json|releases_cache\.json|calendar_update\.json|tray_icon\.ico)$') { continue }
+    $dest = Join-Path $target $rel
+    $destDir = Split-Path -Parent $dest
+    if (-not (Test-Path -LiteralPath $destDir)) {
+      New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+    }
+    $copied = $false
+    for ($i = 0; $i -lt 8; $i++) {
+      try {
+        Copy-Item -LiteralPath $f.FullName -Destination $dest -Force
+        $copied = $true
+        break
+      } catch {
+        Start-Sleep -Milliseconds 500
+      }
+    }
+    if (-not $copied) {
+      throw "Failed to copy $rel"
+    }
+  }
+  if ($hadPortable -and -not (Test-Path -LiteralPath $portableMarker)) {
+    New-Item -ItemType File -Path $portableMarker -Force | Out-Null
+  }
+  if (-not $noLaunch) {
+    if ($isPortable) {
+      Start-Process -FilePath $exe -ArgumentList '--portable'
+    } else {
+      Start-Process -FilePath $exe
+    }
+  }
+  Start-Sleep -Milliseconds 400
+  if (Test-Path -LiteralPath $stage) {
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  if (Test-Path -LiteralPath $zip) {
+    Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+  }
+  if (Test-Path -LiteralPath $log) {
+    Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+  }
+  exit 0
 } catch {
   try { $_ | Out-File -FilePath $log -Encoding UTF8 } catch {}
+  try {
+    if (Test-Path -LiteralPath $stage) {
+      Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  } catch {}
+  exit 1
 }
 ''';
 
@@ -1319,6 +1388,7 @@ try {
       'DOCRADAR_UPDATE_EXE': exePath,
       'DOCRADAR_UPDATE_PID': '$pid',
       'DOCRADAR_UPDATE_LOG': logFile.path,
+      'DOCRADAR_UPDATE_PORTABLE': AppPathsResolver.isPortable ? '1' : '0',
     };
     try {
       await Process.start(

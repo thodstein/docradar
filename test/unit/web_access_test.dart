@@ -695,5 +695,25 @@ void main() {
         expect(sessions.every((s) => s.isRevoked == 1), isTrue);
       },
     );
+
+    test('WebStaticHandler serves SPA fallback for /releases and /web-access', () async {
+      final dir = Directory.systemTemp.createTempSync('docradar_spa_routes_');
+      addTearDown(() {
+        try {
+          dir.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      File(p.join(dir.path, 'index.html')).writeAsStringSync('<html>SPA</html>');
+      final handler = WebStaticHandler(webClientDir: dir);
+      for (final route in const ['/releases', '/web-access']) {
+        final resp = await handler.handle(
+          shelf.Request('GET', Uri.parse('http://127.0.0.1$route')),
+        );
+        expect(resp.statusCode, 200);
+        expect(await resp.readAsString(), contains('SPA'));
+        expect(resp.headers['x-frame-options'], 'DENY');
+        expect(resp.headers['cache-control'], contains('no-store'));
+      }
+    });
   });
 }

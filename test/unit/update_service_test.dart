@@ -499,6 +499,136 @@ void main() {
         expect(UpdateService.windowsUpdaterEncodedCommand, isNotEmpty);
       },
     );
+
+    test(
+      'Windows updater script updates app binaries in place while preserving portable/user data',
+      () async {
+        final root = Directory.systemTemp.createTempSync(
+          'docradar_ps_inplace_',
+        );
+        addTearDown(() {
+          try {
+            root.deleteSync(recursive: true);
+          } catch (_) {}
+        });
+        final targetDir = Directory(p.join(root.path, 'app'))
+          ..createSync(recursive: true);
+        final stageDir = Directory(p.join(root.path, 'staged'))
+          ..createSync(recursive: true);
+
+        void writeText(Directory base, String rel, String content) {
+          final f = File(p.join(base.path, rel));
+          f.parent.createSync(recursive: true);
+          f.writeAsStringSync(content);
+        }
+
+        // Existing Portable installation (v1 binaries + user data).
+        writeText(targetDir, 'docradar.exe', 'EXE_V1');
+        writeText(targetDir, 'data/flutter_assets/app.so', 'APP_V1');
+        writeText(targetDir, 'web_client/index.html', 'WEB_V1');
+        writeText(targetDir, 'portable.mode', 'PORTABLE_MARKER');
+        writeText(targetDir, 'data/vault/docradar.db', 'USER_DB');
+        writeText(targetDir, 'data/vault/blobs/b1.enc', 'USER_BLOB');
+        writeText(targetDir, 'data/config.json', 'USER_CFG');
+        writeText(targetDir, 'data/secrets.enc', 'USER_SEC');
+        writeText(targetDir, 'data/backups/b.drbackup', 'USER_BAK');
+
+        // Update ZIP with v2 binaries AND conflicting user-data paths.
+        final zipBytes = _zipBytes({
+          'docradar.exe': utf8.encode('EXE_V2'),
+          'data/flutter_assets/app.so': utf8.encode('APP_V2'),
+          'web_client/index.html': utf8.encode('WEB_V2'),
+          'data/vault/docradar.db': utf8.encode('EVIL_DB'),
+          'data/config.json': utf8.encode('EVIL_CFG'),
+          'portable.mode': utf8.encode('EVIL_MARKER'),
+        });
+        final zipFile = File(p.join(stageDir.path, 'update.zip'))
+          ..writeAsBytesSync(zipBytes);
+        final logFile = File(p.join(stageDir.path, 'update_log.txt'));
+
+        final result = await Process.run(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-EncodedCommand',
+            UpdateService.windowsUpdaterEncodedCommand,
+          ],
+          environment: {
+            'DOCRADAR_UPDATE_PID': '999999',
+            'DOCRADAR_UPDATE_ZIP': zipFile.path,
+            'DOCRADAR_UPDATE_TARGET': targetDir.path,
+            'DOCRADAR_UPDATE_EXE': p.join(targetDir.path, 'docradar.exe'),
+            'DOCRADAR_UPDATE_LOG': logFile.path,
+            'DOCRADAR_UPDATE_PORTABLE': '1',
+            'DOCRADAR_UPDATE_NO_LAUNCH': '1',
+          },
+        );
+        expect(
+          result.exitCode,
+          0,
+          reason:
+              'stderr: ${result.stderr}\nlog: ${logFile.existsSync() ? logFile.readAsStringSync() : ''}',
+        );
+
+        // App binaries/assets updated in place to v2.
+        expect(
+          File(p.join(targetDir.path, 'docradar.exe')).readAsStringSync(),
+          'EXE_V2',
+        );
+        expect(
+          File(
+            p.join(targetDir.path, 'data/flutter_assets/app.so'),
+          ).readAsStringSync(),
+          'APP_V2',
+        );
+        expect(
+          File(
+            p.join(targetDir.path, 'web_client/index.html'),
+          ).readAsStringSync(),
+          'WEB_V2',
+        );
+
+        // Every user-data file preserved byte-for-byte.
+        expect(
+          File(p.join(targetDir.path, 'portable.mode')).readAsStringSync(),
+          'PORTABLE_MARKER',
+        );
+        expect(
+          File(
+            p.join(targetDir.path, 'data/vault/docradar.db'),
+          ).readAsStringSync(),
+          'USER_DB',
+        );
+        expect(
+          File(
+            p.join(targetDir.path, 'data/vault/blobs/b1.enc'),
+          ).readAsStringSync(),
+          'USER_BLOB',
+        );
+        expect(
+          File(p.join(targetDir.path, 'data/config.json')).readAsStringSync(),
+          'USER_CFG',
+        );
+        expect(
+          File(p.join(targetDir.path, 'data/secrets.enc')).readAsStringSync(),
+          'USER_SEC',
+        );
+        expect(
+          File(
+            p.join(targetDir.path, 'data/backups/b.drbackup'),
+          ).readAsStringSync(),
+          'USER_BAK',
+        );
+
+        // Staged zip/extract cleaned up.
+        expect(zipFile.existsSync(), isFalse);
+        expect(Directory(p.join(stageDir.path, 'extract')).existsSync(), isFalse);
+      },
+      skip: !Platform.isWindows,
+    );
   });
 
   group('AppController offline auto-update and calendar update', () {

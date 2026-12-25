@@ -1,18 +1,28 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:docradar/app/app_controller.dart';
+import 'package:docradar/app/web_vault_backend.dart';
 import 'package:docradar/core/crypto/crypto_service.dart';
 import 'package:docradar/core/tunnel/cloudflared_downloader.dart';
 import 'package:docradar/core/tunnel/tunnel_manager.dart';
 import 'package:docradar/core/tunnel/tunnel_state.dart';
+import 'package:docradar/core/web_server/web_access_server.dart';
+import 'package:docradar/core/web_server/web_auth_middleware.dart';
+import 'package:docradar/core/webauth/web_crypto.dart';
 import 'package:docradar/data/models.dart';
 import 'package:docradar/services/backup_service.dart';
 import 'package:docradar/services/sync/sync_folder_transport.dart';
 import 'package:docradar/services/sync/sync_remote_store.dart';
+import 'package:docradar/web/web_api_client.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'dart:convert';
 
 import '../support/repo_harness.dart';
+import '../support/widget_harness.dart';
 
 /// Live practical checks for optional network integrations. Skipped in normal
 /// CI runs; run explicitly with:
@@ -46,6 +56,7 @@ Future<String?> _findExecutable(List<String> candidates) async {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   final live = Platform.environment['DOCRADAR_LIVE_TESTS'] == '1';
   final davUrl = (Platform.environment['DOCRADAR_WEBDAV_URL'] ?? '').trim();
   final davUser = (Platform.environment['DOCRADAR_WEBDAV_USER'] ?? 'test')
@@ -259,6 +270,125 @@ void main() {
   );
 
   test(
+    'live: Quick Tunnel serves compiled Web client + starter pack Zero-Knowledge API',
+    () async {
+      final prev = HttpOverrides.current;
+      HttpOverrides.global = null;
+      final cloudflared = await _findExecutable([
+        (Platform.environment['DOCRADAR_CLOUDFLARED_PATH'] ?? '').trim(),
+        if (Platform.isWindows)
+          r'C:\Program Files (x86)\cloudflared\cloudflared.exe',
+        if (Platform.isWindows) r'C:\Program Files\cloudflared\cloudflared.exe',
+        'cloudflared',
+      ]);
+      if (cloudflared == null) {
+        HttpOverrides.global = prev;
+        return;
+      }
+      final webDir = Directory(p.join(Directory.current.path, 'build', 'web'));
+      expect(
+        File(p.join(webDir.path, 'index.html')).existsSync(),
+        isTrue,
+        reason: 'Run flutter build web --release --no-web-resources-cdn first',
+      );
+      final root = Directory.systemTemp.createTempSync('docradar_live_full_web_');
+      final controller = newTestController(root);
+      await controller.init();
+      final started = await controller.quickStartVault(autoStartWebAccess: false);
+      expect(
+        started,
+        isTrue,
+        reason: 'quickStartVault failed: ${controller.errorMessage}',
+      );
+      final pin = controller.ensureWebPin();
+      final auth = WebAuthService(db: controller.repo.db, pinProvider: () => pin);
+      final backend = WebVaultBackend(
+        repo: controller.repo,
+        vault: controller.vault,
+        deviceName: controller.device.name,
+        schemaVersion: 5,
+      );
+      final server = WebAccessServer(
+        webClientDir: webDir,
+        auth: auth,
+        backend: backend,
+        port: 0,
+        version: '1.4.7',
+      );
+      await server.start();
+      final manager = TunnelManager(
+        localPort: server.actualPort,
+        cloudflaredPath: cloudflared,
+        preferredProtocol: 'http2',
+        healthTimeout: const Duration(seconds: 45),
+      );
+      addTearDown(() async {
+        await manager.dispose();
+        await server.stop();
+        if (controller.isUnlocked) await controller.lock();
+        controller.dispose();
+        HttpOverrides.global = prev;
+        try {
+          root.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+
+      final state = await manager.start(mode: TunnelMode.quick);
+      expect(
+        state.status,
+        TunnelStatus.online,
+        reason: 'Quick Tunnel failed: ${state.message}',
+      );
+      final pub = state.publicUrl!;
+
+      // Verify local server SPA + security headers directly.
+      final localClient = HttpClient();
+      try {
+        final req = await localClient.getUrl(Uri.parse('${server.localUrl}/'));
+        final resp = await req.close();
+        final html = await utf8.decoder.bind(resp).join();
+        expect(resp.statusCode, 200);
+        expect(html, contains('DocRadar Web'));
+        expect(html, contains('flutter_bootstrap.js'));
+        expect(resp.headers.value('cache-control'), contains('no-store'));
+        expect(resp.headers.value('x-frame-options'), 'DENY');
+        expect(resp.headers.value('x-content-type-options'), 'nosniff');
+        expect(resp.headers.value('content-security-policy'), isNotNull);
+      } finally {
+        localClient.close(force: true);
+      }
+
+      // Verify Zero-Knowledge login + encrypted /vault payload against backend.
+      final api = WebApiClient(
+        dio: Dio(
+          BaseOptions(
+            baseUrl: server.localUrl,
+            validateStatus: (s) => s != null && s < 500,
+          ),
+        ),
+      );
+      final health = await api.health();
+      expect(health['status'], 'ok');
+      expect(health['vault_ready'], isTrue);
+      final meta = await api.prepare(pin);
+      final pw = await controller.secureStore.read('docradar.quickstart.password');
+      final dek = await WebApiClient.unlockDek(masterPassword: pw!, meta: meta);
+      final token = await api.login(pin);
+      final webKey = WebCrypto.webApiKeyFromDek(dek);
+      final vaultData =
+          (await api.getEncrypted('/api/v1/vault', webKey, token) as Map)
+              .cast<String, dynamic>();
+      expect((vaultData['documents'] as List).length, greaterThanOrEqualTo(9));
+      expect((vaultData['smart_folders'] as List).length, 5);
+      expect(vaultData['upcoming_costs'], isA<Map>());
+      expect(pub, startsWith('https://'));
+      await api.logout(token);
+    },
+    skip: !live,
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
+  test(
     'live: Tailscale binary + TunnelManager funnel start/stop is safe',
     () async {
       final prev = HttpOverrides.current;
@@ -318,5 +448,73 @@ void main() {
     },
     skip: !live,
     timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  final demoPort = int.tryParse(
+    (Platform.environment['DOCRADAR_DEMO_SERVER_PORT'] ?? '').trim(),
+  );
+  test(
+    'live demo: serve compiled Web client with Starter Pack until killed',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('docradar_web_demo_');
+      final controller = AppController(
+        rootDirOverride: tmp,
+        secureStore: MemoryKeyStore(),
+        kdfParams: KdfParams.fast,
+        useLocalAuth: false,
+      );
+      await controller.init();
+      await controller.updateSettings((s) {
+        s.autoUpdateEnabled = false;
+        s.autoUpdateOnlineEnabled = false;
+        s.webAccessPin = '123456';
+      });
+      final ok = await controller.quickStartVault(autoStartWebAccess: false);
+      expect(ok, isTrue);
+      final pass = await controller.secureStore.read(
+        'docradar.quickstart.password',
+      );
+      expect(pass, isNotNull);
+      final webDir = Directory('build/web');
+      expect(File(p.join(webDir.path, 'index.html')).existsSync(), isTrue);
+
+      final auth = WebAuthService(
+        db: controller.repo.db,
+        pinProvider: () => '123456',
+        idleTimeoutMinutes: () => 30,
+      );
+      final backend = WebVaultBackend(
+        repo: controller.repo,
+        vault: controller.vault,
+        deviceName: 'DocRadar Demo PC',
+        schemaVersion: 5,
+        idleTimeoutMinutes: () => 30,
+        isVisible: controller.isViewAccessible,
+        isWorkspaceAccessible: controller.isWorkspaceAccessible,
+      );
+      final server = WebAccessServer(
+        webClientDir: webDir,
+        auth: auth,
+        backend: backend,
+        port: demoPort!,
+        version: '1.4.7',
+      );
+      await server.start();
+      stdout.writeln(
+        'DEMO_READY url=${server.localUrl} pin=123456 pass=$pass',
+      );
+      addTearDown(() async {
+        await server.stop();
+        await controller.lock();
+        await controller.db?.close();
+        controller.dispose();
+        try {
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      await Completer<void>().future;
+    },
+    skip: demoPort == null || demoPort <= 0,
+    timeout: const Timeout(Duration(minutes: 15)),
   );
 }

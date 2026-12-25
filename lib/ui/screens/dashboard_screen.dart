@@ -1,14 +1,20 @@
+import 'dart:io' show Platform;
+
 import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/app_controller.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
+import '../../core/app_version.dart';
 import '../../core/calendar/deadline_calendar.dart';
 import '../../core/calendar/financial_calendar.dart';
 import '../../core/calendar/traffic_light_evaluator.dart';
 import '../../core/database/app_database.dart';
+import '../../core/tunnel/tunnel_state.dart';
+import '../../core/utils/clipboard_guard.dart';
 import '../../core/utils/dr_date.dart';
 import '../../data/models.dart';
 import '../../services/update_service.dart';
@@ -26,22 +32,225 @@ class DashboardScreen extends StatelessWidget {
     }
   }
 
+  Future<void> _onUpdatePressed(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    if (controller.updateChecking) return;
+    if (controller.availableUpdate != null) {
+      await _installUpdate(context, controller);
+      return;
+    }
+    final res = await controller.checkForUpdates(
+      silent: false,
+      forceOnline: true,
+    );
+    if (!context.mounted) return;
+    if (res.hasUpdate && controller.availableUpdate != null) {
+      await _installUpdate(context, controller);
+    } else if (res.status == UpdateCheckStatus.upToDate) {
+      showSnack(
+        context,
+        'Установлена актуальная версия $appVersionName (сборка $appVersionCode).',
+      );
+    } else {
+      showSnack(context, res.message, error: true);
+    }
+  }
+
   Future<void> _installUpdate(
     BuildContext context,
     AppController controller,
   ) async {
     final cand = controller.availableUpdate;
     if (cand == null) return;
+    final isAndroid = !kIsWeb && Platform.isAndroid;
+    final message = isAndroid
+        ? 'Обновление ${cand.version} (сборка ${cand.buildNumber}) установится поверх текущей версии через системный установщик Android (APK). Все документы, хранилище, база данных, биометрия и настройки полностью сохранятся.'
+        : 'Обновление ${cand.version} (сборка ${cand.buildNumber}) установится поверх текущей версии без переустановки. Все документы, зашифрованное хранилище, база данных, ключи и настройки полностью сохранятся. Приложение закроет хранилище, обновит файлы и автоматически перезапустится.';
     final ok = await confirmAction(
       context,
       title: 'Установить обновление ${cand.version}?',
-      message:
-          'Проверенный пакет ${cand.spec.fileName} будет установлен. DocRadar закроет хранилище и перезапустится (Windows) либо откроет системный установщик APK (Android).',
+      message: message,
       confirmLabel: 'Установить',
     );
     if (!ok || !context.mounted) return;
     final res = await controller.installAvailableUpdate();
-    if (context.mounted) showSnack(context, res.message, error: !res.ok);
+    if (!context.mounted) return;
+    final snack = res.permissionRequired
+        ? '${res.message} После выдачи разрешения нажмите «Обновить» ещё раз.'
+        : res.message;
+    showSnack(context, snack, error: !res.ok);
+  }
+
+  Future<void> _onWebServerPressed(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    if (!controller.webAccessActive) {
+      final err = await controller.startWebAccess();
+      if (!context.mounted) return;
+      if (err != null) {
+        showSnack(context, err, error: true);
+      } else {
+        final url =
+            controller.webAccessPublicUrl ?? controller.webAccessLocalUrl ?? '';
+        final pin = controller.currentWebAccessPin;
+        showSnack(
+          context,
+          controller.tunnelState.status == TunnelStatus.online
+              ? 'Веб-сервер запущен: $url · PIN: $pin'
+              : 'Локальный сервер запущен ($url). Автоподдержание туннеля активно · PIN: $pin',
+        );
+      }
+      return;
+    }
+    await _showWebServerStatusDialog(context, controller);
+  }
+
+  Future<void> _showWebServerStatusDialog(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => ListenableBuilder(
+        listenable: controller,
+        builder: (ctx, _) {
+          final tunnel = controller.tunnelState;
+          final publicUrl = controller.webAccessPublicUrl;
+          final localUrl = controller.webAccessLocalUrl;
+          final link = publicUrl ?? localUrl ?? '';
+          final pin = controller.currentWebAccessPin;
+          final online = tunnel.status == TunnelStatus.online;
+          final theme = Theme.of(ctx);
+          return AlertDialog(
+            title: Row(
+              children: [
+                Icon(
+                  online ? Icons.cloud_done_rounded : Icons.sync_rounded,
+                  color: online
+                      ? DocRadarColors.trafficOk
+                      : DocRadarColors.trafficWarning,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(child: Text('Веб-сервер DocRadar')),
+              ],
+            ),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    online
+                        ? 'Публичный HTTPS-доступ активен'
+                        : 'Локальный сервер активен · автовосстановление туннеля…',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (publicUrl != null)
+                    SelectableText(
+                      'Публичный URL: $publicUrl',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontFamily: 'DocRadarMono',
+                      ),
+                    ),
+                  if (localUrl != null)
+                    SelectableText(
+                      'Локальный URL: $localUrl',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontFamily: 'DocRadarMono',
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  SelectableText(
+                    'PIN веб-сессии: $pin',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontFamily: 'DocRadarMono',
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.verified_user_outlined,
+                        size: 16,
+                        color: DocRadarColors.trafficOk,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Автоподдержание включено: сервер и туннель перезапускаются при сбое до ручной остановки.',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (controller.webAccessMessage != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      controller.webAccessMessage!,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Закрыть'),
+              ),
+              OutlinedButton.icon(
+                onPressed: link.isEmpty
+                    ? null
+                    : () async {
+                        await ClipboardGuard.copy(
+                          'DocRadar Web: $link\nPIN веб-сессии: $pin',
+                        );
+                        if (ctx.mounted) {
+                          showSnack(ctx, 'Ссылка и PIN скопированы.');
+                        }
+                      },
+                icon: const Icon(Icons.copy_rounded, size: 16),
+                label: const Text('Ссылка + PIN'),
+              ),
+              OutlinedButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  context.go('/web-access');
+                },
+                child: const Text('Настройки'),
+              ),
+              FilledButton.icon(
+                key: const Key('dashboard-web-server-stop'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: DocRadarColors.trafficOverdue,
+                ),
+                onPressed: () async {
+                  await controller.stopWebAccess();
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  if (context.mounted) {
+                    showSnack(context, 'Веб-сервер и туннель остановлены.');
+                  }
+                },
+                icon: const Icon(Icons.power_settings_new_rounded, size: 16),
+                label: const Text('Остановить сервер'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -130,26 +339,104 @@ class DashboardScreen extends StatelessWidget {
                         subtitle:
                             '${formatDateLongRu(today)} · ${controller.device.name}',
                         actions: [
-                          OutlinedButton.icon(
-                            onPressed: () => context.go('/releases'),
-                            icon:
-                                controller.availableUpdate != null ||
-                                    controller.releaseHasUpdate
-                                ? const Icon(
-                                    Icons.system_update_rounded,
-                                    size: 18,
+                          if (!kIsWeb &&
+                              (Platform.isWindows ||
+                                  Platform.isLinux ||
+                                  Platform.isMacOS))
+                            controller.webAccessBusy
+                                ? FilledButton.tonalIcon(
+                                    key: const Key(
+                                      'dashboard-web-server-button',
+                                    ),
+                                    onPressed: () => context.go('/web-access'),
+                                    icon: const SizedBox(
+                                      width: 15,
+                                      height: 15,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                    label: const Text('Запуск сервера…'),
                                   )
-                                : const Icon(
-                                    Icons.new_releases_outlined,
-                                    size: 18,
+                                : controller.webAccessActive
+                                ? FilledButton.tonalIcon(
+                                    key: const Key(
+                                      'dashboard-web-server-button',
+                                    ),
+                                    onPressed: () => _onWebServerPressed(
+                                      context,
+                                      controller,
+                                    ),
+                                    icon: Icon(
+                                      controller.tunnelState.status ==
+                                              TunnelStatus.online
+                                          ? Icons.cloud_done_rounded
+                                          : Icons.sync_rounded,
+                                      size: 18,
+                                      color:
+                                          controller.tunnelState.status ==
+                                              TunnelStatus.online
+                                          ? DocRadarColors.trafficOk
+                                          : DocRadarColors.trafficWarning,
+                                    ),
+                                    label: Text(
+                                      controller.tunnelState.status ==
+                                              TunnelStatus.online
+                                          ? 'Сервер активен'
+                                          : 'Переподключение…',
+                                    ),
+                                  )
+                                : OutlinedButton.icon(
+                                    key: const Key(
+                                      'dashboard-web-server-button',
+                                    ),
+                                    onPressed: () => _onWebServerPressed(
+                                      context,
+                                      controller,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.cloud_outlined,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Веб-сервер'),
                                   ),
-                            label: Text(
-                              controller.availableUpdate != null ||
-                                      controller.releaseHasUpdate
-                                  ? 'Обновления •'
-                                  : 'Обновления',
-                            ),
-                          ),
+                          if (!kIsWeb)
+                            controller.updateChecking
+                                ? FilledButton.tonalIcon(
+                                    key: const Key('dashboard-update-button'),
+                                    onPressed: null,
+                                    icon: const SizedBox(
+                                      width: 15,
+                                      height: 15,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                    label: const Text('Обновление…'),
+                                  )
+                                : controller.availableUpdate != null
+                                ? FilledButton.tonalIcon(
+                                    key: const Key('dashboard-update-button'),
+                                    onPressed: () =>
+                                        _onUpdatePressed(context, controller),
+                                    icon: const Icon(
+                                      Icons.system_update_rounded,
+                                      size: 18,
+                                    ),
+                                    label: Text(
+                                      'Обновить (${controller.availableUpdate!.version})',
+                                    ),
+                                  )
+                                : OutlinedButton.icon(
+                                    key: const Key('dashboard-update-button'),
+                                    onPressed: () =>
+                                        _onUpdatePressed(context, controller),
+                                    icon: const Icon(
+                                      Icons.system_update_alt_rounded,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Обновить'),
+                                  ),
                           OutlinedButton.icon(
                             onPressed: () => context.go('/scan'),
                             icon: const Icon(
@@ -337,6 +624,11 @@ class DashboardScreen extends StatelessWidget {
                                     onTap: () => context.go('/help'),
                                   ),
                                   _QuickAction(
+                                    icon: Icons.new_releases_outlined,
+                                    label: 'Релизы GitHub',
+                                    onTap: () => context.go('/releases'),
+                                  ),
+                                  _QuickAction(
                                     icon: Icons.lock_rounded,
                                     label: 'Panic Lock сейчас',
                                     onTap: controller.panicLock,
@@ -410,6 +702,13 @@ class DashboardScreen extends StatelessWidget {
                           ),
                         ],
                       ),
+                      if (controller.updateChecking ||
+                          controller.updateProgress != null) ...[
+                        const SizedBox(height: 12),
+                        _UpdateProgressBanner(
+                          progress: controller.updateProgress,
+                        ),
+                      ],
                       if (controller.availableUpdate != null) ...[
                         const SizedBox(height: 12),
                         _UpdateAvailableBanner(
@@ -705,6 +1004,67 @@ class _PinnedDocumentsCard extends StatelessWidget {
             ),
             if (i < shown.length - 1) const Divider(height: 1),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _UpdateProgressBanner extends StatelessWidget {
+  const _UpdateProgressBanner({this.progress});
+  final UpdateProgress? progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final p = progress;
+    final total = p?.totalBytes;
+    final received = p?.receivedBytes ?? 0;
+    final sizeText = total != null && total > 0
+        ? '${(received / (1024 * 1024)).toStringAsFixed(1)} / ${(total / (1024 * 1024)).toStringAsFixed(1)} МБ'
+        : null;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: theme.colorScheme.primary.withValues(alpha: 0.3),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  p?.message ?? 'Проверка обновлений…',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (sizeText != null)
+                Text(
+                  sizeText,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(value: p?.fraction),
+          ),
         ],
       ),
     );

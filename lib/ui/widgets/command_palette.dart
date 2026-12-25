@@ -101,6 +101,31 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
         () => host.go('/registry'),
       ),
       _PaletteCommand(
+        'Архив документов',
+        Icons.folder_special_outlined,
+        () => host.go('/archive'),
+      ),
+      _PaletteCommand(
+        'Автосортировка и правила',
+        Icons.rule_rounded,
+        () => host.go('/archive/routing'),
+      ),
+      _PaletteCommand(
+        'Веб-доступ (удалённый вход)',
+        Icons.public_rounded,
+        () => host.go('/web-access'),
+      ),
+      _PaletteCommand(
+        'Заполнить готовый комплект (папки и примеры)',
+        Icons.auto_fix_high_rounded,
+        () async {
+          final res = await controller.populateStarterWorkspace();
+          if (res != null && host.mounted) {
+            showSnack(host, res.summary);
+          }
+        },
+      ),
+      _PaletteCommand(
         'Входящие',
         Icons.inbox_outlined,
         () => host.go('/inbox'),

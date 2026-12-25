@@ -271,13 +271,16 @@ class PageHeader extends StatelessWidget {
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(child: titleBlock),
+            Expanded(flex: 2, child: titleBlock),
             const SizedBox(width: 16),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.end,
-              children: actions,
+            Flexible(
+              flex: 5,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                children: actions,
+              ),
             ),
           ],
         );

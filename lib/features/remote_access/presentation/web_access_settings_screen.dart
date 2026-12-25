@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -105,6 +107,29 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
     }
   }
 
+  Future<void> _openInBrowser(String url) async {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null ||
+        !(uri.scheme == 'https' ||
+            (uri.scheme == 'http' &&
+                (uri.host == '127.0.0.1' || uri.host == 'localhost')))) {
+      return;
+    }
+    try {
+      if (Platform.isWindows) {
+        await Process.start('cmd', ['/c', 'start', '', uri.toString()]);
+      } else if (Platform.isMacOS) {
+        await Process.start('open', [uri.toString()]);
+      } else if (Platform.isLinux) {
+        await Process.start('xdg-open', [uri.toString()]);
+      }
+    } catch (_) {
+      if (mounted) {
+        showSnack(context, 'Не удалось открыть браузер автоматически.', error: true);
+      }
+    }
+  }
+
   Future<void> _stop(AppController c) async {
     await c.stopWebAccess();
     if (mounted) showSnack(context, 'Веб-доступ остановлен, туннель закрыт.');
@@ -209,7 +234,9 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
                                   : tunnel.status == TunnelStatus.online
                                   ? '🟢 Веб-доступ активен: $publicUrl'
                                   : c.webAccessServerRunning
-                                  ? 'Локальный сервер запущен: $localUrl'
+                                  ? '🟠 Локальный сервер активен ($localUrl) · автовосстановление туннеля (попытка ${tunnel.restartCount + 1})…'
+                                  : c.webAccessKeepAlive
+                                  ? '🟠 Автовосстановление веб-сервера и туннеля…'
                                   : 'Веб-доступ выключен',
                               style: theme.textTheme.titleSmall?.copyWith(
                                 fontWeight: FontWeight.w800,
@@ -238,6 +265,33 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
                           style: theme.textTheme.bodySmall,
                         ),
                       ],
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Icon(
+                            c.isWebClientBuilt
+                                ? Icons.check_circle_outline_rounded
+                                : Icons.info_outline_rounded,
+                            size: 16,
+                            color: c.isWebClientBuilt
+                                ? DocRadarColors.trafficOk
+                                : DocRadarColors.trafficWarning,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              c.isWebClientBuilt
+                                  ? 'Веб-клиент (Flutter Web) собран и готов к работе без CDN.'
+                                  : 'Веб-клиент не найден: выполните flutter build web --release --no-web-resources-cdn.',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: c.isWebClientBuilt
+                                    ? DocRadarColors.trafficOk
+                                    : DocRadarColors.trafficWarning,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                       if (link.isNotEmpty) ...[
                         const SizedBox(height: 12),
                         Row(
@@ -288,6 +342,32 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
                                           size: 16,
                                         ),
                                         label: const Text('Копировать PIN'),
+                                      ),
+                                      OutlinedButton.icon(
+                                        onPressed: () async {
+                                          await ClipboardGuard.copy(
+                                            'DocRadar Web: $link\nPIN веб-сессии: $pin',
+                                          );
+                                          if (context.mounted) {
+                                            showSnack(
+                                              context,
+                                              'Ссылка и PIN скопированы.',
+                                            );
+                                          }
+                                        },
+                                        icon: const Icon(
+                                          Icons.share_rounded,
+                                          size: 16,
+                                        ),
+                                        label: const Text('Ссылка + PIN'),
+                                      ),
+                                      OutlinedButton.icon(
+                                        onPressed: () => _openInBrowser(link),
+                                        icon: const Icon(
+                                          Icons.open_in_browser_rounded,
+                                          size: 16,
+                                        ),
+                                        label: const Text('Открыть в браузере'),
                                       ),
                                       FilledButton.tonalIcon(
                                         onPressed: () => _stop(c),
@@ -439,7 +519,17 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 10),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: s.webAccessEnabled,
+                        onChanged: (v) =>
+                            c.updateSettings((x) => x.webAccessEnabled = v),
+                        title: const Text('Автозапуск веб-доступа при входе'),
+                        subtitle: const Text(
+                          'Автоматически поднимает локальный сервер и выбранный туннель сразу после разблокировки хранилища.',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
                       Row(
                         children: [
                           SizedBox(
@@ -455,26 +545,73 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: TextField(
-                              controller: _domain,
-                              decoration: const InputDecoration(
-                                labelText: 'Домен Named Tunnel (например, docs.example.ru)',
-                                isDense: true,
+                            child: Text(
+                              s.webAccessMode == 'named'
+                                  ? 'Режим постоянного домена Cloudflare Named Tunnel.'
+                                  : s.webAccessMode == 'tailscale'
+                                  ? 'Режим Tailscale Funnel (требуется установленный и авторизованный Tailscale).'
+                                  : 'Режим «1 клик»: без домена, токена, регистрации и настройки роутера.',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
                               ),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: _token,
-                        obscureText: true,
-                        enabled: _tokenLoaded,
-                        decoration: const InputDecoration(
-                          labelText: 'Cloudflare Tunnel Token (хранится в защищённом хранилище ОС)',
-                          prefixIcon: Icon(Icons.vpn_key_outlined, size: 19),
+                      if (s.webAccessMode == 'quick') ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.primaryContainer
+                                .withValues(alpha: 0.4),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: theme.colorScheme.primary
+                                  .withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: const Text(
+                            'Режим «1 клик» (Cloudflare Quick Tunnel): работает сразу без домена, токена, регистрации и настройки роутера. Публичная HTTPS-ссылка и 6-значный PIN создаются автоматически.',
+                            style: TextStyle(height: 1.35),
+                          ),
                         ),
-                      ),
+                      ] else if (s.webAccessMode == 'named') ...[
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _domain,
+                          decoration: const InputDecoration(
+                            labelText: 'Домен Named Tunnel (например, docs.example.ru)',
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _token,
+                          obscureText: true,
+                          enabled: _tokenLoaded,
+                          decoration: const InputDecoration(
+                            labelText: 'Cloudflare Tunnel Token (хранится в защищённом хранилище ОС)',
+                            prefixIcon: Icon(Icons.vpn_key_outlined, size: 19),
+                          ),
+                        ),
+                      ] else ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: theme.colorScheme.outlineVariant,
+                            ),
+                          ),
+                          child: const Text(
+                            'Tailscale Funnel опубликует локальный сервер на постоянном адресе *.ts.net. Убедитесь, что служба Tailscale установлена и вы вошли в свой tailnet.',
+                            style: TextStyle(height: 1.35),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       Wrap(
                         spacing: 8,
@@ -503,9 +640,7 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
                             // Kill Switch stays available while the tunnel is
                             // starting or reconnecting.
                             onPressed:
-                                c.webAccessBusy ||
-                                    c.webAccessServerRunning ||
-                                    tunnel.status != TunnelStatus.offline
+                                c.webAccessActive
                                 ? () => _stop(c)
                                 : null,
                             style: OutlinedButton.styleFrom(
@@ -521,7 +656,7 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'При первом запуске cloudflared.exe автоматически скачивается с GitHub Releases и проверяется по SHA-256. Watchdog перезапускает туннель с задержками 2с → 5с → 15с. Для режима Tailscale он должен быть установлен и авторизован в системе.',
+                        'При первом запуске cloudflared.exe автоматически скачивается с GitHub Releases и проверяется по SHA-256. Сервер и туннель работают постоянно до ручной остановки: супервизор проверяет локальный сервер каждые 15 с, а туннель — каждые 30 с, перезапуская их при сбое (2с → 5с → 15с → 30с). Для режима Tailscale он должен быть установлен и авторизован в системе.',
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                           height: 1.4,

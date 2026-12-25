@@ -5,14 +5,15 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
+import '../app/theme.dart';
 import '../core/app_version.dart';
 import '../core/webauth/web_crypto.dart';
+import '../features/remote_access/presentation/web_login_screen.dart';
 import 'web_api_client.dart';
 import 'web_dom.dart';
 
-const _bg = Color(0xFF0B1518);
-const _panel = Color(0xFF122226);
 const _accent = Color(0xFF14B8A6);
 const _red = Color(0xFFDC2626);
 const _amber = Color(0xFFD97706);
@@ -23,30 +24,48 @@ const _blue = Color(0xFF2563EB);
 /// RAM only — there is no localStorage/IndexedDB usage, no cookies and no
 /// plaintext download cache. Closing the tab or idle timeout wipes keys and
 /// revokes the session.
-class DocRadarWebApp extends StatelessWidget {
+class DocRadarWebApp extends StatefulWidget {
   const DocRadarWebApp({super.key});
+
+  @override
+  State<DocRadarWebApp> createState() => _DocRadarWebAppState();
+}
+
+class _DocRadarWebAppState extends State<DocRadarWebApp> {
+  bool _isDark = true;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'DocRadar Web',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: _bg,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: _accent,
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
+      theme: DocRadarTheme.light(),
+      darkTheme: DocRadarTheme.dark(),
+      themeMode: _isDark ? ThemeMode.dark : ThemeMode.light,
+      locale: const Locale('ru'),
+      supportedLocales: const [Locale('ru')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      home: WebClientHome(
+        isDark: _isDark,
+        onToggleTheme: () => setState(() => _isDark = !_isDark),
       ),
-      home: const WebClientHome(),
     );
   }
 }
 
 class WebClientHome extends StatefulWidget {
-  const WebClientHome({super.key});
+  const WebClientHome({
+    super.key,
+    this.isDark = true,
+    this.onToggleTheme,
+  });
+
+  final bool isDark;
+  final VoidCallback? onToggleTheme;
 
   @override
   State<WebClientHome> createState() => _WebClientHomeState();
@@ -66,12 +85,20 @@ class _WebClientHomeState extends State<WebClientHome> {
   WebVaultMeta? _meta;
   List<Map<String, dynamic>> _documents = const [];
   List<Map<String, dynamic>> _folders = const [];
+  List<Map<String, dynamic>> _smartFolders = const [];
   Map<String, dynamic> _stats = const {};
+  Map<String, dynamic> _upcomingCosts = const {};
   List<Map<String, dynamic>> _searchResults = const [];
   String _query = '';
   bool _searching = false;
+  bool _showDashboard = true;
   String? _selectedFolderId;
+  String? _selectedSmartFolderId;
+  String? _statusFilter;
   bool _inboxOnly = false;
+  final Set<String> _selectedDocIds = {};
+  WebServerHealthStatus _serverHealth = WebServerHealthStatus.checking;
+  String _serverVersion = '';
   int _idleMinutes = 10;
   int _idleMinutesChoice = 10;
   bool _idleChoiceTouched = false;
@@ -122,6 +149,27 @@ class _WebClientHomeState extends State<WebClientHome> {
         unawaited(_lock(message: 'Сессия заблокирована по неактивности.'));
       }
     });
+    unawaited(_checkServerHealth());
+  }
+
+  Future<void> _checkServerHealth() async {
+    if (mounted) setState(() => _serverHealth = WebServerHealthStatus.checking);
+    try {
+      final h = await _api.health();
+      if (!mounted) return;
+      final status = (h['status'] ?? '').toString();
+      final ready = h['vault_ready'] == true || status == 'ok';
+      setState(() {
+        _serverVersion = (h['version'] ?? '').toString();
+        _serverHealth = ready
+            ? WebServerHealthStatus.online
+            : WebServerHealthStatus.locked;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _serverHealth = WebServerHealthStatus.offline);
+      }
+    }
   }
 
   @override
@@ -187,12 +235,18 @@ class _WebClientHomeState extends State<WebClientHome> {
         _meta = null;
         _documents = const [];
         _folders = const [];
+        _smartFolders = const [];
         _stats = const {};
+        _upcomingCosts = const {};
         _searchResults = const [];
         _query = '';
         _detail = null;
         _detailLoading = false;
+        _showDashboard = true;
         _selectedFolderId = null;
+        _selectedSmartFolderId = null;
+        _statusFilter = null;
+        _selectedDocIds.clear();
         _inboxOnly = false;
         _idleMinutes = 10;
         _idleMinutesChoice = 10;
@@ -342,6 +396,12 @@ class _WebClientHomeState extends State<WebClientHome> {
           for (final raw in (map['folders'] as List? ?? const []))
             (raw as Map).cast<String, dynamic>(),
         ];
+        _smartFolders = [
+          for (final raw in (map['smart_folders'] as List? ?? const []))
+            (raw as Map).cast<String, dynamic>(),
+        ];
+        _upcomingCosts = ((map['upcoming_costs'] as Map?) ?? const {})
+            .cast<String, dynamic>();
         _stats = ((map['stats'] as Map?) ?? const {}).cast<String, dynamic>();
         _error = null;
       });
@@ -420,6 +480,22 @@ class _WebClientHomeState extends State<WebClientHome> {
   List<Map<String, dynamic>> get _visibleDocuments {
     final source = _query.isNotEmpty ? _searchResults : _documents;
     if (_query.isNotEmpty) return source;
+    if (_statusFilter != null) {
+      return source
+          .where((d) => (d['status'] ?? '').toString() == _statusFilter)
+          .toList();
+    }
+    if (_selectedSmartFolderId != null) {
+      final sf = _smartFolders
+          .where((s) => (s['id'] ?? '').toString() == _selectedSmartFolderId)
+          .firstOrNull;
+      final allowed = {
+        for (final id in (sf?['doc_ids'] as List? ?? const [])) id.toString(),
+      };
+      return source
+          .where((d) => allowed.contains((d['id'] ?? '').toString()))
+          .toList();
+    }
     if (_inboxOnly) {
       return source.where((d) => d['is_inbox'] == true).toList();
     }
@@ -681,12 +757,44 @@ class _WebClientHomeState extends State<WebClientHome> {
     _ => Colors.blueGrey,
   };
 
+  String _formatCosts(dynamic rawMap) {
+    if (rawMap is! Map || rawMap.isEmpty) return '0 ₽';
+    final parts = <String>[];
+    rawMap.forEach((k, v) {
+      if (v is! num || v <= 0) return;
+      final code = k.toString().toUpperCase();
+      final sym = switch (code) {
+        'RUB' => '₽',
+        'USD' => r'$',
+        'EUR' => '€',
+        'KZT' => '₸',
+        'CNY' => '¥',
+        _ => code,
+      };
+      final n = v.round().toString().replaceAllMapped(
+        RegExp(r'\B(?=(\d{3})+(?!\d))'),
+        (_) => ' ',
+      );
+      parts.add('$n $sym');
+    });
+    return parts.isEmpty ? '0 ₽' : parts.join(' · ');
+  }
+
   @override
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
           if (_unlocked) _searchFocus.requestFocus();
+        },
+        const SingleActivator(
+          LogicalKeyboardKey.keyL,
+          control: true,
+          shift: true,
+        ): () {
+          if (_unlocked) {
+            unawaited(_lock(message: 'Экстренная блокировка выполнена.'));
+          }
         },
       },
       child: Focus(
@@ -712,7 +820,7 @@ class _WebClientHomeState extends State<WebClientHome> {
                       child: Container(
                         padding: const EdgeInsets.all(24),
                         decoration: BoxDecoration(
-                          color: _panel,
+                          color: Theme.of(context).colorScheme.surfaceContainerHigh,
                           border: Border.all(color: _accent, width: 2),
                           borderRadius: BorderRadius.circular(16),
                         ),
@@ -735,174 +843,98 @@ class _WebClientHomeState extends State<WebClientHome> {
   }
 
   Widget _buildLogin() {
-    return Scaffold(
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: Container(
-              padding: const EdgeInsets.all(26),
-              decoration: BoxDecoration(
-                color: _panel,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: Colors.white12),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Row(
-                    children: [
-                      Icon(Icons.radar_rounded, color: _accent, size: 34),
-                      SizedBox(width: 10),
-                      Text(
-                        'DocRadar Web',
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Zero-Knowledge доступ к домашнему хранилищу. Мастер-пароль и ключ DEK расшифровываются только в оперативной памяти браузера и не передаются на сервер.',
-                    style: TextStyle(color: Colors.white70, height: 1.4),
-                  ),
-                  const SizedBox(height: 20),
-                  TextField(
-                    controller: _pin,
-                    keyboardType: TextInputType.number,
-                    enabled: !_busy,
-                    decoration: const InputDecoration(
-                      labelText: 'PIN-код веб-сессии (с компьютера)',
-                      prefixIcon: Icon(Icons.pin_rounded),
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _password,
-                    obscureText: true,
-                    enabled: !_busy,
-                    onSubmitted: (_) => _login(),
-                    decoration: const InputDecoration(
-                      labelText: 'Мастер-пароль хранилища',
-                      prefixIcon: Icon(Icons.password_rounded),
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<int>(
-                    initialValue: _idleMinutesChoice,
-                    decoration: const InputDecoration(
-                      labelText: 'Автоблокировка вкладки',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: [
-                      for (final v in _allowedIdleChoices)
-                        DropdownMenuItem(
-                          value: v,
-                          child: Text(switch (v) {
-                            3 => '3 минуты',
-                            5 => '5 минут',
-                            10 => '10 минут',
-                            30 => '30 минут',
-                            _ => '$v мин.',
-                          }),
-                        ),
-                    ],
-                    onChanged: _busy
-                        ? null
-                        : (v) {
-                            if (v != null) {
-                              setState(() {
-                                _idleMinutesChoice = v;
-                                _idleChoiceTouched = true;
-                              });
-                            }
-                          },
-                  ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      _error!,
-                      style: const TextStyle(color: Color(0xFFFCA5A5)),
-                    ),
-                  ],
-                  if (_info != null) ...[
-                    const SizedBox(height: 12),
-                    Text(_info!, style: const TextStyle(color: _accent)),
-                  ],
-                  const SizedBox(height: 18),
-                  FilledButton.icon(
-                    onPressed: _busy ? null : _login,
-                    icon: _busy
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.lock_open_rounded),
-                    label: Text(_busy ? 'Расшифровка…' : 'Войти в хранилище'),
-                  ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Данные не кэшируются на диске рабочего ПК. При закрытии вкладки сессия отзывается, ключи зануляются.',
-                    style: TextStyle(fontSize: 12, color: Colors.white54),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+    return WebLoginScreen(
+      pinController: _pin,
+      passwordController: _password,
+      idleMinutesChoice: _idleMinutesChoice,
+      allowedIdleChoices: _allowedIdleChoices,
+      onIdleChanged: (v) {
+        setState(() {
+          _idleMinutesChoice = v;
+          _idleChoiceTouched = true;
+        });
+      },
+      busy: _busy,
+      error: _error,
+      info: _info,
+      serverHealth: _serverHealth,
+      serverVersion: _serverVersion,
+      onRefreshHealth: _checkServerHealth,
+      onSubmit: _login,
+      isDark: widget.isDark,
+      onToggleTheme: widget.onToggleTheme,
     );
   }
 
   Widget _buildWorkspace() {
+    final scheme = Theme.of(context).colorScheme;
+    final width = MediaQuery.sizeOf(context).width;
+    final narrow = width < 960;
+    final sidebar = _buildFolders(
+      onNavigate: narrow ? () => Navigator.of(context).maybePop() : null,
+    );
     return Scaffold(
+      drawer: narrow ? Drawer(child: SafeArea(child: sidebar)) : null,
       appBar: AppBar(
-        backgroundColor: _panel,
         title: Row(
           children: [
-            const Icon(Icons.radar_rounded, color: _accent, size: 22),
+            Icon(Icons.radar_rounded, color: scheme.primary, size: 22),
             const SizedBox(width: 8),
             const Text('DocRadar Web'),
-            const SizedBox(width: 16),
-            if ((_meta?.deviceName ?? '').isNotEmpty)
+            if (!narrow && (_meta?.deviceName ?? '').isNotEmpty) ...[
+              const SizedBox(width: 12),
               Text(
                 _meta!.deviceName,
-                style: const TextStyle(fontSize: 12, color: Colors.white60),
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
               ),
+            ],
           ],
         ),
         actions: [
-          OutlinedButton.icon(
-            onPressed: _busy || _visibleDocuments.isEmpty
-                ? null
-                : () => _showExportDialog(
-                    _visibleDocuments
-                        .map((d) => (d['id'] ?? '').toString())
-                        .where((e) => e.isNotEmpty)
-                        .toList(),
-                  ),
-            icon: const Icon(Icons.archive_outlined, size: 17),
-            label: const Text('Экспорт пакета'),
+          if (widget.onToggleTheme != null)
+            IconButton(
+              tooltip: widget.isDark ? 'Светлая тема' : 'Тёмная тема',
+              onPressed: widget.onToggleTheme,
+              icon: Icon(
+                widget.isDark
+                    ? Icons.light_mode_outlined
+                    : Icons.dark_mode_outlined,
+                size: 19,
+              ),
+            ),
+          if (!narrow) ...[
+            OutlinedButton.icon(
+              onPressed: _busy || _visibleDocuments.isEmpty
+                  ? null
+                  : () => _showExportDialog(
+                      _visibleDocuments
+                          .map((d) => (d['id'] ?? '').toString())
+                          .where((e) => e.isNotEmpty)
+                          .toList(),
+                    ),
+              icon: const Icon(Icons.archive_outlined, size: 17),
+              label: const Text('Экспорт пакета'),
+            ),
+            const SizedBox(width: 6),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _pickAndUpload,
+              icon: const Icon(Icons.upload_file_rounded, size: 17),
+              label: const Text('Загрузить'),
+            ),
+            const SizedBox(width: 6),
+          ] else
+            IconButton(
+              tooltip: 'Загрузить файл',
+              onPressed: _busy ? null : _pickAndUpload,
+              icon: const Icon(Icons.upload_file_rounded, size: 20),
+            ),
+          IconButton(
+            tooltip: 'Экстренная блокировка (Ctrl+Shift+L)',
+            onPressed: () =>
+                _lock(message: 'Экстренная блокировка выполнена.'),
+            icon: const Icon(Icons.lock_rounded, color: _red, size: 20),
           ),
-          const SizedBox(width: 8),
-          OutlinedButton.icon(
-            onPressed: _busy ? null : _pickAndUpload,
-            icon: const Icon(Icons.upload_file_rounded, size: 17),
-            label: const Text('Загрузить'),
-          ),
-          const SizedBox(width: 8),
-          TextButton.icon(
-            onPressed: () => _lock(),
-            icon: const Icon(Icons.lock_rounded, size: 17),
-            label: const Text('Заблокировать'),
-          ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
         ],
       ),
       body: Column(
@@ -922,25 +954,33 @@ class _WebClientHomeState extends State<WebClientHome> {
               child: Text(_info!, style: const TextStyle(color: Colors.white)),
             ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
             child: Row(
               children: [
                 Expanded(
                   child: TextField(
                     controller: _search,
                     focusNode: _searchFocus,
-                    onSubmitted: (_) => _runSearch(),
+                    onSubmitted: (_) {
+                      setState(() => _showDashboard = false);
+                      _runSearch();
+                    },
                     onChanged: (_) {
                       if (_search.text.trim().isEmpty && _query.isNotEmpty) {
                         _runSearch();
                       }
                     },
                     decoration: InputDecoration(
-                      hintText: 'Глобальный поиск: реквизиты, теги, папки, OCR-текст (Ctrl+K)',
+                      hintText: narrow
+                          ? 'Поиск по реквизитам и OCR…'
+                          : 'Глобальный поиск: реквизиты, теги, папки, OCR-текст (Ctrl+K)',
                       prefixIcon: const Icon(Icons.search_rounded),
                       suffixIcon: IconButton(
                         tooltip: 'Найти',
-                        onPressed: _runSearch,
+                        onPressed: () {
+                          setState(() => _showDashboard = false);
+                          _runSearch();
+                        },
                         icon: _searching
                             ? const SizedBox(
                                 width: 16,
@@ -951,40 +991,447 @@ class _WebClientHomeState extends State<WebClientHome> {
                               )
                             : const Icon(Icons.arrow_forward_rounded),
                       ),
-                      border: const OutlineInputBorder(),
                       isDense: true,
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
-                FilledButton.tonalIcon(
+                const SizedBox(width: 8),
+                IconButton.filledTonal(
+                  tooltip: 'Обновить данные',
                   onPressed: _busy ? null : _loadBootstrap,
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text('Обновить'),
+                  icon: const Icon(Icons.refresh_rounded, size: 19),
                 ),
               ],
             ),
           ),
           Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(width: 250, child: _buildFolders()),
-                const VerticalDivider(width: 1),
-                Expanded(child: _buildDocumentList()),
-                if (_detail != null || _detailLoading) ...[
-                  const VerticalDivider(width: 1),
-                  SizedBox(width: 430, child: _buildDetail()),
-                ],
+            child: narrow
+                ? ((_detail != null || _detailLoading)
+                      ? _buildDetail()
+                      : (_showDashboard && _query.isEmpty
+                            ? _buildDashboard()
+                            : _buildDocumentList()))
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(width: 260, child: sidebar),
+                      const VerticalDivider(width: 1),
+                      Expanded(
+                        child: _showDashboard && _query.isEmpty
+                            ? _buildDashboard()
+                            : _buildDocumentList(),
+                      ),
+                      if (_detail != null || _detailLoading) ...[
+                        const VerticalDivider(width: 1),
+                        SizedBox(width: 430, child: _buildDetail()),
+                      ],
+                    ],
+                  ),
+          ),
+          if (_selectedDocIds.isNotEmpty) _buildBundleTray(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDashboard() {
+    final scheme = Theme.of(context).colorScheme;
+    final overdue = (_stats['overdue'] as num?)?.toInt() ?? 0;
+    final critical = (_stats['critical'] as num?)?.toInt() ?? 0;
+    final warning = (_stats['warning'] as num?)?.toInt() ?? 0;
+    final inProgress = (_stats['in_progress'] as num?)?.toInt() ?? 0;
+    final ok = (_stats['ok'] as num?)?.toInt() ?? 0;
+    final inbox = (_stats['inbox'] as num?)?.toInt() ?? 0;
+    final total = (_stats['total'] as num?)?.toInt() ?? _documents.length;
+
+    final urgent = _documents
+        .where((d) => const {'overdue', 'critical', 'warning'}.contains(d['status']))
+        .take(8)
+        .toList();
+
+    void openFilter(String? status, {bool inboxOnly = false}) {
+      setState(() {
+        _showDashboard = false;
+        _statusFilter = status;
+        _inboxOnly = inboxOnly;
+        _selectedFolderId = null;
+        _selectedSmartFolderId = null;
+        _query = '';
+        _search.clear();
+        _searchResults = const [];
+      });
+    }
+
+    Widget metricCard(String label, int value, Color color, IconData icon, VoidCallback onTap) {
+      return InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerLowest,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: color.withValues(alpha: 0.4)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: color, size: 19),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '$value',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: color,
+                      ),
+                    ),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget costChip(String label, dynamic data) {
+      return Expanded(
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _formatCosts(data),
+                  maxLines: 1,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final barSum = (overdue + critical + warning + inProgress + ok).clamp(1, 1 << 30);
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                scheme.primary.withValues(alpha: 0.22),
+                scheme.surfaceContainerLowest,
               ],
             ),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: scheme.primary.withValues(alpha: 0.35)),
+          ),
+          child: Wrap(
+            spacing: 16,
+            runSpacing: 12,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Обзор хранилища',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'Всего документов: $total · во входящих: $inbox · в норме: $ok',
+                    style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _pickAndUpload,
+                    icon: const Icon(Icons.upload_file_rounded, size: 16),
+                    label: const Text('Загрузить файл'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => openFilter(null, inboxOnly: true),
+                    icon: const Icon(Icons.inbox_rounded, size: 16),
+                    label: Text('Входящие ($inbox)'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _showReleases,
+                    icon: const Icon(Icons.new_releases_outlined, size: 16),
+                    label: const Text('Релизы'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        LayoutBuilder(
+          builder: (context, c) {
+            final cols = c.maxWidth >= 760 ? 4 : 2;
+            const spacing = 10.0;
+            final cardW = (c.maxWidth - spacing * (cols - 1)) / cols;
+            return Wrap(
+              spacing: spacing,
+              runSpacing: spacing,
+              children: [
+                SizedBox(
+                  width: cardW,
+                  child: metricCard(
+                    'Просрочено',
+                    overdue,
+                    _red,
+                    Icons.error_rounded,
+                    () => openFilter('overdue'),
+                  ),
+                ),
+                SizedBox(
+                  width: cardW,
+                  child: metricCard(
+                    'Критично',
+                    critical,
+                    _amber,
+                    Icons.local_fire_department_rounded,
+                    () => openFilter('critical'),
+                  ),
+                ),
+                SizedBox(
+                  width: cardW,
+                  child: metricCard(
+                    'Внимание',
+                    warning,
+                    const Color(0xFFEAB308),
+                    Icons.warning_amber_rounded,
+                    () => openFilter('warning'),
+                  ),
+                ),
+                SizedBox(
+                  width: cardW,
+                  child: metricCard(
+                    'В работе',
+                    inProgress,
+                    _blue,
+                    Icons.hourglass_top_rounded,
+                    () => openFilter('inProgress'),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 12),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: SizedBox(
+            height: 10,
+            child: Row(
+              children: [
+                if (overdue > 0)
+                  Expanded(
+                    flex: (overdue * 100 ~/ barSum).clamp(1, 100),
+                    child: Container(color: _red),
+                  ),
+                if (critical > 0)
+                  Expanded(
+                    flex: (critical * 100 ~/ barSum).clamp(1, 100),
+                    child: Container(color: _amber),
+                  ),
+                if (warning > 0)
+                  Expanded(
+                    flex: (warning * 100 ~/ barSum).clamp(1, 100),
+                    child: Container(color: const Color(0xFFEAB308)),
+                  ),
+                if (inProgress > 0)
+                  Expanded(
+                    flex: (inProgress * 100 ~/ barSum).clamp(1, 100),
+                    child: Container(color: _blue),
+                  ),
+                Expanded(
+                  flex: (ok * 100 ~/ barSum).clamp(1, 100),
+                  child: Container(color: _green),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Text(
+          'Предстоящие расходы',
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            costChip('30 дней', _upcomingCosts['days_30']),
+            const SizedBox(width: 8),
+            costChip('90 дней', _upcomingCosts['days_90']),
+            const SizedBox(width: 8),
+            costChip('12 месяцев', _upcomingCosts['days_365']),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Горящие сроки',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              ),
+            ),
+            TextButton(
+              onPressed: () => openFilter(null),
+              child: const Text('Все документы'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (urgent.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Text('Срочных документов сейчас нет — всё под контролем.'),
+          )
+        else
+          for (final d in urgent)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: ListTile(
+                tileColor: scheme.surfaceContainerLowest,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  side: BorderSide(
+                    color: scheme.outlineVariant.withValues(alpha: 0.65),
+                  ),
+                ),
+                leading: Container(
+                  width: 8,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: _statusColor((d['status'] ?? '').toString()),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                title: Text(
+                  (d['title'] ?? '').toString(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  [
+                    (d['doc_type_title'] ?? '').toString(),
+                    if ((d['doc_number'] ?? '').toString().isNotEmpty)
+                      '№ ${d['doc_number']}',
+                    'срок ${_docDate(d['due_date'])}',
+                  ].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => _openDocument((d['id'] ?? '').toString()),
+              ),
+            ),
+      ],
+    );
+  }
+
+  Widget _buildBundleTray() {
+    final scheme = Theme.of(context).colorScheme;
+    final ids = _selectedDocIds.toList();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        border: Border(
+          top: BorderSide(color: scheme.primary.withValues(alpha: 0.45)),
+        ),
+      ),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            'Выбрано для пакета: ${ids.length}',
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => _export(ids, 'pdf'),
+                icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                label: const Text('Единый PDF'),
+              ),
+              FilledButton.icon(
+                onPressed: _busy ? null : () => _export(ids, 'zip'),
+                icon: const Icon(Icons.archive_outlined, size: 16),
+                label: const Text('ZIP-архив'),
+              ),
+              TextButton(
+                onPressed: () => setState(() => _selectedDocIds.clear()),
+                child: const Text('Снять'),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
 
-  Widget _buildFolders() {
+  Widget _buildFolders({VoidCallback? onNavigate}) {
+    final scheme = Theme.of(context).colorScheme;
     final roots = _folders
         .where((f) => (f['parent_id'] ?? '').toString().isEmpty)
         .toList();
@@ -993,16 +1440,26 @@ class _WebClientHomeState extends State<WebClientHome> {
       required IconData icon,
       required bool selected,
       required VoidCallback onTap,
+      String? trailing,
       int depth = 0,
     }) => Padding(
-      padding: EdgeInsets.only(left: depth * 14.0, top: 2, bottom: 2),
+      padding: EdgeInsets.only(left: depth * 12.0, top: 2, bottom: 2),
       child: ListTile(
         dense: true,
         selected: selected,
-        selectedTileColor: _accent.withValues(alpha: 0.16),
+        selectedTileColor: scheme.primary.withValues(alpha: 0.14),
         leading: Icon(icon, size: 18),
         title: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-        onTap: onTap,
+        trailing: trailing == null
+            ? null
+            : Text(
+                trailing,
+                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+              ),
+        onTap: () {
+          onTap();
+          onNavigate?.call();
+        },
       ),
     );
     List<Widget> buildTree(Map<String, dynamic> folder, int depth) {
@@ -1014,11 +1471,18 @@ class _WebClientHomeState extends State<WebClientHome> {
         tile(
           label: (folder['name'] ?? '').toString(),
           icon: Icons.folder_outlined,
-          selected: _selectedFolderId == id && !_inboxOnly,
+          selected:
+              !_showDashboard &&
+              _selectedFolderId == id &&
+              _selectedSmartFolderId == null &&
+              !_inboxOnly,
           depth: depth,
           onTap: () {
             setState(() {
+              _showDashboard = false;
               _selectedFolderId = id;
+              _selectedSmartFolderId = null;
+              _statusFilter = null;
               _inboxOnly = false;
               _query = '';
               _search.clear();
@@ -1034,11 +1498,36 @@ class _WebClientHomeState extends State<WebClientHome> {
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
       children: [
         tile(
+          label: 'Обзор',
+          icon: Icons.space_dashboard_outlined,
+          selected: _showDashboard && _query.isEmpty,
+          onTap: () => setState(() {
+            _showDashboard = true;
+            _selectedFolderId = null;
+            _selectedSmartFolderId = null;
+            _statusFilter = null;
+            _inboxOnly = false;
+            _query = '';
+            _search.clear();
+            _searchResults = const [];
+          }),
+        ),
+        tile(
           label: 'Все документы',
           icon: Icons.all_inbox_rounded,
-          selected: _selectedFolderId == null && !_inboxOnly && _query.isEmpty,
+          selected:
+              !_showDashboard &&
+              _selectedFolderId == null &&
+              _selectedSmartFolderId == null &&
+              _statusFilter == null &&
+              !_inboxOnly &&
+              _query.isEmpty,
+          trailing: '${_stats['total'] ?? _documents.length}',
           onTap: () => setState(() {
+            _showDashboard = false;
             _selectedFolderId = null;
+            _selectedSmartFolderId = null;
+            _statusFilter = null;
             _inboxOnly = false;
             _query = '';
             _search.clear();
@@ -1048,24 +1537,61 @@ class _WebClientHomeState extends State<WebClientHome> {
         tile(
           label: 'Inbox',
           icon: Icons.inbox_rounded,
-          selected: _inboxOnly,
+          selected: !_showDashboard && _inboxOnly,
+          trailing: '${_stats['inbox'] ?? 0}',
           onTap: () => setState(() {
+            _showDashboard = false;
             _inboxOnly = true;
             _selectedFolderId = null;
+            _selectedSmartFolderId = null;
+            _statusFilter = null;
             _query = '';
             _search.clear();
             _searchResults = const [];
           }),
         ),
+        if (_smartFolders.isNotEmpty) ...[
+          const Divider(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+            child: Text(
+              'УМНЫЕ ПАПКИ',
+              style: TextStyle(
+                fontSize: 11,
+                letterSpacing: 1.2,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          for (final sf in _smartFolders)
+            tile(
+              label: (sf['name'] ?? '').toString(),
+              icon: Icons.auto_awesome_outlined,
+              selected:
+                  !_showDashboard &&
+                  _selectedSmartFolderId == (sf['id'] ?? '').toString(),
+              trailing: '${sf['count'] ?? 0}',
+              onTap: () => setState(() {
+                _showDashboard = false;
+                _selectedSmartFolderId = (sf['id'] ?? '').toString();
+                _selectedFolderId = null;
+                _statusFilter = null;
+                _inboxOnly = false;
+                _query = '';
+                _search.clear();
+                _searchResults = const [];
+              }),
+            ),
+        ],
         const Divider(),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(12, 6, 12, 4),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
           child: Text(
             'АРХИВ',
             style: TextStyle(
               fontSize: 11,
               letterSpacing: 1.2,
-              color: Colors.white54,
+              color: scheme.onSurfaceVariant,
             ),
           ),
         ),
@@ -1081,7 +1607,7 @@ class _WebClientHomeState extends State<WebClientHome> {
           padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
           child: Text(
             'Версия $appVersionName ($appVersionCode)',
-            style: const TextStyle(fontSize: 11, color: Colors.white38),
+            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
           ),
         ),
       ],
@@ -1105,27 +1631,30 @@ class _WebClientHomeState extends State<WebClientHome> {
 
   Widget _buildDocumentList() {
     final docs = _visibleDocuments;
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 8, 14, 6),
-          child: Row(
-            children: [
-              _statChip('Всего', '${_stats['total'] ?? docs.length}', _blue),
-              const SizedBox(width: 8),
-              _statChip('Просрочено', '${_stats['overdue'] ?? 0}', _red),
-              const SizedBox(width: 8),
-              _statChip('Срочно', '${_stats['critical'] ?? 0}', _amber),
-              const SizedBox(width: 8),
-              _statChip('Скоро срок', '${_stats['warning'] ?? 0}', _green),
-              const SizedBox(width: 12),
-              Text(
-                _query.isNotEmpty
-                    ? 'Поиск: «$_query» · найдено ${docs.length}'
-                    : 'Документов: ${docs.length}',
-                style: const TextStyle(fontSize: 12, color: Colors.white60),
-              ),
-            ],
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _statChip('Всего', '${_stats['total'] ?? docs.length}', _blue),
+                _statChip('Просрочено', '${_stats['overdue'] ?? 0}', _red),
+                _statChip('Срочно', '${_stats['critical'] ?? 0}', _amber),
+                _statChip('Скоро срок', '${_stats['warning'] ?? 0}', _green),
+                Text(
+                  _query.isNotEmpty
+                      ? 'Поиск: «$_query» · найдено ${docs.length}'
+                      : 'Документов: ${docs.length}',
+                  style: TextStyle(fontSize: 12, color: muted),
+                ),
+              ],
+            ),
           ),
         ),
         Expanded(
@@ -1135,7 +1664,7 @@ class _WebClientHomeState extends State<WebClientHome> {
                     _query.isNotEmpty
                         ? 'Ничего не найдено.'
                         : 'Нет документов для отображения.',
-                    style: const TextStyle(color: Colors.white60),
+                    style: TextStyle(color: muted),
                   ),
                 )
               : ListView.separated(
@@ -1144,20 +1673,44 @@ class _WebClientHomeState extends State<WebClientHome> {
                   separatorBuilder: (_, __) => const SizedBox(height: 6),
                   itemBuilder: (_, i) {
                     final d = docs[i];
+                    final docId = (d['id'] ?? '').toString();
                     final status = (d['status'] ?? '').toString();
+                    final selected = _selectedDocIds.contains(docId);
                     return ListTile(
-                      tileColor: _panel,
+                      tileColor: Theme.of(context).colorScheme.surfaceContainerLowest,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
-                        side: const BorderSide(color: Colors.white10),
-                      ),
-                      leading: Container(
-                        width: 8,
-                        height: 38,
-                        decoration: BoxDecoration(
-                          color: _statusColor(status),
-                          borderRadius: BorderRadius.circular(4),
+                        side: BorderSide(
+                          color: selected
+                              ? Theme.of(context).colorScheme.primary
+                              : Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.6),
                         ),
+                      ),
+                      leading: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Checkbox(
+                            value: selected,
+                            visualDensity: VisualDensity.compact,
+                            onChanged: (v) {
+                              setState(() {
+                                if (v == true) {
+                                  _selectedDocIds.add(docId);
+                                } else {
+                                  _selectedDocIds.remove(docId);
+                                }
+                              });
+                            },
+                          ),
+                          Container(
+                            width: 6,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: _statusColor(status),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                          ),
+                        ],
                       ),
                       title: Row(
                         children: [
@@ -1196,7 +1749,7 @@ class _WebClientHomeState extends State<WebClientHome> {
                           if ((d['doc_number'] ?? '').toString().isNotEmpty)
                             '№ ${d['doc_number']}',
                           if ((d['folder_name'] ?? '').toString().isNotEmpty)
-                            '📁 ${d['folder_name']}',
+                            'Папка: ${d['folder_name']}',
                           'срок ${_docDate(d['due_date'])}',
                           if (d['due_date'] != null &&
                               d['days_left'] is num &&
@@ -1254,6 +1807,7 @@ class _WebClientHomeState extends State<WebClientHome> {
         (raw as Map).cast<String, dynamic>(),
     ];
     final status = (d['status'] ?? '').toString();
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
@@ -1301,7 +1855,7 @@ class _WebClientHomeState extends State<WebClientHome> {
           const SizedBox(height: 10),
           Text(
             'Теги: ${(d['tags'] as List).join(', ')}',
-            style: const TextStyle(fontSize: 12, color: Colors.white70),
+            style: TextStyle(fontSize: 12, color: muted),
           ),
         ],
         if ((d['notes'] ?? '').toString().isNotEmpty) ...[
@@ -1313,18 +1867,25 @@ class _WebClientHomeState extends State<WebClientHome> {
           const SizedBox(height: 4),
           Text(
             (d['notes'] ?? '').toString(),
-            style: const TextStyle(color: Colors.white70, height: 1.4),
+            style: TextStyle(color: muted, height: 1.4),
           ),
         ],
         const SizedBox(height: 12),
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
           children: [
-            const Expanded(
-              child: Text(
-                'Документы и ЭЦП',
-                style: TextStyle(fontWeight: FontWeight.w800),
+            if ((d['requisites_line'] ?? '').toString().trim().isNotEmpty)
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await WebDom.copyText(d['requisites_line'].toString());
+                  if (mounted) {
+                    setState(() => _info = 'Реквизиты скопированы.');
+                  }
+                },
+                icon: const Icon(Icons.copy_all_rounded, size: 15),
+                label: const Text('Копировать реквизиты'),
               ),
-            ),
             OutlinedButton.icon(
               onPressed: () => _showExportDialog([(d['id'] ?? '').toString()]),
               icon: const Icon(Icons.archive_outlined, size: 15),
@@ -1332,9 +1893,14 @@ class _WebClientHomeState extends State<WebClientHome> {
             ),
           ],
         ),
+        const SizedBox(height: 10),
+        const Text(
+          'Документы и ЭЦП',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
         const SizedBox(height: 6),
         if (attachments.isEmpty)
-          const Text('Вложений нет.', style: TextStyle(color: Colors.white60)),
+          Text('Вложений нет.', style: TextStyle(color: muted)),
         for (final att in attachments) _attachmentCard(att),
         if (actions.isNotEmpty) ...[
           const SizedBox(height: 12),
@@ -1349,7 +1915,7 @@ class _WebClientHomeState extends State<WebClientHome> {
                     ? Icons.check_circle_rounded
                     : Icons.radio_button_unchecked,
                 size: 18,
-                color: a['status'] == 'done' ? _green : Colors.white54,
+                color: a['status'] == 'done' ? _green : muted,
               ),
               title: Text((a['description'] ?? '').toString()),
               subtitle: Text('срок ${_docDate(a['due_date'])}'),
@@ -1382,9 +1948,11 @@ class _WebClientHomeState extends State<WebClientHome> {
         Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: _panel,
+            color: Theme.of(context).colorScheme.surfaceContainerLow,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: Colors.white10),
+            border: Border.all(
+              color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.6),
+            ),
           ),
           child: SelectableText(
             ocrText.isEmpty ? 'OCR-текст ещё не распознан.' : ocrText,
@@ -1400,13 +1968,16 @@ class _WebClientHomeState extends State<WebClientHome> {
     final isSig = att['is_signature'] == true || att['role'] == 'signature';
     final urls = _previewUrls[id] ?? const <String>[];
     final loading = _loadingPreviews.contains(id);
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: _panel,
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white10),
+        border: Border.all(
+          color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.6),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1418,7 +1989,7 @@ class _WebClientHomeState extends State<WebClientHome> {
                     ? Icons.verified_user_outlined
                     : Icons.description_outlined,
                 size: 18,
-                color: isSig ? _accent : Colors.white70,
+                color: isSig ? _accent : muted,
               ),
               const SizedBox(width: 6),
               Expanded(
@@ -1449,7 +2020,7 @@ class _WebClientHomeState extends State<WebClientHome> {
           const SizedBox(height: 4),
           Text(
             'OCR: ${att['ocr_status'] ?? 'pending'} · страниц: ${att['page_count'] ?? 1}',
-            style: const TextStyle(fontSize: 11, color: Colors.white54),
+            style: TextStyle(fontSize: 11, color: muted),
           ),
           if (!isSig) ...[
             const SizedBox(height: 6),
@@ -1485,9 +2056,9 @@ class _WebClientHomeState extends State<WebClientHome> {
                     child: Image.network(
                       url,
                       fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => const Text(
+                      errorBuilder: (_, __, ___) => Text(
                         'Не удалось отобразить страницу.',
-                        style: TextStyle(color: Colors.white54),
+                        style: TextStyle(color: muted),
                       ),
                     ),
                   ),
@@ -1673,7 +2244,10 @@ class _WebReleasesDialogState extends State<_WebReleasesDialog> {
           children: [
             Text(
               'Текущая версия: $currentVersion (сборка $currentBuild) · $repo',
-              style: const TextStyle(fontSize: 12, color: Colors.white70),
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
             if (dataError.isNotEmpty || _error != null) ...[
               const SizedBox(height: 8),
@@ -1696,13 +2270,19 @@ class _WebReleasesDialogState extends State<_WebReleasesDialog> {
               const SizedBox(height: 6),
               Text(
                 'Показаны сохранённые данные кэша от ${_date(fetchedAt)}. Сеть на ПК используется только при обновлении списка или проверке обновлений.',
-                style: const TextStyle(fontSize: 11, color: Colors.white60),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
             ] else if (fetchedAt != null) ...[
               const SizedBox(height: 6),
               Text(
                 'Обновлено: ${_date(fetchedAt)}',
-                style: const TextStyle(fontSize: 11, color: Colors.white60),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
             ],
             if (manifest != null && data?['update_available'] == true) ...[
@@ -1727,8 +2307,8 @@ class _WebReleasesDialogState extends State<_WebReleasesDialog> {
                       child: Text(
                         _loading ? 'Загрузка релизов…' : 'Релизы ещё не загружены. Нажмите «Обновить», чтобы запросить публичные релизы GitHub — данные сохраняются в кэше на ПК.',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: Colors.white60,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                           fontSize: 13,
                         ),
                       ),
@@ -1753,13 +2333,16 @@ class _WebReleasesDialogState extends State<_WebReleasesDialog> {
     final latest = r['is_latest_manifest'] == true;
     final update = latest && _data?['update_available'] == true;
     final body = (r['body'] ?? '').toString().trim();
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: _panel,
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: update ? _accent.withValues(alpha: 0.6) : Colors.white12,
+          color: update
+              ? _accent.withValues(alpha: 0.6)
+              : Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.6),
         ),
       ),
       child: Column(
@@ -1774,7 +2357,7 @@ class _WebReleasesDialogState extends State<_WebReleasesDialog> {
                 (r['name'] ?? r['tag_name'] ?? '').toString(),
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
-              _tag((r['tag_name'] ?? '').toString(), Colors.white70),
+              _tag((r['tag_name'] ?? '').toString(), muted),
               if (r['is_auto_latest'] == true) _tag('auto-latest', _blue),
               if (r['prerelease'] == true) _tag('pre-release', _amber),
               if (update)
@@ -1786,7 +2369,7 @@ class _WebReleasesDialogState extends State<_WebReleasesDialog> {
           const SizedBox(height: 3),
           Text(
             'Опубликовано: ${_date(r['published_at'])}',
-            style: const TextStyle(fontSize: 11, color: Colors.white54),
+            style: TextStyle(fontSize: 11, color: muted),
           ),
           if (body.isNotEmpty) ...[
             const SizedBox(height: 6),
@@ -1794,9 +2377,9 @@ class _WebReleasesDialogState extends State<_WebReleasesDialog> {
               body,
               maxLines: 5,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
-                color: Colors.white70,
+                color: muted,
                 height: 1.35,
               ),
             ),
@@ -1808,18 +2391,18 @@ class _WebReleasesDialogState extends State<_WebReleasesDialog> {
                 padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Row(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.attachment_rounded,
                       size: 14,
-                      color: Colors.white54,
+                      color: muted,
                     ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         '${a['name']} · ${_size(a['size'])}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: Colors.white70,
+                          color: muted,
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),

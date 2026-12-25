@@ -2895,6 +2895,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           const Divider(height: 1),
                           _SettingRow(
+                            icon: Icons.auto_fix_high_rounded,
+                            title: 'Готовый комплект данных',
+                            subtitle: 'Безопасно дополнит хранилище всеми 5 пресетами папок и правил, 5 умными папками, тегами, досье и примерами документов (существующие данные не удаляются).',
+                            action: OutlinedButton.icon(
+                              onPressed: controller.busy
+                                  ? null
+                                  : () async {
+                                      final res = await controller
+                                          .populateStarterWorkspace();
+                                      if (res != null && context.mounted) {
+                                        showSnack(context, res.summary);
+                                      }
+                                    },
+                              icon: const Icon(
+                                Icons.auto_fix_high_rounded,
+                                size: 17,
+                              ),
+                              label: const Text('Заполнить'),
+                            ),
+                          ),
+                          if (controller.hasQuickStartKey) ...[
+                            const Divider(height: 1),
+                            _SettingRow(
+                              icon: Icons.no_encryption_gmailerrorred_outlined,
+                              title: 'Быстрый вход без ввода пароля',
+                              subtitle: 'Сейчас включён автоматический ключ быстрого старта. Отключите его, чтобы требовать мастер-пароль при входе.',
+                              action: OutlinedButton.icon(
+                                onPressed: () async {
+                                  await controller.disableQuickStartPassword();
+                                  if (context.mounted) {
+                                    showSnack(
+                                      context,
+                                      'Быстрый вход отключён.',
+                                    );
+                                  }
+                                },
+                                icon: const Icon(
+                                  Icons.lock_outline_rounded,
+                                  size: 17,
+                                ),
+                                label: const Text('Отключить'),
+                              ),
+                            ),
+                          ],
+                          const Divider(height: 1),
+                          _SettingRow(
                             icon: Icons.emergency_rounded,
                             title: 'Экстренная блокировка (Panic Lock)',
                             subtitle:

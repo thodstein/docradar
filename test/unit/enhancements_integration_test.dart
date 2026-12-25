@@ -8,6 +8,7 @@ import 'package:docradar/app/web_vault_backend.dart';
 import 'package:docradar/core/crypto/blob_store.dart';
 import 'package:docradar/core/crypto/crypto_service.dart';
 import 'package:docradar/core/crypto/drb1.dart';
+import 'package:docradar/core/database/app_database.dart' show PairedDevicesCompanion;
 import 'package:docradar/core/documents/cover_letter_generator.dart';
 import 'package:docradar/core/documents/ocr_diff.dart';
 import 'package:docradar/core/import/eml_parser.dart';
@@ -856,6 +857,47 @@ void main() {
       expect(revoked, 1);
       expect(await auth.authenticate(s.id), isNull);
       expect((await c.webSessions()).first.isRevoked, 1);
+    });
+
+    test('updatePairedDeviceNetworking persists normalized MAC and rejects malformed MAC', () async {
+      final c = await unlocked();
+      addTearDown(() async {
+        try {
+          await c.lock();
+        } catch (_) {}
+        c.dispose();
+      });
+      await c.repo.db.into(c.repo.db.pairedDevices).insert(
+        PairedDevicesCompanion.insert(
+          deviceId: 'pc-mac-test',
+          deviceName: 'Home PC',
+          platform: 'windows',
+          certFingerprintSha256: 'fp-test',
+          createdAt: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+      final dev = (await c.pairedDevices())
+          .firstWhere((d) => d.deviceId == 'pc-mac-test');
+      await c.updatePairedDeviceNetworking(
+        dev,
+        deviceRole: 'primary_vault',
+        vpnHost: '100.64.0.1',
+        vpnPort: 47821,
+        macAddress: 'aa-bb-cc-11-22-33',
+        fallbackMirrorEnabled: true,
+      );
+      final updated = (await c.pairedDevices())
+          .firstWhere((d) => d.deviceId == 'pc-mac-test');
+      expect(updated.macAddress, 'AA:BB:CC:11:22:33');
+      expect(
+        () => c.updatePairedDeviceNetworking(
+          updated,
+          deviceRole: 'primary_vault',
+          macAddress: 'not-a-mac',
+          fallbackMirrorEnabled: true,
+        ),
+        throwsA(isA<FormatException>()),
+      );
     });
   });
 }

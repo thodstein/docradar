@@ -80,6 +80,13 @@ class _LockScreenState extends State<LockScreen> {
     if (!ok && mounted) setState(() => _localError = c.errorMessage);
   }
 
+  Future<void> _unlockQuickStart() async {
+    final c = AppScope.read(context);
+    setState(() => _localError = null);
+    final ok = await c.unlockWithQuickStart();
+    if (!ok && mounted) setState(() => _localError = c.errorMessage);
+  }
+
   Future<void> _scanRecoveryQr() async {
     final raw = await showDialog<String>(
       context: context,
@@ -334,6 +341,15 @@ class _LockScreenState extends State<LockScreen> {
                 : 'Открыть хранилище',
           ),
         ),
+        if (c.hasQuickStartKey) ...[
+          const SizedBox(height: 8),
+          FilledButton.tonalIcon(
+            key: const Key('lock-quickstart-button'),
+            onPressed: c.busy ? null : _unlockQuickStart,
+            icon: const Icon(Icons.rocket_launch_rounded, size: 18),
+            label: const Text('Быстрый вход (без ввода пароля)'),
+          ),
+        ],
         if (c.biometricsEnabled) ...[
           const SizedBox(height: 8),
           OutlinedButton.icon(

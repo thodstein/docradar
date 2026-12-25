@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -245,44 +246,136 @@ class AppShell extends StatelessWidget {
                           16,
                         ),
                         child: extended
-                            ? Row(
+                            ? Column(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Expanded(
-                                    child: OutlinedButton.icon(
-                                      onPressed: controller.panicLock,
-                                      icon: const Icon(
-                                        Icons.lock_rounded,
-                                        size: 17,
+                                  if (!kIsWeb &&
+                                      (Platform.isWindows ||
+                                          Platform.isLinux ||
+                                          Platform.isMacOS)) ...[
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: ActionChip(
+                                        avatar: Icon(
+                                          controller.webAccessActive
+                                              ? (controller
+                                                            .webAccessPublicUrl !=
+                                                        null
+                                                    ? Icons.public_rounded
+                                                    : Icons.sync_rounded)
+                                              : Icons.cloud_outlined,
+                                          size: 16,
+                                          color: controller.webAccessActive
+                                              ? (controller
+                                                            .webAccessPublicUrl !=
+                                                        null
+                                                    ? const Color(0xFF16A34A)
+                                                    : const Color(0xFFD97706))
+                                              : null,
+                                        ),
+                                        label: Text(
+                                          controller.webAccessActive
+                                              ? (controller
+                                                            .webAccessPublicUrl !=
+                                                        null
+                                                    ? 'Веб-сервер активен'
+                                                    : 'Сервер · переподкл.')
+                                              : 'Запустить веб-сервер',
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        onPressed: () {
+                                          if (controller.webAccessActive) {
+                                            context.go('/web-access');
+                                          } else {
+                                            unawaited(
+                                              controller.startWebAccess(),
+                                            );
+                                          }
+                                        },
                                       ),
-                                      label: const Text(
-                                        'Заблокировать',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      style: OutlinedButton.styleFrom(
-                                        minimumSize: const Size(0, 40),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
+                                    ),
+                                    const SizedBox(height: 6),
+                                  ],
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: OutlinedButton.icon(
+                                          onPressed: controller.panicLock,
+                                          icon: const Icon(
+                                            Icons.lock_rounded,
+                                            size: 17,
+                                          ),
+                                          label: const Text(
+                                            'Заблокировать',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          style: OutlinedButton.styleFrom(
+                                            minimumSize: const Size(0, 40),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                            ),
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  IconButton(
-                                    tooltip: 'Паника (Ctrl+Shift+L)',
-                                    onPressed: controller.panicLock,
-                                    visualDensity: VisualDensity.compact,
-                                    icon: Icon(
-                                      Icons.visibility_off_outlined,
-                                      color: theme.colorScheme.error,
-                                    ),
+                                      const SizedBox(width: 4),
+                                      IconButton(
+                                        tooltip: 'Паника (Ctrl+Shift+L)',
+                                        onPressed: controller.panicLock,
+                                        visualDensity: VisualDensity.compact,
+                                        icon: Icon(
+                                          Icons.visibility_off_outlined,
+                                          color: theme.colorScheme.error,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               )
-                            : IconButton(
-                                tooltip: 'Заблокировать',
-                                onPressed: controller.panicLock,
-                                icon: const Icon(Icons.lock_rounded),
+                            : Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (!kIsWeb &&
+                                      (Platform.isWindows ||
+                                          Platform.isLinux ||
+                                          Platform.isMacOS))
+                                    IconButton(
+                                      tooltip: controller.webAccessActive
+                                          ? (controller.webAccessPublicUrl !=
+                                                    null
+                                                ? 'Веб-сервер активен'
+                                                : 'Сервер · переподключение…')
+                                          : 'Запустить веб-сервер',
+                                      onPressed: () {
+                                        if (controller.webAccessActive) {
+                                          context.go('/web-access');
+                                        } else {
+                                          unawaited(
+                                            controller.startWebAccess(),
+                                          );
+                                        }
+                                      },
+                                      icon: Icon(
+                                        controller.webAccessActive
+                                            ? (controller.webAccessPublicUrl !=
+                                                      null
+                                                  ? Icons.public_rounded
+                                                  : Icons.sync_rounded)
+                                            : Icons.cloud_outlined,
+                                        color: controller.webAccessActive
+                                            ? (controller.webAccessPublicUrl !=
+                                                      null
+                                                  ? const Color(0xFF16A34A)
+                                                  : const Color(0xFFD97706))
+                                            : null,
+                                      ),
+                                    ),
+                                  IconButton(
+                                    tooltip: 'Заблокировать',
+                                    onPressed: controller.panicLock,
+                                    icon: const Icon(Icons.lock_rounded),
+                                  ),
+                                ],
                               ),
                       ),
                     ),

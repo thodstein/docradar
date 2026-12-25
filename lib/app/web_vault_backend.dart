@@ -6,13 +6,16 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 
 import '../core/archive/on_demand/page_preview_server.dart';
+import '../core/calendar/financial_calendar.dart';
 import '../core/calendar/traffic_light_evaluator.dart';
 import '../core/crypto/drb1.dart';
 import '../core/crypto/vault_manager.dart';
+import '../core/documents/requisites_formatter.dart';
 import '../core/pdf/bundle_models.dart';
 import '../data/document_repository.dart';
 import '../data/models.dart';
 import '../core/web_server/web_api_backend.dart';
+import '../features/archive/domain/smart_folder_query.dart';
 import '../services/export_service.dart';
 import '../services/pdf_render_service.dart';
 
@@ -154,10 +157,17 @@ class WebVaultBackend implements WebApiBackend {
     final folders = await (repo.db.select(
       repo.db.archiveFolders,
     )..where((t) => t.isDeleted.equals(0))).get();
+    final smartRows = await (repo.db.select(
+      repo.db.smartFolders,
+    )..where((t) => t.isDeleted.equals(0))).get();
     final workspaces = await repo.workspaces();
     var overdue = 0;
     var critical = 0;
     var warning = 0;
+    var inProgress = 0;
+    var ok = 0;
+    var done = 0;
+    var archived = 0;
     var inbox = 0;
     for (final v in active) {
       switch (v.traffic.status.name) {
@@ -167,8 +177,56 @@ class WebVaultBackend implements WebApiBackend {
           critical++;
         case 'warning':
           warning++;
+        case 'inProgress':
+          inProgress++;
+        case 'ok':
+        case 'perpetual':
+          ok++;
+        case 'done':
+          done++;
+        case 'archived':
+          archived++;
       }
       if (v.isInbox) inbox++;
+    }
+    final smartFoldersJson = <Map<String, dynamic>>[];
+    for (final sf in smartRows) {
+      if (!(isWorkspaceAccessible?.call(sf.workspaceId) ?? true)) continue;
+      final q = SmartFolderQuery.decode(sf.filterQueryJson);
+      final docIds = [
+        for (final v in active)
+          if (v.doc.workspaceId == sf.workspaceId &&
+              q.matches(v, now: repo.today))
+            v.id,
+      ];
+      smartFoldersJson.add({
+        'id': sf.id,
+        'name': sf.name,
+        'icon': sf.icon,
+        'workspace_id': sf.workspaceId,
+        'doc_ids': docIds,
+        'count': docIds.length,
+      });
+    }
+    final finInputs = <FinancialCalendarInput>[
+      for (final v in active)
+        if (v.effectiveDueDate != null)
+          FinancialCalendarInput(
+            documentId: v.id,
+            title: v.title,
+            category: v.doc.category ?? '',
+            dueDate: v.effectiveDueDate!,
+            costAmount: v.effectiveCost,
+            costCurrency: v.effectiveCurrency,
+            isDeleted: v.doc.isDeleted != 0,
+            isArchived: v.isArchived,
+            isDone: v.traffic.status == TrafficStatus.done,
+          ),
+    ];
+    final finWindows = FinancialCalendar.compute(finInputs, today: repo.today);
+    Map<String, double> toCostMap(int days) {
+      final w = finWindows.firstWhere((e) => e.days == days);
+      return {for (final t in w.totals) t.currency: t.amount};
     }
     final sorted = [...active]
       ..sort((a, b) {
@@ -196,11 +254,21 @@ class WebVaultBackend implements WebApiBackend {
               'workspace_id': f.workspaceId,
             },
       ],
+      'smart_folders': smartFoldersJson,
+      'upcoming_costs': {
+        'days_30': toCostMap(30),
+        'days_90': toCostMap(90),
+        'days_365': toCostMap(365),
+      },
       'stats': {
         'total': active.length,
         'overdue': overdue,
         'critical': critical,
         'warning': warning,
+        'in_progress': inProgress,
+        'ok': ok,
+        'done': done,
+        'archived': archived,
         'inbox': inbox,
       },
       'documents': [
@@ -306,6 +374,16 @@ class WebVaultBackend implements WebApiBackend {
       'attachments': attachments,
       'ocr_text': ocrParts.join('\n\n'),
       'parent_version_id': view.doc.parentVersionId,
+      'requisites_line': RequisitesFormatter.format(
+        docType: view.doc.docType,
+        title: view.title,
+        docNumber: view.doc.docNumber,
+        issueDate: view.doc.issueDate == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(view.doc.issueDate!),
+        issuer: view.doc.issuer,
+        dueDate: view.effectiveDueDate,
+      ),
     };
   }
 

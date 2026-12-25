@@ -405,7 +405,12 @@ class ArchiveRepository {
     final ws = workspaceId ?? await defaultWorkspaceId();
     final now = _nowMs();
     final sid = id ?? _uuid.v4();
-    if (id == null) {
+    final existing = id == null
+        ? null
+        : await (db.select(
+            db.smartFolders,
+          )..where((t) => t.id.equals(id))).getSingleOrNull();
+    if (existing == null) {
       await db
           .into(db.smartFolders)
           .insert(
@@ -430,6 +435,7 @@ class ArchiveRepository {
           colorHex: d.Value(_empty(colorHex)),
           filterQueryJson: d.Value(jsonEncode(query.toJson())),
           sortOrder: d.Value(sortOrder),
+          isDeleted: const d.Value(0),
           hlcUpdatedAt: d.Value(_hlc()),
           originDeviceId: d.Value(deviceId),
           updatedAt: d.Value(now),

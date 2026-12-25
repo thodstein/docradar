@@ -9,6 +9,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../app/app_controller.dart';
 import '../../app/scope.dart';
 import '../../app/theme.dart';
+import '../../core/archive/on_demand/wake_on_lan.dart';
 import '../../core/database/app_database.dart';
 import '../../core/utils/clipboard_guard.dart';
 import '../../core/utils/dr_date.dart';
@@ -531,10 +532,11 @@ class _SyncScreenState extends State<SyncScreen> {
       deviceRole: result.role,
       vpnHost: result.vpnHost,
       vpnPort: result.vpnPort,
+      macAddress: result.macAddress,
       fallbackMirrorEnabled: result.fallbackMirror,
     );
     await _reload();
-    _say('Роль, VPN и зеркало устройства сохранены.');
+    _say('Роль, VPN, MAC и зеркало устройства сохранены.');
   }
 
   Future<void> _resolve(
@@ -1729,6 +1731,7 @@ class _DeviceTile extends StatelessWidget {
                     Text(
                       '${device.deviceRole == 'on_demand_client' ? 'Клиент по требованию' : 'ПК — главное хранилище'}'
                       '${(device.vpnHost ?? '').trim().isNotEmpty ? ' · VPN ${device.vpnHost}:${device.vpnPort}' : ''}'
+                      '${(device.macAddress ?? '').trim().isNotEmpty ? ' · MAC ${device.macAddress}' : ''}'
                       '${device.fallbackMirrorEnabled == 1 ? ' · зеркало' : ''}',
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: theme.colorScheme.primary,
@@ -1764,6 +1767,18 @@ class _DeviceTile extends StatelessWidget {
                       onEditAddress();
                     case 'network':
                       onEditNetwork();
+                    case 'wol':
+                      () async {
+                        final err = await AppScope.read(context).wakePc();
+                        if (context.mounted) {
+                          showSnack(
+                            context,
+                            err ??
+                                'Magic Packet отправлен: ПК должен включиться в течение 30–60 секунд.',
+                            error: err != null,
+                          );
+                        }
+                      }();
                     case 'revoke':
                       onRevoke();
                     case 'remove':
@@ -1799,6 +1814,19 @@ class _DeviceTile extends StatelessWidget {
                       title: Text('Роль, VPN и зеркало'),
                     ),
                   ),
+                  if (device.deviceRole != 'on_demand_client')
+                    const PopupMenuItem(
+                      value: 'wol',
+                      child: ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          Icons.power_settings_new_rounded,
+                          size: 18,
+                        ),
+                        title: Text('Разбудить ПК (WoL)'),
+                      ),
+                    ),
                   PopupMenuItem(
                     value: 'revoke',
                     child: ListTile(
@@ -2115,11 +2143,13 @@ class _NetworkConfig {
     required this.role,
     required this.vpnHost,
     required this.vpnPort,
+    required this.macAddress,
     required this.fallbackMirror,
   });
   final String role;
   final String vpnHost;
   final int vpnPort;
+  final String macAddress;
   final bool fallbackMirror;
 }
 
@@ -2134,6 +2164,7 @@ class _NetworkDialog extends StatefulWidget {
 class _NetworkDialogState extends State<_NetworkDialog> {
   late final TextEditingController _vpnHost;
   late final TextEditingController _vpnPort;
+  late final TextEditingController _mac;
   late String _role;
   late bool _mirror;
   String? _error;
@@ -2146,6 +2177,7 @@ class _NetworkDialogState extends State<_NetworkDialog> {
         : 'primary_vault';
     _vpnHost = TextEditingController(text: widget.device.vpnHost ?? '');
     _vpnPort = TextEditingController(text: '${widget.device.vpnPort}');
+    _mac = TextEditingController(text: widget.device.macAddress ?? '');
     _mirror = widget.device.fallbackMirrorEnabled == 1;
   }
 
@@ -2153,6 +2185,7 @@ class _NetworkDialogState extends State<_NetworkDialog> {
   void dispose() {
     _vpnHost.dispose();
     _vpnPort.dispose();
+    _mac.dispose();
     super.dispose();
   }
 
@@ -2214,6 +2247,15 @@ class _NetworkDialogState extends State<_NetworkDialog> {
                   prefixIcon: Icon(Icons.numbers_rounded, size: 18),
                 ),
               ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _mac,
+                decoration: const InputDecoration(
+                  labelText: 'MAC-адрес (для Wake-on-LAN)',
+                  hintText: 'AA:BB:CC:DD:EE:FF',
+                  prefixIcon: Icon(Icons.power_settings_new_rounded, size: 18),
+                ),
+              ),
               const SizedBox(height: 6),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -2261,12 +2303,24 @@ class _NetworkDialogState extends State<_NetworkDialog> {
               setState(() => _error = 'VPN-порт должен быть от 1 до 65535.');
               return;
             }
+            var normalizedMac = _mac.text.trim();
+            if (normalizedMac.isNotEmpty) {
+              try {
+                normalizedMac = WakeOnLanService.normalizeMac(normalizedMac);
+              } on FormatException {
+                setState(
+                  () => _error = 'Некорректный MAC-адрес (пример: AA:BB:CC:DD:EE:FF).',
+                );
+                return;
+              }
+            }
             Navigator.pop(
               context,
               _NetworkConfig(
                 role: _role,
                 vpnHost: host,
                 vpnPort: port,
+                macAddress: normalizedMac,
                 fallbackMirror: _mirror,
               ),
             );

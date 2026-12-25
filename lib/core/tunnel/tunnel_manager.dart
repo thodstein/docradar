@@ -42,6 +42,9 @@ class TunnelManager {
     ],
     this.healthTimeout = const Duration(seconds: 20),
     this.preferredProtocol,
+    this.keepAlive = false,
+    this.monitorInterval,
+    this.monitorFailureThreshold = 2,
   }) : _processStarter = processStarter ?? _defaultProcessStarter,
        _healthChecker = healthChecker ?? _defaultHealthChecker,
        _restartBackoff = List<Duration>.unmodifiable(restartBackoff);
@@ -53,6 +56,18 @@ class TunnelManager {
   final Future<bool> Function(Uri uri) _healthChecker;
   final List<Duration> _restartBackoff;
   final Duration healthTimeout;
+
+  /// When `true`, transient startup/runtime failures keep retrying with
+  /// capped backoff until [stop] or [dispose] is called. Fatal config errors
+  /// (`named_tunnel_requires_token_and_domain`) still stop immediately.
+  final bool keepAlive;
+
+  /// Optional periodic liveness check interval while [TunnelStatus.online].
+  /// When `null`, no background monitor timer is started.
+  final Duration? monitorInterval;
+
+  /// Number of consecutive failed monitor probes before restarting the tunnel.
+  final int monitorFailureThreshold;
 
   /// Preferred `cloudflared --protocol` value (the app passes `http2`). TCP/
   /// HTTP2 is reliable on networks where UDP/QUIC is throttled or silently
@@ -67,11 +82,15 @@ class TunnelManager {
   TunnelState _state = const TunnelState(status: TunnelStatus.offline);
   _TunnelRun? _run;
   Timer? _restartTimer;
+  Timer? _monitorTimer;
+  bool _monitorInFlight = false;
+  int _consecutiveMonitorFailures = 0;
   TunnelMode? _lastMode;
   String? _lastToken;
   String? _lastDomain;
   String? _protocol;
   int _restartCount = 0;
+  int _backoffStep = 0;
   bool _active = false;
   bool _disposed = false;
 
@@ -111,6 +130,7 @@ class TunnelManager {
       return _state;
     }
     _restartCount = 0;
+    _backoffStep = 0;
     _lastMode = mode;
     _lastToken = normalizedToken;
     _lastDomain = normalizedDomain;
@@ -137,6 +157,7 @@ class TunnelManager {
       _restartTimer?.cancel();
       _restartTimer = null;
       _restartCount = 0;
+      _backoffStep = 0;
       _protocol = _protocol == 'http2' ? null : 'http2';
       state = await _launch(
         mode: mode,
@@ -159,12 +180,14 @@ class TunnelManager {
   /// Stops the tunnel and kills its process. Idempotent.
   Future<void> stop() async {
     _active = false;
+    _stopMonitor();
     _restartTimer?.cancel();
     _restartTimer = null;
     final run = _run;
     _run = null;
     if (run != null) {
-      run.stopping = true;
+      _stopMonitor();
+    run.stopping = true;
       if (!run.stopCompleter.isCompleted) {
         run.stopCompleter.complete();
       }
@@ -240,7 +263,7 @@ class TunnelManager {
     try {
       startFuture = _processStarter(executable, arguments);
     } catch (_) {
-      return _fail(run, 'process_start_failed');
+      return _fail(run, 'process_start_failed', keepRestart: keepAlive);
     }
     unawaited(
       startFuture.then<void>((process) {
@@ -256,7 +279,7 @@ class TunnelManager {
     } on _StopSignal {
       return _finishStopped(run);
     } catch (_) {
-      return _fail(run, 'process_start_failed');
+      return _fail(run, 'process_start_failed', keepRestart: keepAlive);
     }
 
     if (_disposed || !_active || run.stopping || !identical(_run, run)) {
@@ -302,12 +325,13 @@ class TunnelManager {
         if (run.stopping || _disposed || !_active) {
           return _finishStopped(run);
         }
-        return _fail(run, 'url_timeout');
+        return _fail(run, 'url_timeout', keepRestart: keepAlive);
       } catch (_) {
         if (run.stopping || _disposed || !_active) {
           return _finishStopped(run);
         }
-        final keepRestart = run.restartScheduled && _active && !_disposed;
+        final keepRestart =
+            (keepAlive || run.restartScheduled) && _active && !_disposed;
         return _fail(
           run,
           run.exited ? 'process_exited_before_url' : 'url_not_found',
@@ -371,6 +395,8 @@ class TunnelManager {
       );
     }
 
+    if (keepAlive) _backoffStep = 0;
+    _consecutiveMonitorFailures = 0;
     _emit(
       TunnelState(
         status: TunnelStatus.online,
@@ -380,6 +406,7 @@ class TunnelManager {
         restartCount: _restartCount,
       ),
     );
+    _startMonitor(run, publicUrl);
     return _state;
   }
 
@@ -417,9 +444,75 @@ class TunnelManager {
     return completer.future;
   }
 
+  void _startMonitor(_TunnelRun run, String publicUrl) {
+    _stopMonitor();
+    final interval = monitorInterval;
+    if (interval == null || interval <= Duration.zero) return;
+    final healthUri = Uri.parse(
+      '${_stripTrailingSlash(publicUrl)}/api/v1/health',
+    );
+    final threshold = monitorFailureThreshold < 1 ? 1 : monitorFailureThreshold;
+    _monitorTimer = Timer.periodic(interval, (_) {
+      if (_monitorInFlight ||
+          _disposed ||
+          !_active ||
+          run.stopping ||
+          !identical(_run, run)) {
+        return;
+      }
+      _monitorInFlight = true;
+      unawaited(
+        _runMonitorProbe(run, healthUri, threshold).whenComplete(() {
+          _monitorInFlight = false;
+        }),
+      );
+    });
+  }
+
+  Future<void> _runMonitorProbe(
+    _TunnelRun run,
+    Uri healthUri,
+    int threshold,
+  ) async {
+    bool healthy = false;
+    try {
+      healthy = await _healthChecker(healthUri)
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {
+      healthy = false;
+    }
+    if (_disposed || !_active || run.stopping || !identical(_run, run)) {
+      return;
+    }
+    if (healthy) {
+      _consecutiveMonitorFailures = 0;
+      return;
+    }
+    _consecutiveMonitorFailures++;
+    if (_consecutiveMonitorFailures < threshold) return;
+    _stopMonitor();
+    _consecutiveMonitorFailures = 0;
+    run.stopping = true;
+    run.restartScheduled = true;
+    final sub = run.outputSub;
+    run.outputSub = null;
+    if (sub != null) unawaited(sub.cancel());
+    if (identical(_run, run)) _run = null;
+    await _terminateRun(run);
+    if (_disposed || !_active) return;
+    _scheduleRestart(run, announceStarting: true);
+  }
+
+  void _stopMonitor() {
+    _monitorTimer?.cancel();
+    _monitorTimer = null;
+    _consecutiveMonitorFailures = 0;
+  }
+
   void _onProcessExit(_TunnelRun run, int code) {
     if (_disposed || !_active || run.stopping) return;
     if (!identical(_run, run)) return;
+    _stopMonitor();
     run.exited = true;
     if (!run.exitCompleter.isCompleted) {
       run.exitCompleter.complete();
@@ -449,6 +542,7 @@ class TunnelManager {
       final mode = _lastMode;
       if (mode == null) return;
       _restartCount++;
+      _backoffStep++;
       final sub = run.outputSub;
       run.outputSub = null;
       if (sub != null) unawaited(sub.cancel());
@@ -467,9 +561,9 @@ class TunnelManager {
 
   Duration _backoffDelay() {
     if (_restartBackoff.isEmpty) return Duration.zero;
-    final index = _restartCount >= _restartBackoff.length
+    final index = _backoffStep >= _restartBackoff.length
         ? _restartBackoff.length - 1
-        : _restartCount;
+        : _backoffStep;
     return _restartBackoff[index];
   }
 
@@ -501,6 +595,7 @@ class TunnelManager {
     if (_disposed || (!_active && !keepRestart)) {
       return _state;
     }
+    _stopMonitor();
     run.stopping = true;
     if (!keepRestart) {
       _active = false;

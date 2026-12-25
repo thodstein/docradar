@@ -58,6 +58,7 @@ import '../core/utils/secure_screen.dart';
 import '../data/document_repository.dart';
 import '../data/models.dart';
 import '../features/archive/data/archive_repository.dart';
+import '../features/archive/data/starter_pack_service.dart';
 import '../features/archive/data/routing_repository.dart';
 import '../features/archive/domain/bulk_import_state.dart';
 import '../features/archive/domain/routing_decision.dart';
@@ -231,6 +232,7 @@ class AppController extends ChangeNotifier {
   bool ocrEngineAvailable = false;
   bool biometricsAvailable = false;
   bool biometricsEnabled = false;
+  bool hasQuickStartKey = false;
   bool _legacyBiometricBinding = false;
 
   AppDatabase? db;
@@ -343,12 +345,24 @@ class AppController extends ChangeNotifier {
   TunnelManager? tunnelManager;
   WebAuthService? _webAuth;
   StreamSubscription<TunnelState>? _tunnelSub;
+  Timer? _webSupervisorTimer;
+  bool _webSupervisorBusy = false;
+  bool _webAccessDesired = false;
+  TunnelMode? _webDesiredMode;
+  String? _webDesiredToken;
+  String? _webDesiredDomain;
   bool webAccessBusy = false;
   int _webStartGen = 0;
   int get _webSessionIdleLimitMinutes => settings.webIdleTimeoutMinutes;
   String? webAccessMessage;
   final CloudflaredDownloader cloudflaredDownloader = CloudflaredDownloader();
   bool get webAccessServerRunning => webAccessServer?.isRunning ?? false;
+  bool get webAccessKeepAlive => _webAccessDesired;
+  bool get webAccessActive =>
+      webAccessServerRunning ||
+      _webAccessDesired ||
+      webAccessBusy ||
+      tunnelState.status != TunnelStatus.offline;
   String? get webAccessLocalUrl =>
       webAccessServer?.isRunning == true ? webAccessServer!.localUrl : null;
   TunnelState get tunnelState =>
@@ -475,6 +489,7 @@ class AppController extends ChangeNotifier {
         } catch (_) {}
       }
       await _loadWebAccessPin();
+      await _loadQuickStartState();
       syncLog = SyncLogStore(
         file: File(p.join(vaultDir.path, 'sync_log.json')),
       );
@@ -920,6 +935,7 @@ class AppController extends ChangeNotifier {
     _setBusy(true, 'Сброс мастер-пароля');
     try {
       await vault.resetMasterPasswordWithRecoveryKey(recoveryKey, newPassword);
+      await disableQuickStartPassword();
       return true;
     } catch (e) {
       errorMessage = _friendlyError(e);
@@ -934,6 +950,7 @@ class AppController extends ChangeNotifier {
     _setBusy(true, 'Смена мастер-пароля');
     try {
       await vault.changeMasterPassword(next, currentPassword: current);
+      await disableQuickStartPassword();
       if (biometricsEnabled) {
         final bio = _biometrics;
         if (bio != null) {
@@ -1144,6 +1161,7 @@ class AppController extends ChangeNotifier {
     );
     _armWatchFolder();
     _armAutoUpdate();
+    unawaited(UpdateService.cleanupStaleAndroidCache());
     // Scheduled local backup (if auto-backup is on and the interval elapsed).
     unawaited(runScheduledBackupIfDue());
     // Android on-demand cache: enforce LRU budget and Auto-Offload synced scans.
@@ -4189,12 +4207,14 @@ class AppController extends ChangeNotifier {
 
   /// Updates on-demand networking/Role settings for a paired PC:
   /// `device_role` (`primary_vault` | `on_demand_client`), personal VPN
-  /// endpoint (`vpn_host`/`vpn_port`) and fallback mirror permission.
+  /// endpoint (`vpn_host`/`vpn_port`), optional Wake-on-LAN MAC address and
+  /// fallback mirror permission.
   Future<void> updatePairedDeviceNetworking(
     PairedDevice device, {
     required String deviceRole,
     String? vpnHost,
     int? vpnPort,
+    String? macAddress,
     required bool fallbackMirrorEnabled,
   }) async {
     final role =
@@ -4203,6 +4223,15 @@ class AppController extends ChangeNotifier {
         : 'primary_vault';
     final vpn = (vpnHost ?? '').trim();
     final port = (vpnPort ?? 47821).clamp(1, 65535);
+    d.Value<String?> macValue = const d.Value.absent();
+    if (macAddress != null) {
+      final rawMac = macAddress.trim();
+      if (rawMac.isEmpty) {
+        macValue = const d.Value(null);
+      } else {
+        macValue = d.Value(WakeOnLanService.normalizeMac(rawMac));
+      }
+    }
     await (repo.db.update(
       repo.db.pairedDevices,
     )..where((t) => t.deviceId.equals(device.deviceId))).write(
@@ -4210,6 +4239,7 @@ class AppController extends ChangeNotifier {
         deviceRole: d.Value(role),
         vpnHost: d.Value(vpn.isEmpty ? null : vpn),
         vpnPort: d.Value(port),
+        macAddress: macValue,
         fallbackMirrorEnabled: d.Value(fallbackMirrorEnabled ? 1 : 0),
       ),
     );
@@ -6706,8 +6736,109 @@ class AppController extends ChangeNotifier {
   static const String _tunnelTokenKey = 'docradar.web.tunnel.token';
   static const String _telegramTokenKey = 'docradar.telegram.bot_token';
   static const String _webPinKey = 'docradar.web.pin';
+  static const String _quickStartPasswordKey = 'docradar.quickstart.password';
   String _webAccessPin = '';
   static final RegExp _webPinPattern = RegExp(r'^\d{6}$');
+
+  Future<void> _loadQuickStartState() async {
+    try {
+      final pw = (await secureStore.read(_quickStartPasswordKey))?.trim() ?? '';
+      hasQuickStartKey = pw.isNotEmpty;
+    } catch (_) {
+      hasQuickStartKey = false;
+    }
+  }
+
+  /// Generates a strong random local password, creates & opens the vault,
+  /// seeds the full starter pack (folders, smart folders, AutoRouter rules,
+  /// tags, 8 demo documents with PDFs/OCR/signatures/diff/Legal Hold and 3
+  /// dossiers) and prepares 1-click remote Web access with zero user input.
+  Future<bool> quickStartVault({bool autoStartWebAccess = true}) async {
+    if (busy) return false;
+    errorMessage = null;
+    _setBusy(true, 'Подготовка готового рабочего пространства');
+    try {
+      const alphabet =
+          'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#\$%^&*-_';
+      final rnd = Random.secure();
+      final password = List<String>.generate(
+        24,
+        (_) => alphabet[rnd.nextInt(alphabet.length)],
+      ).join();
+      await vault.createVault(password);
+      await secureStore.write(_quickStartPasswordKey, password);
+      hasQuickStartKey = true;
+      onboardingRecoveryKey = null;
+      await _openVault();
+      await StarterPackService.seedReadyWorkspace(controller: this);
+      settings.webAccessMode = 'quick';
+      if (autoStartWebAccess) {
+        settings.webAccessEnabled = true;
+      }
+      await _persistSettingsQuietly();
+      if (autoStartWebAccess &&
+          !kIsWeb &&
+          (Platform.isWindows || Platform.isLinux || Platform.isMacOS) &&
+          !Platform.environment.containsKey('FLUTTER_TEST')) {
+        unawaited(startWebAccess(modeOverride: TunnelMode.quick));
+      }
+      return true;
+    } catch (e) {
+      errorMessage = _friendlyError(e);
+      return false;
+    } finally {
+      _setBusy(false);
+    }
+  }
+
+  Future<bool> unlockWithQuickStart() async {
+    if (busy) return false;
+    String pw = '';
+    try {
+      pw = (await secureStore.read(_quickStartPasswordKey)) ?? '';
+    } catch (_) {}
+    if (pw.isEmpty) {
+      hasQuickStartKey = false;
+      errorMessage = 'Ключ быстрого входа не найден. Введите мастер-пароль.';
+      notifyListeners();
+      return false;
+    }
+    return unlock(pw);
+  }
+
+  Future<void> disableQuickStartPassword() async {
+    try {
+      await secureStore.delete(_quickStartPasswordKey);
+    } catch (_) {}
+    hasQuickStartKey = false;
+    notifyListeners();
+  }
+
+  /// Idempotently populates the unlocked vault with all preset folders, smart
+  /// folders, AutoRouter rules, starter tags, demo documents and dossiers.
+  Future<StarterPackResult?> populateStarterWorkspace() async {
+    if (!isUnlocked || busy) return null;
+    _setBusy(true, 'Заполнение готового комплекта');
+    try {
+      return await StarterPackService.seedReadyWorkspace(controller: this);
+    } catch (e) {
+      errorMessage = _friendlyError(e);
+      return null;
+    } finally {
+      _setBusy(false);
+    }
+  }
+
+  /// True when the compiled Flutter Web client (`web_client/index.html` or
+  /// `build/web/index.html`) is available for the embedded server to serve.
+  bool get isWebClientBuilt {
+    try {
+      final dir = _resolveWebClientDir();
+      return File(p.join(dir.path, 'index.html')).existsSync();
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<void> _loadWebAccessPin() async {
     String stored = '';
@@ -6803,6 +6934,213 @@ class AppController extends ChangeNotifier {
     _ => TunnelMode.quick,
   };
 
+  Future<void> _ensureWebServerStarted() async {
+    if (webAccessServer?.isRunning == true) return;
+    ensureWebPin();
+    final auth = WebAuthService(
+      db: repo.db,
+      pinProvider: ensureWebPin,
+      idleTimeoutMinutes: () => _webSessionIdleLimitMinutes,
+    );
+    final backend = WebVaultBackend(
+      repo: repo,
+      vault: vault,
+      deviceName: device.name,
+      schemaVersion: 5,
+      idleTimeoutMinutes: () => settings.webIdleTimeoutMinutes,
+      onImported: (docId, attId) {
+        unawaited(_onWebImported(docId, attId));
+      },
+      isVisible: isViewAccessible,
+      isWorkspaceAccessible: (id) =>
+          !inspectionMode && isWorkspaceAccessible(id),
+      canUpload: () => !inspectionMode,
+      releasesProvider: (refresh) => webReleasesPayload(refresh: refresh),
+    );
+    final server = WebAccessServer(
+      webClientDir: _resolveWebClientDir(),
+      auth: auth,
+      backend: backend,
+      port: settings.webAccessPort,
+      version: appVersionName,
+    );
+    await server.start();
+    webAccessServer = server;
+    _webAuth = auth;
+  }
+
+  void _startWebSupervisor() {
+    _webSupervisorTimer?.cancel();
+    _webSupervisorTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => unawaited(_webSupervisorTick()),
+    );
+  }
+
+  void _stopWebSupervisor() {
+    _webSupervisorTimer?.cancel();
+    _webSupervisorTimer = null;
+  }
+
+  Future<String> _prepareCloudflaredBinary(TunnelMode mode) async {
+    if (mode == TunnelMode.tailscale || !Platform.isWindows) {
+      return 'cloudflared';
+    }
+    final exe = await cloudflaredDownloader.ensureBinary(appDir: appDir);
+    return exe.path;
+  }
+
+  String _resolveTailscalePath() {
+    if (Platform.isWindows) {
+      for (final candidate in const [
+        r'C:\Program Files\Tailscale\tailscale.exe',
+        r'C:\Program Files (x86)\Tailscale\tailscale.exe',
+      ]) {
+        if (File(candidate).existsSync()) return candidate;
+      }
+    }
+    return 'tailscale';
+  }
+
+  Future<TunnelState> _launchSupervisedTunnel({
+    required TunnelMode mode,
+    required String token,
+    required String domain,
+    required String cloudflaredPath,
+  }) async {
+    await _tunnelSub?.cancel();
+    _tunnelSub = null;
+    final oldTunnel = tunnelManager;
+    tunnelManager = null;
+    if (oldTunnel != null) {
+      await oldTunnel.stop();
+      await oldTunnel.dispose();
+    }
+    final server = webAccessServer;
+    if (server == null || !server.isRunning) {
+      return const TunnelState(status: TunnelStatus.offline);
+    }
+    final tunnel = TunnelManager(
+      localPort: server.actualPort,
+      cloudflaredPath: cloudflaredPath,
+      tailscalePath: _resolveTailscalePath(),
+      preferredProtocol: 'http2',
+      // Quick Tunnel DNS may need tens of seconds to propagate; the health
+      // check retries until this deadline (with a DoH fallback).
+      healthTimeout: const Duration(seconds: 60),
+      keepAlive: true,
+      monitorInterval: const Duration(seconds: 30),
+      restartBackoff: const <Duration>[
+        Duration(seconds: 2),
+        Duration(seconds: 5),
+        Duration(seconds: 15),
+        Duration(seconds: 30),
+      ],
+    );
+    tunnelManager = tunnel;
+    _tunnelSub = tunnel.stream.listen((state) {
+      if (!_webAccessDesired || _disposed) return;
+      if (state.status == TunnelStatus.online) {
+        webAccessMessage = null;
+        unawaited(
+          DesktopService.instance.updateWebAccessStatus(state.publicUrl),
+        );
+      } else if (state.status == TunnelStatus.starting) {
+        webAccessMessage = state.message == 'reconnecting'
+            ? 'Локальный сервер активен (${webAccessLocalUrl ?? ''}). Переподключение туннеля…'
+            : null;
+      } else if (state.status == TunnelStatus.error) {
+        webAccessMessage =
+            'Локальный сервер активен (${webAccessLocalUrl ?? ''}). Ошибка туннеля (${state.message ?? 'неизвестно'}) — автоповтор…';
+      } else if (state.status == TunnelStatus.offline) {
+        unawaited(
+          DesktopService.instance.updateWebAccessStatus(webAccessLocalUrl),
+        );
+      }
+      notifyListeners();
+    });
+    return tunnel.start(
+      mode: mode,
+      token: token.isEmpty ? null : token,
+      domain: domain.isEmpty ? null : domain,
+    );
+  }
+
+  Future<void> _webSupervisorTick() async {
+    if (_webSupervisorBusy ||
+        webAccessBusy ||
+        !_webAccessDesired ||
+        !isUnlocked ||
+        _disposed) {
+      return;
+    }
+    _webSupervisorBusy = true;
+    final gen = _webStartGen;
+    bool stale() =>
+        _disposed || !isUnlocked || !_webAccessDesired || gen != _webStartGen;
+    try {
+      final mode = _webDesiredMode ?? _parseTunnelMode(settings.webAccessMode);
+      final token =
+          _webDesiredToken ??
+          ((await secureStore.read(_tunnelTokenKey)) ?? '').trim();
+      final domain = (_webDesiredDomain ?? settings.webAccessDomain).trim();
+      if (stale()) return;
+
+      var serverRestarted = false;
+      if (webAccessServer?.isRunning != true) {
+        try {
+          await _ensureWebServerStarted();
+          serverRestarted = true;
+          if (stale()) {
+            await webAccessServer?.stop();
+            return;
+          }
+          SafeLog.info('Web server auto-restarted by supervisor', name: 'web');
+          unawaited(
+            DesktopService.instance.updateWebAccessStatus(
+              webAccessPublicUrl ?? webAccessLocalUrl,
+            ),
+          );
+          notifyListeners();
+        } catch (e) {
+          webAccessMessage =
+              'Автовосстановление сервера не удалось: ${_friendlyError(e)}. Повтор через 15 с…';
+          notifyListeners();
+          return;
+        }
+      }
+
+      if (tunnelManager == null || serverRestarted) {
+        try {
+          final cloudflaredPath = await _prepareCloudflaredBinary(mode);
+          if (stale()) return;
+          await _launchSupervisedTunnel(
+            mode: mode,
+            token: token,
+            domain: domain,
+            cloudflaredPath: cloudflaredPath,
+          );
+        } catch (e) {
+          if (stale()) return;
+          webAccessMessage =
+              'Локальный сервер работает (${webAccessLocalUrl ?? ''}). Ожидание сети для туннеля…';
+          notifyListeners();
+        }
+      }
+    } finally {
+      _webSupervisorBusy = false;
+    }
+  }
+
+  /// Convenience 1-click toggle used by desktop Dashboard/Sidebar controls.
+  Future<String?> toggleWebAccess() async {
+    if (webAccessActive) {
+      await stopWebAccess();
+      return null;
+    }
+    return startWebAccess();
+  }
+
   Future<String?> startWebAccess({
     TunnelMode? modeOverride,
     String? tokenOverride,
@@ -6821,149 +7159,85 @@ class AppController extends ChangeNotifier {
     webAccessMessage = null;
     notifyListeners();
     try {
-      if (webAccessServer?.isRunning != true) {
-        ensureWebPin();
-        final auth = WebAuthService(
-          db: repo.db,
-          pinProvider: ensureWebPin,
-          idleTimeoutMinutes: () => _webSessionIdleLimitMinutes,
-        );
-        final backend = WebVaultBackend(
-          repo: repo,
-          vault: vault,
-          deviceName: device.name,
-          schemaVersion: 5,
-          idleTimeoutMinutes: () => settings.webIdleTimeoutMinutes,
-          onImported: (docId, attId) {
-            unawaited(_onWebImported(docId, attId));
-          },
-          isVisible: isViewAccessible,
-          isWorkspaceAccessible: (id) =>
-              !inspectionMode && isWorkspaceAccessible(id),
-          canUpload: () => !inspectionMode,
-          releasesProvider: (refresh) => webReleasesPayload(refresh: refresh),
-        );
-        final server = WebAccessServer(
-          webClientDir: _resolveWebClientDir(),
-          auth: auth,
-          backend: backend,
-          port: settings.webAccessPort,
-          version: appVersionName,
-        );
-        await server.start();
-        if (stale()) {
-          await server.stop();
-          return 'Веб-доступ остановлен.';
-        }
-        webAccessServer = server;
-        _webAuth = auth;
-      }
-
       final mode = modeOverride ?? _parseTunnelMode(settings.webAccessMode);
       final token =
           tokenOverride ??
           ((await secureStore.read(_tunnelTokenKey)) ?? '').trim();
-      if (stale()) {
-        await stopWebAccess(disableSetting: false);
-        return 'Веб-доступ остановлен.';
-      }
       final domain = (domainOverride ?? settings.webAccessDomain).trim();
-
-      var cloudflaredPath = 'cloudflared';
-      if (mode != TunnelMode.tailscale && Platform.isWindows) {
-        try {
-          final exe = await cloudflaredDownloader.ensureBinary(appDir: appDir);
-          cloudflaredPath = exe.path;
-          if (stale()) {
-            await stopWebAccess(disableSetting: false);
-            return 'Веб-доступ остановлен.';
-          }
-        } catch (e) {
-          final message = 'Не удалось подготовить cloudflared: $e';
-          await stopWebAccess(disableSetting: false);
-          webAccessMessage = message;
-          notifyListeners();
-          return message;
-        }
+      if (stale()) return 'Веб-доступ остановлен.';
+      if (mode == TunnelMode.named &&
+          (token.isEmpty || domain.isEmpty)) {
+        final msg = 'Для Named Tunnel укажите домен и Cloudflare Tunnel Token.';
+        webAccessMessage = msg;
+        notifyListeners();
+        return msg;
       }
 
-      await _tunnelSub?.cancel();
-      _tunnelSub = null;
-      final oldTunnel = tunnelManager;
-      tunnelManager = null;
-      if (oldTunnel != null) {
-        await oldTunnel.stop();
-        await oldTunnel.dispose();
-      }
+      await _ensureWebServerStarted();
       if (stale()) {
-        await stopWebAccess(disableSetting: false);
+        await webAccessServer?.stop();
+        webAccessServer = null;
+        _webAuth = null;
         return 'Веб-доступ остановлен.';
       }
-      var tailscalePath = 'tailscale';
-      if (Platform.isWindows) {
-        for (final candidate in const [
-          r'C:\Program Files\Tailscale\tailscale.exe',
-          r'C:\Program Files (x86)\Tailscale\tailscale.exe',
-        ]) {
-          if (File(candidate).existsSync()) {
-            tailscalePath = candidate;
-            break;
-          }
-        }
-      }
-      final tunnel = TunnelManager(
-        localPort: webAccessServer!.actualPort,
-        cloudflaredPath: cloudflaredPath,
-        tailscalePath: tailscalePath,
-        preferredProtocol: 'http2',
-        // Quick Tunnel DNS may need tens of seconds to propagate; the health
-        // check retries until this deadline (with a DoH fallback).
-        healthTimeout: const Duration(seconds: 60),
-      );
-      tunnelManager = tunnel;
-      _tunnelSub = tunnel.stream.listen((state) {
-        webAccessMessage = state.status == TunnelStatus.error
-            ? state.message
-            : null;
-        // Keep the tray Kill Switch visible while starting/reconnecting; only
-        // update it when the public URL becomes available or the tunnel stops.
-        if (state.status == TunnelStatus.online) {
-          unawaited(
-            DesktopService.instance.updateWebAccessStatus(state.publicUrl),
-          );
-        } else if (state.status == TunnelStatus.offline) {
-          unawaited(DesktopService.instance.updateWebAccessStatus(null));
-        }
-        notifyListeners();
-      });
-      final state = await tunnel.start(
-        mode: mode,
-        token: token.isEmpty ? null : token,
-        domain: domain.isEmpty ? null : domain,
-      );
-      if (stale()) {
-        await stopWebAccess(disableSetting: false);
-        return 'Веб-доступ остановлен.';
-      }
-      if (state.status != TunnelStatus.online) {
-        final message = state.message ?? 'tunnel_error';
-        // Never leave a half-started server/tunnel or watchdog behind.
-        await stopWebAccess(disableSetting: false);
-        webAccessMessage = message;
-        notifyListeners();
-        return 'Туннель не запустился: $message';
-      }
+
+      _webAccessDesired = true;
+      _webDesiredMode = mode;
+      _webDesiredToken = token;
+      _webDesiredDomain = domain;
       if (persistEnabled) {
         settings.webAccessEnabled = true;
         settings.webAccessMode = mode.name;
         await _persistSettingsQuietly();
       }
-      webAccessMessage = null;
-      unawaited(DesktopService.instance.updateWebAccessStatus(state.publicUrl));
+      _startWebSupervisor();
+      unawaited(
+        DesktopService.instance.updateWebAccessStatus(webAccessLocalUrl),
+      );
+      notifyListeners();
+
+      String cloudflaredPath;
+      try {
+        cloudflaredPath = await _prepareCloudflaredBinary(mode);
+        if (stale()) return 'Веб-доступ остановлен.';
+      } catch (e) {
+        if (stale()) return 'Веб-доступ остановлен.';
+        webAccessMessage =
+            'Локальный сервер работает (${webAccessServer!.localUrl}). Ожидание сети для запуска туннеля…';
+        notifyListeners();
+        return null;
+      }
+
+      final state = await _launchSupervisedTunnel(
+        mode: mode,
+        token: token,
+        domain: domain,
+        cloudflaredPath: cloudflaredPath,
+      );
+      if (stale()) {
+        await stopWebAccess(disableSetting: false);
+        return 'Веб-доступ остановлен.';
+      }
+      if (state.status == TunnelStatus.online) {
+        webAccessMessage = null;
+        unawaited(
+          DesktopService.instance.updateWebAccessStatus(state.publicUrl),
+        );
+      } else {
+        // Keep both the local server and keepAlive tunnel watchdog running
+        // until the user explicitly stops Web access.
+        webAccessMessage =
+            'Локальный сервер активен (${webAccessServer!.localUrl}). Туннель переподключается автоматически…';
+        unawaited(
+          DesktopService.instance.updateWebAccessStatus(webAccessLocalUrl),
+        );
+      }
       notifyListeners();
       return null;
     } catch (e) {
-      await stopWebAccess(disableSetting: false);
+      if (!_webAccessDesired) {
+        await stopWebAccess(disableSetting: false);
+      }
       webAccessMessage = _friendlyError(e);
       notifyListeners();
       return webAccessMessage;
@@ -6975,6 +7249,11 @@ class AppController extends ChangeNotifier {
 
   Future<void> stopWebAccess({bool disableSetting = true}) async {
     _webStartGen++;
+    _webAccessDesired = false;
+    _webDesiredMode = null;
+    _webDesiredToken = null;
+    _webDesiredDomain = null;
+    _stopWebSupervisor();
     await _tunnelSub?.cancel();
     _tunnelSub = null;
     final tunnel = tunnelManager;
@@ -7298,6 +7577,8 @@ class AppController extends ChangeNotifier {
     _updateKickTimer?.cancel();
     _updateKickTimer = null;
     unawaited(_syncDiscovery.dispose());
+    _webAccessDesired = false;
+    _stopWebSupervisor();
     unawaited(_tunnelSub?.cancel());
     final tunnel = tunnelManager;
     tunnelManager = null;
