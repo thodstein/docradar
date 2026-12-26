@@ -63,7 +63,7 @@ jobs:
           Get-ChildItem dist
 
       - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: DocRadar-windows-x64-release
           path: |
@@ -154,7 +154,7 @@ jobs:
           grep -q "certificate SHA-256 digest: 02e03296900427192c369acf5af9ac37a57e49775c3da481ef37f75b4124f40c" "$LOG"
 
       - name: Upload Android artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: DocRadar-android
           path: dist/*
@@ -168,12 +168,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: DocRadar-windows-x64-release
           path: staging/windows
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: DocRadar-android
           path: staging/android
@@ -222,7 +222,7 @@ jobs:
           ls -lh dist
 
       - name: Upload offline update package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: DocRadar-update-package
           path: dist/*

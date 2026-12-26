@@ -1,12 +1,17 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' as d;
 import 'package:docradar/app/app_controller.dart';
 import 'package:docradar/app/scope.dart';
 import 'package:docradar/app/theme.dart';
 import 'package:docradar/core/crypto/crypto_service.dart';
+import 'package:docradar/core/database/app_database.dart';
 import 'package:docradar/core/platform/app_paths_resolver.dart';
+import 'package:docradar/data/models.dart';
 import 'package:docradar/features/archive/presentation/archive_mobile_screen.dart';
 import 'package:docradar/features/archive/presentation/routing_rules_screen.dart';
+import 'package:docradar/features/archive/presentation/widgets/routing_suggestion_bar.dart';
 import 'package:docradar/ui/screens/sync_screen.dart';
 import 'package:docradar/ui/widgets/duplicate_resolution_dialog.dart';
 import 'package:flutter/material.dart';
@@ -140,6 +145,93 @@ void main() {
       await tester.tap(find.byKey(const Key('dup-action-add')));
       await tester.pumpAndSettle();
       expect(chosen, DuplicateResolutionAction.addAnyway);
+
+      // 5. RoutingSuggestionBar renders AI source tag and 1-click alternative chip.
+      final wsId = controller.workspaces.first.id;
+      final (primaryFolder, altFolder, suggestedDoc) = (await tester.runAsync(
+        () async {
+          final f1 = await controller.archiveRepo.createFolder(
+            workspaceId: wsId,
+            name: 'ПБ',
+          );
+          final f2 = await controller.archiveRepo.createFolder(
+            workspaceId: wsId,
+            name: 'ТБ',
+          );
+          final doc = await controller.repo.createDocument(
+            DocumentDraft(
+              workspaceId: wsId,
+              title: 'Акт проверки ИИ',
+              docType: 'act',
+            ),
+          );
+          await controller.repo.patchDocument(
+            doc.id,
+            DocumentsCompanion(
+              autoRoutedRuleId: const d.Value('ai_local'),
+              routingConfidence: const d.Value(0.72),
+              routingConfirmed: const d.Value(0),
+              customFieldsJson: d.Value(
+                jsonEncode({
+                  'routing_suggestion_path': 'ПБ',
+                  'routing_suggestion_folder_id': f1.id,
+                  'routing_suggestion_rule_id': 'ai_local',
+                  'routing_suggestion_source': 'ai_local',
+                  'routing_suggestion_alternatives': [
+                    {
+                      'folder_id': f1.id,
+                      'resolved_path': 'ПБ',
+                      'confidence': 0.72,
+                      'source': 'ai_local',
+                    },
+                    {
+                      'folder_id': f2.id,
+                      'resolved_path': 'ТБ',
+                      'confidence': 0.64,
+                      'source': 'taxonomy',
+                    },
+                  ],
+                }),
+              ),
+            ),
+          );
+          await controller.refresh();
+          return (f1, f2, controller.viewById(doc.id)!);
+        },
+      ))!;
+
+      await tester.pumpWidget(
+        AppScope(
+          controller: controller,
+          child: MaterialApp(
+            theme: DocRadarTheme.light(),
+            home: Scaffold(body: RoutingSuggestionBar(view: suggestedDoc)),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.textContaining('Локальный ИИ'), findsOneWidget);
+      expect(find.byKey(Key('routing-alt-${altFolder.id}')), findsOneWidget);
+      expect(find.byKey(Key('routing-alt-${primaryFolder.id}')), findsNothing);
+      expect(controller.busy, isFalse);
+      await tester.tap(find.byKey(Key('routing-alt-${altFolder.id}')));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      for (var i = 0; i < 200; i++) {
+        final current = controller.viewById(suggestedDoc.id);
+        if (current != null &&
+            current.doc.folderId == altFolder.id &&
+            current.doc.routingConfirmed == 1) {
+          break;
+        }
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump(const Duration(milliseconds: 25));
+      }
+      final updated = controller.viewById(suggestedDoc.id)!;
+      expect(updated.doc.folderId, altFolder.id);
+      expect(updated.doc.routingConfirmed, 1);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

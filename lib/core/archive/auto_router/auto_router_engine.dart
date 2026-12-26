@@ -751,6 +751,14 @@ class AutoRouterEngine {
       custom['routing_suggestion_folder_id'] = decision.targetFolderId;
       custom['routing_suggestion_rule_id'] =
           decision.matchedRuleId ?? decision.source;
+      custom['routing_suggestion_source'] = decision.source;
+      if (decision.alternatives.isNotEmpty) {
+        custom['routing_suggestion_alternatives'] = [
+          for (final a in decision.alternatives) a.toJson(),
+        ];
+      } else {
+        custom.remove('routing_suggestion_alternatives');
+      }
       final actionOnly =
           decision.targetFolderId == null &&
           decision.resolvedPath.trim().isEmpty &&

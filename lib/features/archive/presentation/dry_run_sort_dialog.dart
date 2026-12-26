@@ -131,6 +131,45 @@ class _DryRunSortDialogState extends State<DryRunSortDialog> {
         reason: '${row.decision.reason} (папка изменена вручную)',
         matchedRuleId: row.decision.matchedRuleId,
         autoActions: row.decision.autoActions,
+        alternatives: row.decision.alternatives,
+      );
+    });
+  }
+
+  void _selectAlternative(_DryRow row, RoutingAlternative alt) {
+    final prev = row.decision;
+    final pool = <RoutingAlternative>[];
+    void addUnique(RoutingAlternative candidate) {
+      if (candidate.folderId.isEmpty) return;
+      if (pool.any((a) => a.folderId == candidate.folderId)) return;
+      pool.add(candidate);
+    }
+
+    if ((prev.targetFolderId ?? '').isNotEmpty) {
+      addUnique(
+        RoutingAlternative(
+          folderId: prev.targetFolderId!,
+          resolvedPath: prev.resolvedPath,
+          confidence: prev.confidence,
+          source: prev.source,
+        ),
+      );
+    }
+    for (final existing in prev.alternatives) {
+      addUnique(existing);
+    }
+    addUnique(alt);
+    setState(() {
+      row.decision = RoutingDecision(
+        documentId: prev.documentId,
+        targetFolderId: alt.folderId,
+        resolvedPath: alt.resolvedPath,
+        confidence: alt.confidence,
+        source: alt.source,
+        reason: 'Выбрана альтернатива (${_sourceLabel(alt.source)})',
+        matchedRuleId: prev.matchedRuleId,
+        autoActions: prev.autoActions,
+        alternatives: pool,
       );
     });
   }
@@ -383,31 +422,65 @@ class _DryRunSortDialogState extends State<DryRunSortDialog> {
             ),
             Expanded(
               flex: 3,
-              child: InkWell(
-                onTap: _busy ? null : () => _overrideFolder(row),
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        row.decision.resolvedPath.isEmpty
-                            ? '—'
-                            : row.decision.resolvedPath,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.primary,
-                          fontWeight: FontWeight.w600,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  InkWell(
+                    onTap: _busy ? null : () => _overrideFolder(row),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            row.decision.resolvedPath.isEmpty
+                                ? '—'
+                                : row.decision.resolvedPath,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          Icons.edit_outlined,
+                          size: 14,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 4),
-                    Icon(
-                      Icons.edit_outlined,
-                      size: 14,
-                      color: theme.colorScheme.primary,
+                  ),
+                  if (row.decision.alternatives.any(
+                    (a) => a.folderId != row.decision.targetFolderId,
+                  )) ...[
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: [
+                        for (final alt
+                            in row.decision.alternatives
+                                .where(
+                                  (a) =>
+                                      a.folderId != row.decision.targetFolderId,
+                                )
+                                .take(2))
+                          ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              '${alt.resolvedPath} (${(alt.confidence * 100).round()}%)',
+                              style: const TextStyle(fontSize: 10.5),
+                            ),
+                            onPressed: _busy
+                                ? null
+                                : () => _selectAlternative(row, alt),
+                          ),
+                      ],
                     ),
                   ],
-                ),
+                ],
               ),
             ),
             Expanded(
@@ -473,6 +546,34 @@ class _DryRunSortDialogState extends State<DryRunSortDialog> {
               ),
             ),
           ),
+          if (row.decision.alternatives.any(
+            (a) => a.folderId != row.decision.targetFolderId,
+          ))
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  for (final alt
+                      in row.decision.alternatives
+                          .where(
+                            (a) => a.folderId != row.decision.targetFolderId,
+                          )
+                          .take(2))
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(
+                        '${alt.resolvedPath} (${(alt.confidence * 100).round()}%)',
+                        style: const TextStyle(fontSize: 10.5),
+                      ),
+                      onPressed: _busy
+                          ? null
+                          : () => _selectAlternative(row, alt),
+                    ),
+                ],
+              ),
+            ),
           Text(
             '${_sourceLabel(row.decision.source)} · ${row.decision.reason} · $conf%',
             maxLines: 2,

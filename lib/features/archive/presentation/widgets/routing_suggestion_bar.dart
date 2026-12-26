@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../app/scope.dart';
 import '../../../../data/models.dart';
+import '../../domain/routing_decision.dart';
 import 'folder_tree_widget.dart';
 
 /// Quick-action bar above a document card:
@@ -88,7 +89,38 @@ class RoutingSuggestionBar extends StatelessWidget {
       await controller.dismissRoutingSuggestion(view.id);
     }
 
+    final sourceRaw = (custom['routing_suggestion_source'] ?? '').toString().trim();
+    final sourceLabel = switch (sourceRaw) {
+      'ai_local' => 'Локальный ИИ',
+      'ai_api' => 'ИИ API',
+      'ml_tfidf' => 'Локальное обучение',
+      'taxonomy' => 'Ключевые слова',
+      'rule' => 'Правило',
+      _ => '',
+    };
+    final primaryFolderId = suggestionFolderId ?? view.doc.folderId;
+    final rawAlts = custom['routing_suggestion_alternatives'];
+    final alternatives = <RoutingAlternative>[];
+    if (rawAlts is List) {
+      for (final item in rawAlts) {
+        if (item is Map) {
+          final alt = RoutingAlternative.fromJson(
+            item.cast<String, dynamic>(),
+          );
+          if (alt.folderId.isEmpty || alt.folderId == primaryFolderId) continue;
+          if (!controller.archiveFolders.any(
+            (f) => f.id == alt.folderId && f.isDeleted == 0,
+          )) {
+            continue;
+          }
+          if (alternatives.any((a) => a.folderId == alt.folderId)) continue;
+          alternatives.add(alt);
+          if (alternatives.length >= 2) break;
+        }
+      }
+    }
     final color = auto ? theme.colorScheme.primary : theme.colorScheme.tertiary;
+    final sourceSuffix = sourceLabel.isNotEmpty ? ' · $sourceLabel' : '';
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -109,10 +141,10 @@ class RoutingSuggestionBar extends StatelessWidget {
           ),
           Text(
             actionOnlySuggestion
-                ? 'Предложены автодействия правила${confidence > 0 ? ' ($confidence%)' : ''}'
+                ? 'Предложены автодействия правила${confidence > 0 ? ' ($confidence%)' : ''}$sourceSuffix'
                 : auto
-                ? 'Авто: $path${confidence > 0 ? ' ($confidence%)' : ''}'
-                : 'Предложено: $path${confidence > 0 ? ' ($confidence%)' : ''}',
+                ? 'Авто: $path${confidence > 0 ? ' ($confidence%)' : ''}$sourceSuffix'
+                : 'Предложено: $path${confidence > 0 ? ' ($confidence%)' : ''}$sourceSuffix',
             style: theme.textTheme.labelLarge?.copyWith(
               fontWeight: FontWeight.w700,
               color: color,
@@ -140,6 +172,23 @@ class RoutingSuggestionBar extends StatelessWidget {
               style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
               child: const Text('Отклонить'),
             ),
+          if (alternatives.isNotEmpty)
+            for (final alt in alternatives)
+              ActionChip(
+                key: Key('routing-alt-${alt.folderId}'),
+                visualDensity: VisualDensity.compact,
+                avatar: const Icon(Icons.subdirectory_arrow_right_rounded, size: 14),
+                label: Text(
+                  '${alt.resolvedPath} (${(alt.confidence * 100).round()}%)',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                onPressed: controller.busy
+                    ? null
+                    : () => controller.acceptRoutingSuggestion(
+                          view.id,
+                          alt.folderId,
+                        ),
+              ),
         ],
       ),
     );
