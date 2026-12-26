@@ -9,6 +9,18 @@ const String updateManifestFileName = 'docradar_update.json';
 /// Hard cap for downloaded update packages (the APK is currently ~170 MB).
 const int maxUpdateFileBytes = 2 * 1024 * 1024 * 1024;
 
+/// Trims whitespace and removes matching surrounding quotes (`"..."` / `'...'`)
+/// produced by Windows Explorer's «Copy as path».
+String normalizeUpdatePath(String raw) {
+  var s = raw.trim();
+  while (s.length >= 2 &&
+      ((s.startsWith('"') && s.endsWith('"')) ||
+          (s.startsWith("'") && s.endsWith("'")))) {
+    s = s.substring(1, s.length - 1).trim();
+  }
+  return s;
+}
+
 const Set<String> _windowsReservedNames = {
   'CON',
   'PRN',
@@ -182,6 +194,7 @@ class UpdateCandidate {
     required this.platformKey,
     this.source = 'local',
     this.sourceLabel = 'Локальная папка',
+    this.hasManifest = true,
   });
 
   final UpdateManifest manifest;
@@ -192,6 +205,10 @@ class UpdateCandidate {
   /// `local` | `mirror` | `github`.
   final String source;
   final String sourceLabel;
+
+  /// False for manifest-free local `.zip`/`.apk` updates selected or found
+  /// directly without `docradar_update.json`.
+  final bool hasManifest;
 
   String get version => manifest.version;
   int get buildNumber => manifest.buildNumber;

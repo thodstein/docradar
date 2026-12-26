@@ -802,4 +802,313 @@ void main() {
       expect(old.autoUpdateMirrorUrl, '');
     });
   });
+
+  group('Manifest-free local folder & single-file updates (1.5.2+18)', () {
+    test('normalizeUpdatePath strips surrounding quotes and whitespace', () {
+      expect(normalizeUpdatePath(r'  "D:\Updates\DocRadar"  '), r'D:\Updates\DocRadar');
+      expect(normalizeUpdatePath(r"'D:\Updates\DocRadar'"), r'D:\Updates\DocRadar');
+      expect(normalizeUpdatePath(r'D:\Updates\DocRadar'), r'D:\Updates\DocRadar');
+      expect(normalizeUpdatePath('   '), '');
+    });
+
+    test('Windows manifest-free folder detects newer DocRadar ZIP, ignores junk, and reports upToDate', () async {
+      final root = Directory.systemTemp.createTempSync('docradar_direct_win_');
+      addTearDown(() {
+        try {
+          root.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final folder = Directory(p.join(root.path, 'updates'))..createSync();
+      // Unrelated ZIP must be ignored/rejected.
+      File(p.join(folder.path, 'photos.zip')).writeAsBytesSync(
+        _zipBytes({
+          'cat.jpg': [1, 2, 3],
+        }),
+      );
+      final svc = UpdateService(platformKeyOverride: 'windows');
+      final junkOnly = await svc.checkSources(
+        localFolder: folder,
+        includeMirror: false,
+        includeGitHub: false,
+      );
+      expect(junkOnly.hasUpdate, isFalse);
+
+      // Valid wrapped DocRadar Portable ZIP with web_client/version.json (newer).
+      final validZip = _zipBytes({
+        'DocRadar_Portable_Win64/docradar.exe': [1, 2, 3, 4],
+        'DocRadar_Portable_Win64/web_client/version.json': utf8.encode(
+          jsonEncode({
+            'app_name': 'docradar',
+            'version': '99.1.0',
+            'build_number': '99',
+          }),
+        ),
+      });
+      File(p.join(folder.path, 'DocRadar_Portable_Win64.zip'))
+          .writeAsBytesSync(validZip);
+
+      final found = await svc.checkSources(
+        localFolder: Directory('"${folder.path}"'),
+        includeMirror: false,
+        includeGitHub: false,
+      );
+      expect(found.status, UpdateCheckStatus.updateAvailable);
+      expect(found.hasUpdate, isTrue);
+      expect(found.candidate!.hasManifest, isFalse);
+      expect(found.candidate!.version, '99.1.0');
+      expect(found.candidate!.buildNumber, 99);
+      expect(
+        found.candidate!.spec.sha256,
+        sha256.convert(validZip).toString(),
+      );
+
+      // Replace with current version -> upToDate.
+      File(p.join(folder.path, 'DocRadar_Portable_Win64.zip')).writeAsBytesSync(
+        _zipBytes({
+          'docradar.exe': [1, 2, 3],
+          'web_client/version.json': utf8.encode(
+            jsonEncode({
+              'app_name': 'docradar',
+              'version': appVersionName,
+              'build_number': '$appVersionCode',
+            }),
+          ),
+        }),
+      );
+      final upToDate = await svc.checkSources(
+        localFolder: folder,
+        includeMirror: false,
+        includeGitHub: false,
+      );
+      expect(upToDate.status, UpdateCheckStatus.upToDate);
+
+      // Direct inspectPackageFile allows same-version reinstall.
+      final reinstall = await svc.inspectPackageFile(
+        File(p.join(folder.path, 'DocRadar_Portable_Win64.zip')),
+        allowSameOrOlder: true,
+      );
+      expect(reinstall.status, UpdateCheckStatus.updateAvailable);
+      expect(reinstall.candidate!.hasManifest, isFalse);
+    });
+
+    test('Android manifest-free folder inspects APK, rejects foreign package, and reports upToDate', () async {
+      final root = Directory.systemTemp.createTempSync('docradar_direct_apk_');
+      addTearDown(() {
+        try {
+          root.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final folder = Directory(p.join(root.path, 'updates'))..createSync();
+      final apkBytes = _zipBytes({
+        'AndroidManifest.xml': [1, 2, 3],
+        'classes.dex': [4, 5, 6],
+      });
+      File(p.join(folder.path, 'DocRadar-android-release-universal.apk'))
+          .writeAsBytesSync(apkBytes);
+
+      ApkPackageInfo fakeInfo = const ApkPackageInfo(
+        packageName: 'com.other.app',
+        appPackageName: 'ru.docradar.docradar',
+        versionName: '99.0.0',
+        versionCode: 99,
+      );
+      final svc = UpdateService(
+        platformKeyOverride: 'android',
+        apkInspector: (_) async => fakeInfo,
+      );
+
+      final foreign = await svc.checkFolder(folder, allowDirectPackage: true);
+      expect(foreign.hasUpdate, isFalse);
+      expect(foreign.message, contains('com.other.app'));
+
+      fakeInfo = const ApkPackageInfo(
+        packageName: 'ru.docradar.docradar',
+        appPackageName: 'ru.docradar.docradar',
+        versionName: '99.2.0',
+        versionCode: 99,
+      );
+      final newer = await svc.checkFolder(folder, allowDirectPackage: true);
+      expect(newer.status, UpdateCheckStatus.updateAvailable);
+      expect(newer.candidate!.hasManifest, isFalse);
+      expect(newer.candidate!.version, '99.2.0');
+      expect(newer.candidate!.buildNumber, 99);
+
+      fakeInfo = const ApkPackageInfo(
+        packageName: 'ru.docradar.docradar',
+        appPackageName: 'ru.docradar.docradar',
+        versionName: appVersionName,
+        versionCode: appVersionCode,
+      );
+      final same = await svc.checkFolder(folder, allowDirectPackage: true);
+      expect(same.status, UpdateCheckStatus.upToDate);
+    });
+
+    test(
+      'Windows updater script handles wrapped root folder ZIP while preserving all user data',
+      () async {
+        final root = Directory.systemTemp.createTempSync(
+          'docradar_ps_wrapped_',
+        );
+        addTearDown(() {
+          try {
+            root.deleteSync(recursive: true);
+          } catch (_) {}
+        });
+        final targetDir = Directory(p.join(root.path, 'app'))
+          ..createSync(recursive: true);
+        final stageDir = Directory(p.join(root.path, 'staged'))
+          ..createSync(recursive: true);
+
+        void writeText(Directory base, String rel, String content) {
+          final f = File(p.join(base.path, rel));
+          f.parent.createSync(recursive: true);
+          f.writeAsStringSync(content);
+        }
+
+        writeText(targetDir, 'docradar.exe', 'EXE_V1');
+        writeText(targetDir, 'portable.mode', 'KEEP_PORTABLE');
+        writeText(targetDir, 'data/vault/docradar.db', 'KEEP_DB');
+        writeText(targetDir, 'data/config.json', 'KEEP_CFG');
+        writeText(targetDir, 'data/secrets.enc', 'KEEP_SEC');
+
+        final zipFile = File(p.join(stageDir.path, 'wrapped.zip'))
+          ..writeAsBytesSync(
+            _zipBytes({
+              'DocRadar_Portable_Win64/docradar.exe': utf8.encode('EXE_V2'),
+              'DocRadar_Portable_Win64/data/flutter_assets/app.so': utf8.encode(
+                'APP_V2',
+              ),
+              'DocRadar_Portable_Win64/data/vault/docradar.db': utf8.encode(
+                'OVERWRITE_ATTEMPT',
+              ),
+              'DocRadar_Portable_Win64/data/config.json': utf8.encode(
+                'OVERWRITE_CFG',
+              ),
+              'DocRadar_Portable_Win64/portable.mode': utf8.encode(
+                'OVERWRITE_MARKER',
+              ),
+            }),
+          );
+        final logFile = File(p.join(stageDir.path, 'update_log.txt'));
+
+        final result = await Process.run(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-EncodedCommand',
+            UpdateService.windowsUpdaterEncodedCommand,
+          ],
+          environment: {
+            'DOCRADAR_UPDATE_PID': '999999',
+            'DOCRADAR_UPDATE_ZIP': zipFile.path,
+            'DOCRADAR_UPDATE_TARGET': targetDir.path,
+            'DOCRADAR_UPDATE_EXE': p.join(targetDir.path, 'docradar.exe'),
+            'DOCRADAR_UPDATE_LOG': logFile.path,
+            'DOCRADAR_UPDATE_PORTABLE': '1',
+            'DOCRADAR_UPDATE_NO_LAUNCH': '1',
+          },
+        );
+        expect(
+          result.exitCode,
+          0,
+          reason:
+              'stderr: ${result.stderr}\nlog: ${logFile.existsSync() ? logFile.readAsStringSync() : ''}',
+        );
+        expect(
+          File(p.join(targetDir.path, 'docradar.exe')).readAsStringSync(),
+          'EXE_V2',
+        );
+        expect(
+          File(
+            p.join(targetDir.path, 'data/flutter_assets/app.so'),
+          ).readAsStringSync(),
+          'APP_V2',
+        );
+        expect(
+          Directory(p.join(targetDir.path, 'DocRadar_Portable_Win64'))
+              .existsSync(),
+          isFalse,
+        );
+        expect(
+          File(p.join(targetDir.path, 'portable.mode')).readAsStringSync(),
+          'KEEP_PORTABLE',
+        );
+        expect(
+          File(
+            p.join(targetDir.path, 'data/vault/docradar.db'),
+          ).readAsStringSync(),
+          'KEEP_DB',
+        );
+        expect(
+          File(p.join(targetDir.path, 'data/config.json')).readAsStringSync(),
+          'KEEP_CFG',
+        );
+        expect(
+          File(p.join(targetDir.path, 'data/secrets.enc')).readAsStringSync(),
+          'KEEP_SEC',
+        );
+      },
+      skip: !Platform.isWindows,
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
+
+    test('autoUpdateAutoInstall does not silently install manifest-free packages', () async {
+      final root = Directory.systemTemp.createTempSync('docradar_no_auto_');
+      final folder = Directory(p.join(root.path, 'updates'))..createSync();
+      File(p.join(folder.path, 'DocRadar_Portable_Win64.zip')).writeAsBytesSync(
+        _zipBytes({
+          'docradar.exe': [1, 2, 3],
+          'web_client/version.json': utf8.encode(
+            jsonEncode({
+              'app_name': 'docradar',
+              'version': '99.5.0',
+              'build_number': '99',
+            }),
+          ),
+        }),
+      );
+      var installerRan = false;
+      final svc = UpdateService(
+        platformKeyOverride: 'windows',
+        windowsUpdater: (_, _, _) async {
+          installerRan = true;
+          return true;
+        },
+        exitApp: (_) {},
+      );
+      final controller = AppController(
+        rootDirOverride: root,
+        secureStore: MemoryKeyStore(),
+        kdfParams: KdfParams.fast,
+        useLocalAuth: false,
+        updateService: svc,
+      );
+      addTearDown(() async {
+        try {
+          if (controller.isUnlocked) await controller.lock();
+        } catch (_) {}
+        controller.dispose();
+        try {
+          root.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      await controller.init();
+      await controller.updateSettings((s) {
+        s.autoUpdateEnabled = false;
+        s.autoUpdateOnlineEnabled = false;
+        s.autoUpdateAutoInstall = true;
+        s.autoUpdateFolder = folder.path;
+      });
+      await controller.createVault('Correct-Horse-9');
+      controller.acknowledgeRecoveryKey();
+      final res = await controller.checkForUpdates(silent: true);
+      expect(res.hasUpdate, isTrue);
+      expect(res.candidate!.hasManifest, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(installerRan, isFalse);
+    });
+  });
 }

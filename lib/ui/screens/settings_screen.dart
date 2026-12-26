@@ -310,15 +310,71 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _saveUpdateFolder() async {
+    final cleaned = normalizeUpdatePath(_updateFolder.text);
+    _updateFolder.text = cleaned;
     final controller = AppScope.read(context);
-    await controller.updateSettings(
-      (s) => s.autoUpdateFolder = _updateFolder.text.trim(),
-    );
+    await controller.updateSettings((s) => s.autoUpdateFolder = cleaned);
     _say(
-      _updateFolder.text.trim().isEmpty
+      cleaned.isEmpty
           ? 'Папка обновлений по умолчанию: ${controller.updateFolder.path}'
-          : 'Папка обновлений сохранена: ${_updateFolder.text.trim()}',
+          : 'Папка обновлений сохранена: $cleaned',
     );
+  }
+
+  Future<void> _installUpdateFromFile() async {
+    if (_working) return;
+    final controller = AppScope.read(context);
+    final isAndroid = !kIsWeb && Platform.isAndroid;
+    try {
+      final picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: isAndroid ? const ['apk'] : const ['zip'],
+        dialogTitle: isAndroid
+            ? 'Выберите APK обновления DocRadar'
+            : 'Выберите ZIP-архив обновления DocRadar',
+      );
+      if (picked.isEmpty || !mounted) return;
+      final pf = picked.first;
+      File? file;
+      File? tempCopy;
+      if (pf.path != null && File(pf.path!).existsSync()) {
+        file = File(pf.path!);
+      } else {
+        final bytes = await pf.readAsBytes();
+        final tmp = File(
+          p.join(
+            controller.updatePickedFolder.path,
+            pf.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_'),
+          ),
+        );
+        tmp.parent.createSync(recursive: true);
+        await tmp.writeAsBytes(bytes, flush: true);
+        file = tmp;
+        tempCopy = tmp;
+      }
+      setState(() {
+        _working = true;
+        _message = null;
+      });
+      final res = await controller.prepareLocalUpdateFile(file);
+      if (tempCopy != null && tempCopy.existsSync()) {
+        try {
+          tempCopy.deleteSync();
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() => _working = false);
+      if (!res.hasUpdate) {
+        _say(res.message, error: true);
+        return;
+      }
+      await _installUpdate();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _working = false);
+        _say('Не удалось выбрать файл обновления: $e', error: true);
+      }
+    }
   }
 
   Future<void> _saveUpdateMirror() async {
@@ -356,6 +412,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _checkUpdates() async {
     if (_working) return;
     final controller = AppScope.read(context);
+    final cleanedFolder = normalizeUpdatePath(_updateFolder.text);
+    _updateFolder.text = cleanedFolder;
+    final rawMirror = normalizeUpdatePath(_updateMirror.text);
+    _updateMirror.text = rawMirror;
+    final mirrorUri = Uri.tryParse(rawMirror);
+    final validMirror =
+        rawMirror.isEmpty ||
+        mirrorUri == null ||
+        !(mirrorUri.scheme == 'http' || mirrorUri.scheme == 'https') ||
+        _isValidMirrorUrl(mirrorUri);
+    await controller.updateSettings((s) {
+      s.autoUpdateFolder = cleanedFolder;
+      if (validMirror) s.autoUpdateMirrorUrl = rawMirror;
+    });
     setState(() {
       _working = true;
       _message = null;
@@ -1896,6 +1966,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   Icons.drive_folder_upload_outlined,
                                 ),
                               ),
+                              if (!kIsWeb && !Platform.isAndroid && !Platform.isIOS)
+                                IconButton(
+                                  tooltip: 'Открыть папку обновлений',
+                                  onPressed: _working
+                                      ? null
+                                      : () async {
+                                          await _saveUpdateFolder();
+                                          await controller.openUpdateFolder();
+                                        },
+                                  icon: const Icon(Icons.folder_open_rounded),
+                                ),
                               IconButton(
                                 tooltip: 'Сохранить папку',
                                 onPressed: _working ? null : _saveUpdateFolder,
@@ -1905,7 +1986,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'По умолчанию: ${controller.updateFolder.path}. Локальная/сетевая папка с docradar_update.json и файлом пакета (Windows — zip, Android — universal APK) — работает полностью офлайн.',
+                            'По умолчанию: ${controller.updateFolder.path}. Можно положить docradar_update.json + пакет либо просто скопировать .zip (Windows) / .apk (Android) без манифеста — всё проверяется и устанавливается офлайн с сохранением данных.',
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                               height: 1.4,
@@ -1997,6 +2078,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     'Установить ${controller.availableUpdate!.version}',
                                   ),
                                 ),
+                              OutlinedButton.icon(
+                                key: const Key('settings-install-update-file'),
+                                onPressed: _working || controller.updateChecking
+                                    ? null
+                                    : _installUpdateFromFile,
+                                icon: const Icon(
+                                  Icons.upload_file_rounded,
+                                  size: 17,
+                                ),
+                                label: Text(
+                                  !kIsWeb && Platform.isAndroid
+                                      ? 'Из файла (.apk)'
+                                      : 'Из файла (.zip)',
+                                ),
+                              ),
                               OutlinedButton.icon(
                                 onPressed: () => context.go('/releases'),
                                 icon: const Icon(

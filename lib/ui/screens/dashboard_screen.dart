@@ -1,9 +1,11 @@
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:path/path.dart' as p;
 
 import '../../app/app_controller.dart';
 import '../../app/scope.dart';
@@ -55,7 +57,71 @@ class DashboardScreen extends StatelessWidget {
         'Установлена актуальная версия $appVersionName (сборка $appVersionCode).',
       );
     } else {
-      showSnack(context, res.message, error: true);
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(res.message),
+          action: SnackBarAction(
+            label: 'Из файла',
+            onPressed: () => _pickAndInstallUpdateFile(context, controller),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _pickAndInstallUpdateFile(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    final isAndroid = !kIsWeb && Platform.isAndroid;
+    try {
+      final picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: isAndroid ? const ['apk'] : const ['zip'],
+        dialogTitle: isAndroid
+            ? 'Выберите APK обновления DocRadar'
+            : 'Выберите ZIP-архив обновления DocRadar',
+      );
+      if (picked.isEmpty || !context.mounted) return;
+      final pf = picked.first;
+      File file;
+      File? tempCopy;
+      if (pf.path != null && File(pf.path!).existsSync()) {
+        file = File(pf.path!);
+      } else {
+        final bytes = await pf.readAsBytes();
+        final tmp = File(
+          p.join(
+            controller.updatePickedFolder.path,
+            pf.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_'),
+          ),
+        );
+        tmp.parent.createSync(recursive: true);
+        await tmp.writeAsBytes(bytes, flush: true);
+        file = tmp;
+        tempCopy = tmp;
+      }
+      final res = await controller.prepareLocalUpdateFile(file);
+      if (tempCopy != null && tempCopy.existsSync()) {
+        try {
+          tempCopy.deleteSync();
+        } catch (_) {}
+      }
+      if (!context.mounted) return;
+      if (!res.hasUpdate) {
+        showSnack(context, res.message, error: true);
+        return;
+      }
+      await _installUpdate(context, controller);
+    } catch (e) {
+      if (context.mounted) {
+        showSnack(
+          context,
+          'Не удалось выбрать файл обновления: $e',
+          error: true,
+        );
+      }
     }
   }
 
@@ -66,9 +132,12 @@ class DashboardScreen extends StatelessWidget {
     final cand = controller.availableUpdate;
     if (cand == null) return;
     final isAndroid = !kIsWeb && Platform.isAndroid;
+    final manifestNote = cand.hasManifest
+        ? ''
+        : ' (без манифеста — проверена структура и SHA-256)';
     final message = isAndroid
-        ? 'Обновление ${cand.version} (сборка ${cand.buildNumber}) установится поверх текущей версии через системный установщик Android (APK). Все документы, хранилище, база данных, биометрия и настройки полностью сохранятся.'
-        : 'Обновление ${cand.version} (сборка ${cand.buildNumber}) установится поверх текущей версии без переустановки. Все документы, зашифрованное хранилище, база данных, ключи и настройки полностью сохранятся. Приложение закроет хранилище, обновит файлы и автоматически перезапустится.';
+        ? 'Обновление ${cand.version} (сборка ${cand.buildNumber})$manifestNote установится поверх текущей версии через системный установщик Android (APK). Все документы, хранилище, база данных, биометрия и настройки полностью сохранятся.'
+        : 'Обновление ${cand.version} (сборка ${cand.buildNumber})$manifestNote установится поверх текущей версии без переустановки. Все документы, зашифрованное хранилище, база данных, ключи и настройки полностью сохранятся. Приложение закроет хранилище, обновит файлы и автоматически перезапустится.';
     final ok = await confirmAction(
       context,
       title: 'Установить обновление ${cand.version}?',

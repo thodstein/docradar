@@ -1,6 +1,7 @@
 package ru.docradar.docradar
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -81,6 +82,10 @@ class MainActivity : FlutterFragmentActivity() {
                     val path = call.arguments as? String ?: ""
                     result.success(installApk(path))
                 }
+                "inspectApk" -> {
+                    val path = call.arguments as? String ?: ""
+                    result.success(inspectApk(path))
+                }
                 else -> result.notImplemented()
             }
         }
@@ -112,6 +117,37 @@ class MainActivity : FlutterFragmentActivity() {
             "started"
         } catch (e: Exception) {
             "error: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    private fun inspectApk(path: String): Map<String, Any>? {
+        if (path.isBlank()) return null
+        return try {
+            val file = File(path)
+            if (!file.exists() || !file.isFile) return null
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageArchiveInfo(
+                    file.absolutePath,
+                    PackageManager.PackageInfoFlags.of(0),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+            } ?: return null
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            mapOf(
+                "packageName" to (info.packageName ?: ""),
+                "appPackageName" to packageName,
+                "versionName" to (info.versionName ?: ""),
+                "versionCode" to versionCode,
+            )
+        } catch (_: Exception) {
+            null
         }
     }
 

@@ -1246,9 +1246,76 @@ class AppController extends ChangeNotifier {
   /// Folder scanned for `docradar_update.json` + package (default
   /// `<appDir>/updates`).
   Directory get updateFolder {
-    final custom = settings.autoUpdateFolder.trim();
+    final custom = normalizeUpdatePath(settings.autoUpdateFolder);
     if (custom.isNotEmpty) return Directory(custom);
     return UpdateService.defaultFolder(appDir);
+  }
+
+  Directory get updatePickedFolder => UpdateService.pickedFolder(appDir);
+
+  /// Opens the configured update folder in the OS file manager (desktop).
+  Future<bool> openUpdateFolder() async {
+    if (kIsWeb || Platform.isAndroid || Platform.isIOS) return false;
+    try {
+      final dir = updateFolder;
+      dir.createSync(recursive: true);
+      if (Platform.isWindows) {
+        await Process.start('explorer.exe', [dir.path]);
+        return true;
+      }
+      if (Platform.isMacOS) {
+        await Process.start('open', [dir.path]);
+        return true;
+      }
+      if (Platform.isLinux) {
+        await Process.start('xdg-open', [dir.path]);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// Stages a manually selected `.zip`/`.apk` into `.picked/` and validates it
+  /// without requiring `docradar_update.json`.
+  Future<UpdateCheckResult> prepareLocalUpdateFile(File file) async {
+    try {
+      final pickedDir = updatePickedFolder;
+      if (pickedDir.existsSync()) {
+        try {
+          pickedDir.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+      pickedDir.createSync(recursive: true);
+      final rawName = p.basename(file.path);
+      final safeName = rawName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      final staged = File(p.join(pickedDir.path, safeName));
+      await file.copy(staged.path);
+      final result = await updateService.inspectPackageFile(
+        staged,
+        source: 'local',
+        sourceLabel: 'Локальный файл (без манифеста)',
+        allowSameOrOlder: true,
+      );
+      if (!result.hasUpdate) {
+        try {
+          if (staged.existsSync()) staged.deleteSync();
+        } catch (_) {}
+      }
+      if (_disposed) return result;
+      updateCheck = result;
+      availableUpdate = result.hasUpdate ? result.candidate : null;
+      lastUpdateCheckAt = DateTime.now();
+      updateMessage = result.message;
+      notifyListeners();
+      return result;
+    } catch (e) {
+      return UpdateCheckResult(
+        status: UpdateCheckStatus.error,
+        source: 'local',
+        sourceLabel: 'Локальный файл (без манифеста)',
+        message: 'Не удалось подготовить файл обновления: $e',
+      );
+    }
   }
 
   void _armAutoUpdate() {
@@ -1282,14 +1349,19 @@ class AppController extends ChangeNotifier {
 
   void _cleanupUpdateDownloads({bool all = false}) {
     try {
-      final dir = updateDownloadsFolder;
-      if (!dir.existsSync()) return;
+      final dirs = [
+        updateDownloadsFolder,
+        if (all) updatePickedFolder,
+      ];
       final cutoff = DateTime.now().subtract(const Duration(hours: 24));
-      for (final entity in dir.listSync()) {
-        try {
-          if (!all && entity.statSync().modified.isAfter(cutoff)) continue;
-          entity.deleteSync(recursive: true);
-        } catch (_) {}
+      for (final dir in dirs) {
+        if (!dir.existsSync()) continue;
+        for (final entity in dir.listSync()) {
+          try {
+            if (!all && entity.statSync().modified.isAfter(cutoff)) continue;
+            entity.deleteSync(recursive: true);
+          } catch (_) {}
+        }
       }
     } catch (_) {}
   }
@@ -1420,7 +1492,9 @@ class AppController extends ChangeNotifier {
         SafeLog.warn('Update check: ${result.status.name}', name: 'update');
       }
       final candidate = availableUpdate;
-      if (candidate != null && settings.autoUpdateAutoInstall) {
+      if (candidate != null &&
+          candidate.hasManifest &&
+          settings.autoUpdateAutoInstall) {
         final key = '${candidate.version}+${candidate.buildNumber}';
         if (_autoInstallAttempted != key) {
           _autoInstallAttempted = key;

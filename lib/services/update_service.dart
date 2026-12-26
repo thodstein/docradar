@@ -17,15 +17,46 @@ import 'update_models.dart';
 
 export 'update_models.dart';
 
+/// Metadata extracted from an Android APK archive by the native host.
+class ApkPackageInfo {
+  const ApkPackageInfo({
+    required this.packageName,
+    required this.appPackageName,
+    required this.versionName,
+    required this.versionCode,
+  });
+
+  final String packageName;
+  final String appPackageName;
+  final String versionName;
+  final int versionCode;
+}
+
+class _PackageInspection {
+  const _PackageInspection({
+    required this.ok,
+    this.errorMessage,
+    this.version,
+    this.buildNumber,
+  });
+
+  final bool ok;
+  final String? errorMessage;
+  final String? version;
+  final int? buildNumber;
+}
+
 /// Offline + online auto-updater.
 ///
 /// Sources (checked in parallel, best verified version wins):
 /// * local folder (`<appDir>/updates` or a user-chosen / synced folder);
+///   supports both `docradar_update.json` + package AND direct `.zip`/`.apk`
+///   packages without a manifest;
 /// * configurable mirror (HTTPS base URL with `docradar_update.json` + package,
 ///   loopback HTTP allowed; a local/UNC path is also accepted);
 /// * GitHub Releases (`thodstein/docradar`, `docradar_update.json` asset).
 ///
-/// Every package is checked against the manifest platform/version/size/SHA-256
+/// Every package is checked against platform/structure/version/size/SHA-256
 /// before installation; Windows zips are validated against path traversal.
 /// Network access happens only when the user checks for updates or has enabled
 /// automatic online checks; metadata is public and no tokens are stored.
@@ -33,6 +64,7 @@ class UpdateService {
   UpdateService({
     String? platformKeyOverride,
     Future<String> Function(String apkPath)? androidInstaller,
+    Future<ApkPackageInfo?> Function(String apkPath)? apkInspector,
     Future<bool> Function(UpdateCandidate candidate, Directory appDir, int pid)?
     windowsUpdater,
     void Function(int code)? exitApp,
@@ -41,6 +73,7 @@ class UpdateService {
     UpdateTransport? transport,
   }) : _platformKeyOverride = platformKeyOverride,
        _androidInstaller = androidInstaller,
+       _apkInspector = apkInspector,
        _windowsUpdater = windowsUpdater,
        _exitApp = exitApp ?? exit,
        _sha256File = sha256File,
@@ -59,6 +92,7 @@ class UpdateService {
 
   final String? _platformKeyOverride;
   final Future<String> Function(String apkPath)? _androidInstaller;
+  final Future<ApkPackageInfo?> Function(String apkPath)? _apkInspector;
   final Future<bool> Function(
     UpdateCandidate candidate,
     Directory appDir,
@@ -84,10 +118,400 @@ class UpdateService {
   static Directory defaultFolder(Directory appDir) =>
       Directory(p.join(appDir.path, 'updates'));
 
+  /// Isolated folder for packages picked manually from disk/SAF. Cleaned up
+  /// on lock/dispose.
+  static Directory pickedFolder(Directory appDir) =>
+      Directory(p.join(appDir.path, 'updates', '.picked'));
+
   /// Isolated folder for packages downloaded from GitHub/mirror. Cleaned up
   /// when a check fails or the vault locks.
   static Directory downloadFolder(Directory appDir) =>
       Directory(p.join(appDir.path, 'updates', '.downloads'));
+
+  static Future<ApkPackageInfo?> _defaultApkInspector(String apkPath) async {
+    if (kIsWeb || !Platform.isAndroid) return null;
+    try {
+      final raw = await _updaterChannel.invokeMapMethod<String, dynamic>(
+        'inspectApk',
+        apkPath,
+      );
+      if (raw == null) return null;
+      return ApkPackageInfo(
+        packageName: (raw['packageName'] ?? '').toString().trim(),
+        appPackageName: (raw['appPackageName'] ?? '').toString().trim(),
+        versionName: (raw['versionName'] ?? '').toString().trim(),
+        versionCode: (raw['versionCode'] as num?)?.toInt() ?? 0,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Extracts `(version, buildNumber)` from filenames like
+  /// `DocRadar-1.5.2+18.zip`, `docradar-1.5.2-b18.apk`, or `DocRadar_1.5.2.zip`.
+  static (String?, int?) parseVersionFromFileName(String fileName) {
+    final fullMatch = RegExp(
+      r'(\d+\.\d+\.\d+)(?:[+\-_]b?(\d+))?',
+      caseSensitive: false,
+    ).firstMatch(fileName);
+    if (fullMatch == null) return (null, null);
+    final version = fullMatch.group(1);
+    final build = fullMatch.group(2) == null
+        ? null
+        : int.tryParse(fullMatch.group(2)!);
+    return (version, build);
+  }
+
+  /// Validates a Windows update ZIP (path traversal, presence of `docradar.exe`
+  /// at root or inside a single wrapper folder) and reads `web_client/version.json`
+  /// if present.
+  static _PackageInspection inspectWindowsZip(
+    Uint8List bytes,
+    String fileName,
+  ) {
+    if (!isSafeUpdateZip(bytes)) {
+      return const _PackageInspection(
+        ok: false,
+        errorMessage:
+            'Архив обновления повреждён или содержит недопустимые пути.',
+      );
+    }
+    try {
+      final archive = ZipDecoder().decodeBytes(bytes, verify: true);
+      var hasExe = false;
+      String? version;
+      int? build;
+      for (final f in archive.files) {
+        if (!f.isFile) continue;
+        final norm = f.name.replaceAll('\\', '/').toLowerCase();
+        final segs = norm.split('/').where((s) => s.isNotEmpty).toList();
+        if (segs.isEmpty) continue;
+        if ((segs.length == 1 || segs.length == 2) &&
+            segs.last == 'docradar.exe') {
+          hasExe = true;
+        }
+        if ((segs.length == 2 || segs.length == 3) &&
+            segs[segs.length - 2] == 'web_client' &&
+            segs.last == 'version.json') {
+          try {
+            final raw = utf8.decode(f.content as List<int>);
+            final decoded = jsonDecode(raw);
+            if (decoded is Map) {
+              final appName = (decoded['app_name'] ?? '')
+                  .toString()
+                  .trim()
+                  .toLowerCase();
+              if (appName.isNotEmpty && appName != 'docradar') {
+                return const _PackageInspection(
+                  ok: false,
+                  errorMessage: 'Архив принадлежит другому приложению.',
+                );
+              }
+              final v = (decoded['version'] ?? '').toString().trim();
+              final bRaw = decoded['build_number'];
+              final b = bRaw is num
+                  ? bRaw.toInt()
+                  : int.tryParse(bRaw?.toString() ?? '');
+              if (v.isNotEmpty &&
+                  RegExp(r'^\d+(\.\d+){1,3}$').hasMatch(v)) {
+                version = v;
+              }
+              if (b != null && b > 0) build = b;
+            }
+          } catch (_) {}
+        }
+      }
+      if (!hasExe) {
+        return const _PackageInspection(
+          ok: false,
+          errorMessage:
+              'В архиве не найден файл docradar.exe (это не пакет обновления DocRadar для Windows).',
+        );
+      }
+      if (version == null) {
+        final parsed = parseVersionFromFileName(fileName);
+        version = parsed.$1;
+        build ??= parsed.$2;
+      }
+      return _PackageInspection(ok: true, version: version, buildNumber: build);
+    } catch (_) {
+      return const _PackageInspection(
+        ok: false,
+        errorMessage: 'Не удалось прочитать ZIP-архив обновления.',
+      );
+    }
+  }
+
+  /// Validates an Android APK archive (`AndroidManifest.xml` presence + optional
+  /// host `PackageManager` inspection to verify matching packageName & version).
+  Future<_PackageInspection> inspectAndroidApk(
+    File file,
+    Uint8List bytes,
+    String fileName,
+  ) async {
+    try {
+      final archive = ZipDecoder().decodeBytes(bytes, verify: false);
+      final hasManifest = archive.files.any(
+        (f) =>
+            f.isFile &&
+            f.name.replaceAll('\\', '/').toLowerCase() == 'androidmanifest.xml',
+      );
+      if (!hasManifest) {
+        return const _PackageInspection(
+          ok: false,
+          errorMessage: 'Выбранный файл не является корректным Android APK.',
+        );
+      }
+    } catch (_) {
+      return const _PackageInspection(
+        ok: false,
+        errorMessage: 'Файл APK повреждён или не является архивом.',
+      );
+    }
+    final inspector = _apkInspector ?? _defaultApkInspector;
+    final info = await inspector(file.path);
+    if (info != null) {
+      if (info.packageName.isNotEmpty &&
+          info.appPackageName.isNotEmpty &&
+          info.packageName != info.appPackageName) {
+        return _PackageInspection(
+          ok: false,
+          errorMessage:
+              'APK принадлежит другому приложению (${info.packageName}), а не DocRadar.',
+        );
+      }
+      final ver = info.versionName.trim().isNotEmpty
+          ? info.versionName.trim()
+          : null;
+      final code = info.versionCode > 0 ? info.versionCode : null;
+      return _PackageInspection(ok: true, version: ver, buildNumber: code);
+    }
+    final parsed = parseVersionFromFileName(fileName);
+    return _PackageInspection(
+      ok: true,
+      version: parsed.$1,
+      buildNumber: parsed.$2,
+    );
+  }
+
+  /// Inspects a single local `.zip` (Windows) or `.apk` (Android) package
+  /// without requiring `docradar_update.json`. Verifies structure, computes
+  /// SHA-256 and returns an [UpdateCandidate] with `hasManifest: false`.
+  Future<UpdateCheckResult> inspectPackageFile(
+    File file, {
+    String source = 'local',
+    String? sourceLabel,
+    bool allowSameOrOlder = false,
+  }) async {
+    final label = sourceLabel ?? 'Локальный файл (без манифеста)';
+    try {
+      if (!file.existsSync()) {
+        return UpdateCheckResult(
+          status: UpdateCheckStatus.missingFile,
+          source: source,
+          sourceLabel: label,
+          message: 'Файл обновления не найден: ${file.path}',
+        );
+      }
+      final fileName = p.basename(file.path);
+      final lower = fileName.toLowerCase();
+      final key = platformKey;
+      final expectedExt = key == 'android' ? '.apk' : '.zip';
+      if (key != 'windows' && key != 'android') {
+        return UpdateCheckResult(
+          status: UpdateCheckStatus.unsupportedPlatform,
+          source: source,
+          sourceLabel: label,
+          message:
+              'Локальная установка не поддерживается на платформе «$key».',
+        );
+      }
+      if (!lower.endsWith(expectedExt)) {
+        return UpdateCheckResult(
+          status: UpdateCheckStatus.unsupportedPlatform,
+          source: source,
+          sourceLabel: label,
+          message:
+              'Ожидается файл $expectedExt для платформы «$key», выбран $fileName.',
+        );
+      }
+      final size = await file.length();
+      if (size <= 0 || size > maxUpdateFileBytes) {
+        return UpdateCheckResult(
+          status: UpdateCheckStatus.sizeMismatch,
+          source: source,
+          sourceLabel: label,
+          message: 'Недопустимый размер файла $fileName ($size байт).',
+        );
+      }
+      final bytes = await file.readAsBytes();
+      final inspection = key == 'windows'
+          ? await Isolate.run(() => inspectWindowsZip(bytes, fileName))
+          : await inspectAndroidApk(file, bytes, fileName);
+      if (!inspection.ok) {
+        return UpdateCheckResult(
+          status: UpdateCheckStatus.invalidManifest,
+          source: source,
+          sourceLabel: label,
+          message: inspection.errorMessage ?? 'Некорректный пакет обновления.',
+        );
+      }
+      final version = inspection.version;
+      final build = inspection.buildNumber;
+      if (version != null &&
+          !allowSameOrOlder &&
+          !isNewerAppVersion(
+            candidateVersion: version,
+            candidateBuild: build ?? 0,
+          )) {
+        return UpdateCheckResult(
+          status: UpdateCheckStatus.upToDate,
+          latestVersion: version,
+          latestBuild: build,
+          source: source,
+          sourceLabel: label,
+          message:
+              'В папке найден пакет $version${build != null ? ' (сборка $build)' : ''}, но уже установлена актуальная версия $appVersionName ($appVersionCode).',
+        );
+      }
+      final hash = await _hashFile(file);
+      final safeName = UpdateFileSpec.isSafeFileName(fileName)
+          ? fileName
+          : 'local_update$expectedExt';
+      final spec = UpdateFileSpec(
+        fileName: safeName,
+        sha256: hash,
+        sizeBytes: size,
+      );
+      final displayVersion = version ?? 'локальный пакет';
+      final displayBuild = build ?? appVersionCode;
+      final manifest = UpdateManifest(
+        version: displayVersion,
+        buildNumber: displayBuild,
+        files: {key: spec},
+        notes:
+            'Локальный пакет без docradar_update.json (структура и SHA-256 проверены).',
+      );
+      return UpdateCheckResult(
+        status: UpdateCheckStatus.updateAvailable,
+        latestVersion: version,
+        latestBuild: build,
+        source: source,
+        sourceLabel: label,
+        candidate: UpdateCandidate(
+          manifest: manifest,
+          spec: spec,
+          file: file,
+          platformKey: key,
+          source: source,
+          sourceLabel: label,
+          hasManifest: false,
+        ),
+        message: version != null
+            ? 'Найден локальный пакет $version${build != null ? ' (сборка $build)' : ''} (без манифеста, структура и SHA-256 проверены).'
+            : 'Найден локальный пакет $fileName (без манифеста, структура и SHA-256 проверены).',
+      );
+    } catch (e) {
+      return UpdateCheckResult(
+        status: UpdateCheckStatus.error,
+        source: source,
+        sourceLabel: label,
+        message: 'Ошибка проверки файла обновления: $e',
+      );
+    }
+  }
+
+  static int _packagePreferenceRank(String fileName) {
+    final lower = fileName.toLowerCase();
+    if (lower.contains('windows-x64-release') || lower.contains('universal')) {
+      return 0;
+    }
+    if (lower.contains('portable')) return 1;
+    if (lower.contains('debug')) return 3;
+    return 2;
+  }
+
+  Future<UpdateCheckResult?> _scanDirectPackages(
+    Directory folder, {
+    required String source,
+    required String label,
+  }) async {
+    final key = platformKey;
+    if (key != 'windows' && key != 'android') return null;
+    final ext = key == 'android' ? '.apk' : '.zip';
+    final files = <File>[];
+    try {
+      for (final entity in folder.listSync(followLinks: false)) {
+        if (entity is! File) continue;
+        final name = p.basename(entity.path);
+        if (name.startsWith('.')) continue;
+        if (!name.toLowerCase().endsWith(ext)) continue;
+        files.add(entity);
+      }
+    } catch (_) {
+      return null;
+    }
+    if (files.isEmpty) return null;
+    final valid = <(UpdateCheckResult, DateTime)>[];
+    UpdateCheckResult? firstError;
+    for (final f in files) {
+      final res = await inspectPackageFile(
+        f,
+        source: source,
+        sourceLabel: '$label (без манифеста)',
+        allowSameOrOlder: true,
+      );
+      if (res.hasUpdate) {
+        DateTime modified = DateTime.fromMillisecondsSinceEpoch(0);
+        try {
+          modified = f.statSync().modified;
+        } catch (_) {}
+        valid.add((res, modified));
+      } else {
+        firstError ??= res;
+      }
+    }
+    if (valid.isEmpty) return firstError;
+    valid.sort((a, b) {
+      final va = a.$1.latestVersion;
+      final vb = b.$1.latestVersion;
+      if (va != null && vb != null) {
+        final cmp = _compareVersionNames(va, vb);
+        if (cmp != 0) return -cmp;
+        final ba = a.$1.latestBuild ?? 0;
+        final bb = b.$1.latestBuild ?? 0;
+        if (ba != bb) return bb.compareTo(ba);
+      } else if (va != null && vb == null) {
+        return -1;
+      } else if (va == null && vb != null) {
+        return 1;
+      }
+      final modCmp = b.$2.compareTo(a.$2);
+      if (modCmp != 0) return modCmp;
+      return _packagePreferenceRank(
+        a.$1.candidate!.spec.fileName,
+      ).compareTo(_packagePreferenceRank(b.$1.candidate!.spec.fileName));
+    });
+    final best = valid.first.$1;
+    final bestVer = best.latestVersion;
+    final bestBuild = best.latestBuild;
+    if (bestVer != null &&
+        !isNewerAppVersion(
+          candidateVersion: bestVer,
+          candidateBuild: bestBuild ?? 0,
+        )) {
+      return UpdateCheckResult(
+        status: UpdateCheckStatus.upToDate,
+        latestVersion: bestVer,
+        latestBuild: bestBuild,
+        source: source,
+        sourceLabel: '$label (без манифеста)',
+        message:
+            'В папке найден пакет $bestVer${bestBuild != null ? ' (сборка $bestBuild)' : ''}, но уже установлена актуальная версия $appVersionName ($appVersionCode).',
+      );
+    }
+    return best;
+  }
 
   Future<String> _hashFile(File file) async {
     final fn = _sha256File;
@@ -113,22 +537,44 @@ class UpdateService {
     Directory folder, {
     String source = 'local',
     String? sourceLabel,
+    bool allowDirectPackage = false,
   }) async {
     try {
       final label = sourceLabel ?? _sourceLabel(source);
-      if (!folder.existsSync()) {
+      final cleanPath = normalizeUpdatePath(folder.path);
+      if (allowDirectPackage && File(cleanPath).existsSync()) {
+        return await inspectPackageFile(
+          File(cleanPath),
+          source: source,
+          sourceLabel: sourceLabel ?? 'Локальный файл (без манифеста)',
+          allowSameOrOlder: true,
+        );
+      }
+      final dir = Directory(cleanPath);
+      if (!dir.existsSync()) {
         return UpdateCheckResult(
           status: UpdateCheckStatus.noManifest,
-          message: 'Папка обновлений не найдена: ${folder.path}',
+          message: 'Папка обновлений не найдена: $cleanPath',
           source: source,
           sourceLabel: label,
         );
       }
-      final manifestFile = File(p.join(folder.path, updateManifestFileName));
+      final manifestFile = File(p.join(dir.path, updateManifestFileName));
       if (!manifestFile.existsSync()) {
+        if (allowDirectPackage) {
+          final direct = await _scanDirectPackages(
+            dir,
+            source: source,
+            label: label,
+          );
+          if (direct != null) return direct;
+        }
+        final ext = platformKey == 'android' ? '.apk' : '.zip';
         return UpdateCheckResult(
           status: UpdateCheckStatus.noManifest,
-          message: 'В папке обновлений нет файла $updateManifestFileName.',
+          message: allowDirectPackage
+              ? 'В папке обновлений нет файла $updateManifestFileName и подходящих пакетов ($ext).'
+              : 'В папке обновлений нет файла $updateManifestFileName.',
           source: source,
           sourceLabel: label,
         );
@@ -180,8 +626,20 @@ class UpdateService {
               'Установлена актуальная версия $appVersionName ($appVersionCode).',
         );
       }
-      final file = File(p.join(folder.path, spec.fileName));
+      final file = File(p.join(dir.path, spec.fileName));
       if (!file.existsSync()) {
+        if (allowDirectPackage) {
+          final direct = await _scanDirectPackages(
+            dir,
+            source: source,
+            label: label,
+          );
+          if (direct != null &&
+              (direct.hasUpdate ||
+                  direct.status == UpdateCheckStatus.upToDate)) {
+            return direct;
+          }
+        }
         return UpdateCheckResult(
           status: UpdateCheckStatus.missingFile,
           latestVersion: manifest.version,
@@ -189,7 +647,7 @@ class UpdateService {
           source: source,
           sourceLabel: label,
           message:
-              'Не найден файл обновления ${spec.fileName} в папке ${folder.path}.',
+              'Не найден файл обновления ${spec.fileName} в папке ${dir.path}.',
         );
       }
       final size = await file.length();
@@ -313,7 +771,7 @@ class UpdateService {
         'Проверка локальной папки обновлений…',
         source: 'local',
       );
-      final res = await checkFolder(localFolder);
+      final res = await checkFolder(localFolder, allowDirectPackage: true);
       addAttempt(
         'local',
         _sourceLabel('local'),
@@ -332,6 +790,7 @@ class UpdateService {
             localFile: res.candidate!.file,
             platformKey: key,
             priority: 0,
+            hasManifest: res.candidate!.hasManifest,
           ),
         );
       }
@@ -350,6 +809,7 @@ class UpdateService {
           Directory(mirror),
           source: 'mirror',
           sourceLabel: _sourceLabel('mirror'),
+          allowDirectPackage: true,
         );
         addAttempt(
           'mirror',
@@ -369,6 +829,7 @@ class UpdateService {
               localFile: res.candidate!.file,
               platformKey: key,
               priority: 1,
+              hasManifest: res.candidate!.hasManifest,
             ),
           );
         }
@@ -612,6 +1073,7 @@ class UpdateService {
             platformKey: item.platformKey,
             source: item.source,
             sourceLabel: item.label,
+            hasManifest: item.hasManifest,
           ),
         );
       } on _UpdateSourceFailure catch (e) {
@@ -1110,14 +1572,20 @@ class UpdateService {
       }
     }
     final dir = Directory(p.join(cacheRoot.path, 'docradar_updates'));
-    if (dir.existsSync()) {
-      try {
-        dir.deleteSync(recursive: true);
-      } catch (_) {}
-    }
-    dir.createSync(recursive: true);
     final target = File(p.join(dir.path, candidate.spec.fileName));
-    await candidate.file.copy(target.path);
+    final sameFile = p.equals(
+      candidate.file.absolute.path,
+      target.absolute.path,
+    );
+    if (!sameFile) {
+      if (dir.existsSync()) {
+        try {
+          dir.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+      dir.createSync(recursive: true);
+      await candidate.file.copy(target.path);
+    }
     final installer = _androidInstaller ?? _defaultAndroidInstaller;
     final status = await installer(target.path);
     final normalized = status.trim();
@@ -1238,6 +1706,7 @@ class UpdateService {
 
   static const String _windowsUpdaterScript = r'''
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $pidToWait = [int]$env:DOCRADAR_UPDATE_PID
 $zip = $env:DOCRADAR_UPDATE_ZIP
 $target = $env:DOCRADAR_UPDATE_TARGET
@@ -1249,67 +1718,55 @@ $stage = Join-Path (Split-Path -Parent $zip) 'extract'
 try {
   try { Wait-Process -Id $pidToWait -Timeout 120 -ErrorAction SilentlyContinue } catch {}
   Start-Sleep -Milliseconds 600
-  if (Test-Path -LiteralPath $stage) {
-    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-  }
+  if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
   New-Item -ItemType Directory -Path $stage -Force | Out-Null
-  Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force
+  try {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
+  } catch {
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force
+  }
+  $sourceRoot = $stage
+  $exeLeaf = Split-Path -Leaf $exe
+  if (-not (Test-Path -LiteralPath (Join-Path $stage $exeLeaf))) {
+    $nestedExe = Get-ChildItem -LiteralPath $stage -Directory | ForEach-Object {
+      $cand = Join-Path $_.FullName $exeLeaf
+      if (Test-Path -LiteralPath $cand) { $cand }
+    } | Select-Object -First 1
+    if ($nestedExe) { $sourceRoot = Split-Path -Parent $nestedExe }
+  }
   $portableMarker = Join-Path $target 'portable.mode'
   $hadPortable = Test-Path -LiteralPath $portableMarker
-  $files = Get-ChildItem -LiteralPath $stage -Recurse -File
-  foreach ($f in $files) {
-    $rel = $f.FullName.Substring($stage.Length).TrimStart('\', '/')
+  foreach ($f in (Get-ChildItem -LiteralPath $sourceRoot -Recurse -File)) {
+    $rel = $f.FullName.Substring($sourceRoot.Length).TrimStart('\', '/')
     $norm = $rel.Replace('/', '\')
     if ($norm -ieq 'portable.mode') { continue }
     if ($norm -imatch '^data\\(vault|logs|backups|updates|bin|tmp)(\\|$)') { continue }
     if ($norm -imatch '^data\\(config\.json|settings\.json|secrets\.enc|\.secrets\.key|device\.json|releases_cache\.json|calendar_update\.json|tray_icon\.ico)$') { continue }
     $dest = Join-Path $target $rel
     $destDir = Split-Path -Parent $dest
-    if (-not (Test-Path -LiteralPath $destDir)) {
-      New-Item -ItemType Directory -Path $destDir -Force | Out-Null
-    }
+    if (-not (Test-Path -LiteralPath $destDir)) { New-Item -ItemType Directory -Path $destDir -Force | Out-Null }
     $copied = $false
     for ($i = 0; $i -lt 8; $i++) {
-      try {
-        Copy-Item -LiteralPath $f.FullName -Destination $dest -Force
-        $copied = $true
-        break
-      } catch {
-        Start-Sleep -Milliseconds 500
-      }
+      try { Copy-Item -LiteralPath $f.FullName -Destination $dest -Force; $copied = $true; break } catch { Start-Sleep -Milliseconds 500 }
     }
-    if (-not $copied) {
-      throw "Failed to copy $rel"
-    }
+    if (-not $copied) { throw "Failed to copy $rel" }
   }
-  if ($hadPortable -and -not (Test-Path -LiteralPath $portableMarker)) {
-    New-Item -ItemType File -Path $portableMarker -Force | Out-Null
-  }
+  if ($hadPortable -and -not (Test-Path -LiteralPath $portableMarker)) { New-Item -ItemType File -Path $portableMarker -Force | Out-Null }
   if (-not $noLaunch) {
-    if ($isPortable) {
-      Start-Process -FilePath $exe -ArgumentList '--portable'
-    } else {
-      Start-Process -FilePath $exe
-    }
+    if ($isPortable) { Start-Process -FilePath $exe -ArgumentList '--portable' } else { Start-Process -FilePath $exe }
   }
   Start-Sleep -Milliseconds 400
-  if (Test-Path -LiteralPath $stage) {
-    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-  }
-  if (Test-Path -LiteralPath $zip) {
-    Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
-  }
-  if (Test-Path -LiteralPath $log) {
-    Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
-  }
+  if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+  if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
+  if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue }
+  if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue }
   exit 0
 } catch {
   try { $_ | Out-File -FilePath $log -Encoding UTF8 } catch {}
-  try {
-    if (Test-Path -LiteralPath $stage) {
-      Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-    }
-  } catch {}
+  try { if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue } } catch {}
   exit 1
 }
 ''';
@@ -1374,13 +1831,15 @@ try {
         logFile.deleteSync();
       } catch (_) {}
     }
+    final scriptFile = File(p.join(stagedDir.path, 'apply_update.ps1'));
+    await scriptFile.writeAsString(_windowsUpdaterScript, flush: true);
     final args = [
       '-NoProfile',
       '-NonInteractive',
       '-ExecutionPolicy',
       'Bypass',
-      '-EncodedCommand',
-      windowsUpdaterEncodedCommand,
+      '-File',
+      scriptFile.path,
     ];
     final env = <String, String>{
       'DOCRADAR_UPDATE_ZIP': stagedZip.path,
@@ -1423,6 +1882,7 @@ class _PendingUpdate {
     required this.priority,
     this.localFile,
     this.download,
+    this.hasManifest = true,
   });
 
   final String source;
@@ -1432,6 +1892,7 @@ class _PendingUpdate {
   final String platformKey;
   final int priority;
   final File? localFile;
+  final bool hasManifest;
   final Future<int> Function(
     File target,
     void Function(int received, int? total)? onProgress,

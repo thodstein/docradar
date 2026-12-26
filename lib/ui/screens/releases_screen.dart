@@ -1,4 +1,9 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 import '../../app/app_controller.dart';
 import '../../app/scope.dart';
@@ -49,16 +54,68 @@ class _ReleasesScreenState extends State<ReleasesScreen> {
     final controller = AppScope.read(context);
     final cand = controller.availableUpdate;
     if (cand == null) return;
+    final manifestNote = cand.hasManifest
+        ? ''
+        : ' (без docradar_update.json — структура и SHA-256 проверены)';
     final ok = await confirmAction(
       context,
       title: 'Установить обновление ${cand.version}?',
       message:
-          'Проверенный пакет ${cand.spec.fileName} (${cand.sourceLabel}) будет установлен. DocRadar закроет хранилище и перезапустится (Windows) либо откроет системный установщик APK (Android).',
+          'Проверенный пакет ${cand.spec.fileName} (${cand.sourceLabel})$manifestNote будет установлен поверх текущей версии с полным сохранением данных. DocRadar закроет хранилище и перезапустится (Windows) либо откроет системный установщик APK (Android).',
       confirmLabel: 'Установить',
     );
     if (!ok || !mounted) return;
     final res = await controller.installAvailableUpdate();
     if (mounted) showSnack(context, res.message, error: !res.ok);
+  }
+
+  Future<void> _installFromFile() async {
+    final controller = AppScope.read(context);
+    final isAndroid = !kIsWeb && Platform.isAndroid;
+    try {
+      final picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: isAndroid ? const ['apk'] : const ['zip'],
+        dialogTitle: isAndroid
+            ? 'Выберите APK обновления DocRadar'
+            : 'Выберите ZIP-архив обновления DocRadar',
+      );
+      if (picked.isEmpty || !mounted) return;
+      final pf = picked.first;
+      File file;
+      File? tempCopy;
+      if (pf.path != null && File(pf.path!).existsSync()) {
+        file = File(pf.path!);
+      } else {
+        final bytes = await pf.readAsBytes();
+        final tmp = File(
+          p.join(
+            controller.updatePickedFolder.path,
+            pf.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_'),
+          ),
+        );
+        tmp.parent.createSync(recursive: true);
+        await tmp.writeAsBytes(bytes, flush: true);
+        file = tmp;
+        tempCopy = tmp;
+      }
+      final res = await controller.prepareLocalUpdateFile(file);
+      if (tempCopy != null && tempCopy.existsSync()) {
+        try {
+          tempCopy.deleteSync();
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      if (!res.hasUpdate) {
+        showSnack(context, res.message, error: true);
+        return;
+      }
+      await _installUpdate();
+    } catch (e) {
+      if (mounted) {
+        showSnack(context, 'Не удалось выбрать файл обновления: $e', error: true);
+      }
+    }
   }
 
   Future<void> _openUrl(String url) async {
@@ -155,6 +212,14 @@ class _ReleasesScreenState extends State<ReleasesScreen> {
                           ),
                         ),
                         OutlinedButton.icon(
+                          key: const Key('releases-install-update-file'),
+                          onPressed: controller.updateChecking
+                              ? null
+                              : _installFromFile,
+                          icon: const Icon(Icons.upload_file_rounded, size: 18),
+                          label: const Text('Из файла'),
+                        ),
+                        OutlinedButton.icon(
                           onPressed: controller.releasesLoading
                               ? null
                               : _refreshReleases,
@@ -233,7 +298,7 @@ class _ReleasesScreenState extends State<ReleasesScreen> {
     return SectionCard(
       title: 'Автообновление',
       subtitle:
-          'Проверяются локальная папка, зеркало${controller.settings.autoUpdateMirrorUrl.trim().isEmpty ? ' (не задано)' : ' (${_mirrorLabel(controller.settings.autoUpdateMirrorUrl)})'} и GitHub Releases. Пакет устанавливается только после проверки размера и SHA-256.',
+          'Проверяются локальная папка (включая прямые .zip/.apk без манифеста), зеркало${controller.settings.autoUpdateMirrorUrl.trim().isEmpty ? ' (не задано)' : ' (${_mirrorLabel(controller.settings.autoUpdateMirrorUrl)})'} и GitHub Releases. Пакет устанавливается поверх с сохранением данных после проверки структуры и SHA-256.',
       icon: Icons.system_update_alt_rounded,
       trailing: controller.settings.autoUpdateEnabled
           ? null
