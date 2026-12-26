@@ -57,6 +57,7 @@ class OcrSuggestions {
     this.workdaysCount,
     this.calendarDaysCount,
     this.chips = const [],
+    this.fieldConfidence = const {},
   });
 
   final String? title;
@@ -97,6 +98,7 @@ class OcrSuggestions {
   final int? workdaysCount;
   final int? calendarDaysCount;
   final List<OcrSuggestionChip> chips;
+  final Map<String, double> fieldConfidence;
 
   bool get isEmpty => chips.isEmpty;
 
@@ -148,6 +150,10 @@ class OcrSuggestions {
       workdaysCount: pick('deadline_mode', workdaysCount),
       calendarDaysCount: pick('deadline_mode', calendarDaysCount),
       chips: keepChips,
+      fieldConfidence: {
+        for (final e in fieldConfidence.entries)
+          if (fields.contains(e.key)) e.key: e.value,
+      },
     );
   }
 }
@@ -822,6 +828,18 @@ class OcrFieldParser {
         _docTypeTitles[s.suggestedDocType] ?? s.suggestedDocType!,
       );
     }
+    final confidence = <String, double>{};
+    for (final chip in chips) {
+      confidence[chip.field] = switch (chip.field) {
+        'inn' || 'ogrn' || 'kpp' || 'snils' || 'bik' || 'bank_account' => 0.96,
+        'vin' || 'vehicle_plate' || 'cadastral_number' => 0.92,
+        'email' || 'phone' => 0.90,
+        'doc_number' || 'issue_date' || 'due_date' => 0.85,
+        'estimated_cost' || 'vat_amount' || 'vat_rate' => 0.88,
+        'template' || 'doc_type' => 0.84,
+        _ => 0.72,
+      };
+    }
     return OcrSuggestions(
       title: s.title,
       docNumber: s.docNumber,
@@ -861,6 +879,7 @@ class OcrFieldParser {
       workdaysCount: s.workdaysCount,
       calendarDaysCount: s.calendarDaysCount,
       chips: chips,
+      fieldConfidence: confidence,
     );
   }
 
@@ -1340,8 +1359,29 @@ class OcrFieldParser {
           id: 'tpl_medical',
           docType: 'standard',
           category: 'Медицина',
-          title: 'Медицинская справка',
-          pattern: r'МЕДИЦИНСК[А-Я]*\s+СПРАВК|МЕДСПРАВК',
+          title: 'Медицинская справка / полис ДМС',
+          pattern: r'МЕДИЦИНСК[А-Я]*\s+СПРАВК|МЕДСПРАВК|ПОЛИС\s+ДМС|ДОБРОВОЛЬН[А-Я]*\s+МЕДИЦИНСК',
+        ),
+        'tpl_upd': (
+          id: 'tpl_upd',
+          docType: 'standard',
+          category: 'Бухгалтерия',
+          title: 'УПД / Счёт-фактура',
+          pattern: r'УНИВЕРСАЛЬН[А-Я]*\s+ПЕРЕДАТОЧН[А-Я]*\s+ДОКУМЕНТ|СЧ[ЕЁ]Т[\-\s]ФАКТУР|(?:^|[^А-ЯA-Z])УПД(?:[^А-ЯA-Z]|$)',
+        ),
+        'tpl_payment_order': (
+          id: 'tpl_payment_order',
+          docType: 'standard',
+          category: 'Бухгалтерия',
+          title: 'Платёжное поручение',
+          pattern: r'ПЛАТ[ЕЁ]ЖН[А-Я]*\s+ПОРУЧЕНИ',
+        ),
+        'tpl_order': (
+          id: 'tpl_order',
+          docType: 'standard',
+          category: 'Приказы и кадры',
+          title: 'Приказ / Распоряжение',
+          pattern: r'(?:^|[^А-ЯA-Z])ПРИКАЗ(?:[^А-ЯA-Z]|$)|РАСПОРЯЖЕНИ[ЕЯ]',
         ),
         'tpl_letter': (
           id: 'tpl_letter',
@@ -1364,7 +1404,10 @@ class OcrFieldParser {
     'tpl_poa': 'Доверенность',
     'tpl_warranty': 'Гарантия / Чек',
     'tpl_verification': 'Поверка / ТО',
-    'tpl_medical': 'Медсправка',
+    'tpl_medical': 'Медсправка / ДМС',
+    'tpl_upd': 'УПД / Счёт-фактура',
+    'tpl_payment_order': 'Платёжное поручение',
+    'tpl_order': 'Приказ / Распоряжение',
   };
 
   static const _docTypeTitles = <String, String>{

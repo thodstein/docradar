@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
 
@@ -565,6 +566,147 @@ class AiDocumentRouter {
         out.add((folderPath: path, reason: reason, documentIds: ids));
       }
       return out.isEmpty ? null : out;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Optional AI post-processing to fix OCR typos, produce a short summary and
+  /// extract key fields from unstructured documents (with PII redaction).
+  Future<({String cleanedText, String summary, Map<String, String> fields})?>
+  enhanceOcrWithAi({
+    required AiRoutingConfig config,
+    required String ocrText,
+    String title = '',
+  }) async {
+    if (!config.isEnabled || ocrText.trim().isEmpty) return null;
+    if (validateEndpoint(config) != null) return null;
+    final model = config.model.trim();
+    if (model.isEmpty) return null;
+
+    String maybeRedact(String s) =>
+        config.redactPii ? AiPiiRedactor.redact(s) : s;
+    final sample = maybeRedact(ocrText);
+    final truncated = sample.length > 4500 ? sample.substring(0, 4500) : sample;
+    final systemPrompt =
+        'Ты редактор OCR-текста DocRadar. Исправь очевидные ошибки распознавания '
+        '(например «000»→«ООО», разорванные переносы), НЕ выдумывай факты и '
+        'сохраняй все метки [СКРЫТО_*]. Ответь ТОЛЬКО JSON: '
+        '{"cleaned_text":"...","summary":"кратко 2 предложения","fields":{"subject":"","parties":"","penalties":""}}';
+    final userPrompt = 'Документ: ${maybeRedact(title)}\nOCR:\n$truncated';
+    final base = _trimBase(config.baseUrl);
+    final timeout = Duration(seconds: config.timeoutSeconds.clamp(10, 120));
+    try {
+      final uri = config.isOllama
+          ? Uri.parse('$base/api/chat')
+          : Uri.parse(
+              base.endsWith('/v1')
+                  ? '$base/chat/completions'
+                  : '$base/v1/chat/completions',
+            );
+      final payload = config.isOllama
+          ? jsonEncode({
+              'model': model,
+              'stream': false,
+              'format': 'json',
+              'options': {'temperature': 0.1},
+              'messages': [
+                {'role': 'system', 'content': systemPrompt},
+                {'role': 'user', 'content': userPrompt},
+              ],
+            })
+          : jsonEncode({
+              'model': model,
+              'temperature': 0.1,
+              'response_format': {'type': 'json_object'},
+              'messages': [
+                {'role': 'system', 'content': systemPrompt},
+                {'role': 'user', 'content': userPrompt},
+              ],
+            });
+      final resp = await _post(uri, _headers(config), payload, timeout);
+      if (resp.status < 200 || resp.status >= 300) return null;
+      final content = _extractContent(jsonDecode(resp.body));
+      if (content == null || content.trim().isEmpty) return null;
+      final json = _extractJsonObject(content);
+      if (json == null) return null;
+      final cleaned = (json['cleaned_text'] ?? '').toString().trim();
+      final summary = (json['summary'] ?? '').toString().trim();
+      final fields = <String, String>{};
+      final rawFields = json['fields'];
+      if (rawFields is Map) {
+        for (final e in rawFields.entries) {
+          final v = e.value?.toString().trim() ?? '';
+          if (v.isNotEmpty) fields[e.key.toString()] = v;
+        }
+      }
+      if (cleaned.isEmpty && summary.isEmpty) return null;
+      return (cleanedText: cleaned, summary: summary, fields: fields);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Optional multimodal Vision-OCR fallback (Ollama `qwen2.5vl`/`llava` or
+  /// OpenAI-compatible vision API) for difficult handwritten/stamped scans.
+  Future<String?> recognizeImageWithVisionAi({
+    required AiRoutingConfig config,
+    required Uint8List imageBytes,
+    String? visionModel,
+    String mimeType = 'image/jpeg',
+  }) async {
+    if (!config.isEnabled || imageBytes.isEmpty) return null;
+    if (validateEndpoint(config) != null) return null;
+    final model = (visionModel ?? config.model).trim();
+    if (model.isEmpty) return null;
+
+    final b64 = base64Encode(imageBytes);
+    final base = _trimBase(config.baseUrl);
+    final timeout = Duration(seconds: config.timeoutSeconds.clamp(15, 120));
+    const prompt =
+        'Точно перепиши весь печатный и рукописный текст с изображения документа '
+        'на языке оригинала. Выводи только распознанный текст без комментариев.';
+    try {
+      final uri = config.isOllama
+          ? Uri.parse('$base/api/chat')
+          : Uri.parse(
+              base.endsWith('/v1')
+                  ? '$base/chat/completions'
+                  : '$base/v1/chat/completions',
+            );
+      final payload = config.isOllama
+          ? jsonEncode({
+              'model': model,
+              'stream': false,
+              'messages': [
+                {
+                  'role': 'user',
+                  'content': prompt,
+                  'images': [b64],
+                },
+              ],
+            })
+          : jsonEncode({
+              'model': model,
+              'temperature': 0.0,
+              'messages': [
+                {
+                  'role': 'user',
+                  'content': [
+                    {'type': 'text', 'text': prompt},
+                    {
+                      'type': 'image_url',
+                      'image_url': {'url': 'data:$mimeType;base64,$b64'},
+                    },
+                  ],
+                },
+              ],
+            });
+      final resp = await _post(uri, _headers(config), payload, timeout);
+      if (resp.status < 200 || resp.status >= 300) return null;
+      final content = _extractContent(jsonDecode(resp.body));
+      final trimmed = content?.trim() ?? '';
+      return trimmed.isEmpty ? null : trimmed;
     } catch (_) {
       return null;
     }

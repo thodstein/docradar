@@ -2464,6 +2464,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                           SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            value: s.ocrAutoRotate90,
+                            onChanged: (v) => controller.updateSettings(
+                              (s) => s.ocrAutoRotate90 = v,
+                            ),
+                            title: const Text(
+                              'Автоповорот перевёрнутых сканов (90°/180°/270°)',
+                            ),
+                            subtitle: const Text(
+                              'Запускается автоматически при пустом или слабом первом проходе OCR',
+                            ),
+                          ),
+                          SwitchListTile(
                             key: const ValueKey('archive-auto-route'),
                             contentPadding: EdgeInsets.zero,
                             dense: true,

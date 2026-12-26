@@ -38,6 +38,7 @@ class OcrOptions {
     this.autoCrop = true,
     this.deskew = true,
     this.retryLowQuality = true,
+    this.autoRotate90 = true,
     this.maxRasterPages = 40,
     this.rasterDpi = 250,
     this.jpegQuality = 93,
@@ -56,6 +57,10 @@ class OcrOptions {
   /// Runs a second pass with a different preprocessing/PSM when the first
   /// pass is empty or has low recognizability.
   final bool retryLowQuality;
+
+  /// Tests 90°/180°/270° rotations automatically when the initial OCR pass is
+  /// weak or empty (fixes upside-down or sideways scans).
+  final bool autoRotate90;
 
   /// Maximum number of scanned PDF pages sent to OCR per file.
   final int maxRasterPages;
@@ -106,6 +111,7 @@ class OcrOptions {
     bool? autoCrop,
     bool? deskew,
     bool? retryLowQuality,
+    bool? autoRotate90,
     int? maxRasterPages,
     double? rasterDpi,
     int? jpegQuality,
@@ -116,6 +122,7 @@ class OcrOptions {
     autoCrop: autoCrop ?? this.autoCrop,
     deskew: deskew ?? this.deskew,
     retryLowQuality: retryLowQuality ?? this.retryLowQuality,
+    autoRotate90: autoRotate90 ?? this.autoRotate90,
     maxRasterPages: maxRasterPages ?? this.maxRasterPages,
     rasterDpi: rasterDpi ?? this.rasterDpi,
     jpegQuality: jpegQuality ?? this.jpegQuality,
@@ -128,6 +135,7 @@ class OcrOptions {
     'auto_crop': autoCrop,
     'deskew': deskew,
     'retry_low_quality': retryLowQuality,
+    'auto_rotate_90': autoRotate90,
     'max_raster_pages': normalizedMaxRasterPages,
     'raster_dpi': normalizedRasterDpi,
     'jpeg_quality': normalizedJpegQuality,
@@ -140,6 +148,7 @@ class OcrOptions {
     autoCrop: json['auto_crop'] != false,
     deskew: json['deskew'] != false,
     retryLowQuality: json['retry_low_quality'] != false,
+    autoRotate90: json['auto_rotate_90'] != false,
     maxRasterPages: (json['max_raster_pages'] as num?)?.toInt() ?? 40,
     rasterDpi: (json['raster_dpi'] as num?)?.toDouble() ?? 250,
     jpegQuality: (json['jpeg_quality'] as num?)?.toInt() ?? 93,
@@ -154,6 +163,7 @@ class OcrOptions {
       other.autoCrop == autoCrop &&
       other.deskew == deskew &&
       other.retryLowQuality == retryLowQuality &&
+      other.autoRotate90 == autoRotate90 &&
       other.maxRasterPages == maxRasterPages &&
       other.rasterDpi == rasterDpi &&
       other.jpegQuality == jpegQuality;
@@ -166,6 +176,7 @@ class OcrOptions {
     autoCrop,
     deskew,
     retryLowQuality,
+    autoRotate90,
     maxRasterPages,
     rasterDpi,
     jpegQuality,

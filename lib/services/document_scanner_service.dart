@@ -9,6 +9,29 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../core/ocr/scan_filters.dart';
 
+/// PDF compression presets offered before saving a scan.
+enum ScanPdfPreset { compact, standard, archive }
+
+extension ScanPdfPresetX on ScanPdfPreset {
+  String get labelRu => switch (this) {
+    ScanPdfPreset.compact => 'Компактный',
+    ScanPdfPreset.standard => 'Стандарт',
+    ScanPdfPreset.archive => 'Архив 300 dpi',
+  };
+
+  int get maxDimension => switch (this) {
+    ScanPdfPreset.compact => 1800,
+    ScanPdfPreset.standard => 2480,
+    ScanPdfPreset.archive => 3508,
+  };
+
+  int get jpegQuality => switch (this) {
+    ScanPdfPreset.compact => 72,
+    ScanPdfPreset.standard => 85,
+    ScanPdfPreset.archive => 92,
+  };
+}
+
 /// A processed page captured by the built-in document scanner.
 class ScanPageResult {
   const ScanPageResult({
@@ -256,7 +279,8 @@ class DocumentScannerService {
           decoded,
           maxDimension: 1200,
         );
-        return ScanFilters.detectDocumentQuad(oriented);
+        return ScanFilters.detectDocumentQuad(oriented) ??
+            ScanFilters.detectDocumentQuadByEdges(oriented);
       });
     } catch (_) {
       return null;
@@ -378,19 +402,82 @@ class DocumentScannerService {
     });
   }
 
-  /// Builds a single A4 PDF from filtered JPEG/PNG pages. Runs in an isolate.
+  /// Splits a double-page spread into two separate rendered scan pages.
+  Future<(ScanPageResult left, ScanPageResult right)> splitSpreadPage(
+    Uint8List source, {
+    ScanPageOptions options = const ScanPageOptions(),
+    double splitRatio = 0.5,
+  }) {
+    return Isolate.run(() {
+      final decoded = img.decodeImage(source);
+      if (decoded == null) {
+        throw const FormatException('Не удалось декодировать изображение.');
+      }
+      final oriented = ScanFilters.orientAndResize(
+        decoded,
+        maxDimension: options.maxDimension,
+      );
+      final (rawLeft, rawRight) = ScanFilters.splitDoublePage(
+        oriented,
+        splitRatio: splitRatio,
+      );
+      ScanPageResult pack(img.Image page) {
+        final b = Uint8List.fromList(img.encodeJpg(page, quality: 92));
+        return ScanPageResult(
+          bytes: b,
+          width: page.width,
+          height: page.height,
+          previewBytes: _encodePreview(page),
+        );
+      }
+
+      return (pack(rawLeft), pack(rawRight));
+    });
+  }
+
+  /// Derives a readable filename/title from the first OCR line of page 1.
+  static String suggestScanTitle(String ocrText, {DateTime? now}) {
+    final dt = now ?? DateTime.now();
+    final fallback =
+        'Скан_${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+    for (final raw in ocrText.split('\n')) {
+      final clean = raw
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .replaceAll(RegExp(r'[\\/:*?"<>|]'), ' ')
+          .trim();
+      if (clean.length < 6) continue;
+      final letters = RegExp(r'[А-Яа-яЁёA-Za-z]').allMatches(clean).length;
+      if (letters < 4) continue;
+      return clean.length > 72 ? clean.substring(0, 72).trim() : clean;
+    }
+    return fallback;
+  }
+
+  /// Builds a single A4 PDF from filtered JPEG/PNG pages. When [ocrPageTexts]
+  /// and [ttfFontBytes] are provided, embeds an invisible searchable Cyrillic
+  /// text layer behind each page image. Runs in an isolate.
   Future<Uint8List> buildPdf(
     List<Uint8List> pageBytes, {
     String title = 'Скан документа',
+    List<String>? ocrPageTexts,
+    Uint8List? ttfFontBytes,
+    ScanPdfPreset? preset,
   }) {
     if (pageBytes.isEmpty) throw ArgumentError('Нет страниц для PDF.');
     final copy = [for (final b in pageBytes) Uint8List.fromList(b)];
-    return Isolate.run(() => _buildPdfSync(copy, title));
+    final texts = ocrPageTexts == null ? null : List<String>.from(ocrPageTexts);
+    final fontCopy = ttfFontBytes == null ? null : Uint8List.fromList(ttfFontBytes);
+    return Isolate.run(
+      () => _buildPdfSync(copy, title, texts, fontCopy, preset),
+    );
   }
 
   static Future<Uint8List> _buildPdfSync(
     List<Uint8List> pages,
     String title,
+    List<String>? ocrPageTexts,
+    Uint8List? ttfFontBytes,
+    ScanPdfPreset? preset,
   ) async {
     final pdf = pw.Document(
       author: 'DocRadar',
@@ -398,19 +485,67 @@ class DocumentScannerService {
       title: title,
       compress: true,
     );
-    for (final bytes in pages) {
-      final decoded = img.decodeImage(bytes);
+    pw.Font? font;
+    if (ttfFontBytes != null && ttfFontBytes.isNotEmpty) {
+      try {
+        font = pw.Font.ttf(ByteData.sublistView(ttfFontBytes));
+      } catch (_) {
+        font = null;
+      }
+    }
+    for (var i = 0; i < pages.length; i++) {
+      var bytes = pages[i];
+      var decoded = img.decodeImage(bytes);
       if (decoded == null) {
         throw const FormatException('Некорректное изображение страницы.');
       }
+      if (preset != null) {
+        final longest = math.max(decoded.width, decoded.height);
+        if (longest > preset.maxDimension) {
+          final ratio = preset.maxDimension / longest;
+          decoded = img.copyResize(
+            decoded,
+            width: math.max(1, (decoded.width * ratio).round()),
+            height: math.max(1, (decoded.height * ratio).round()),
+            interpolation: img.Interpolation.average,
+          );
+        }
+        bytes = Uint8List.fromList(
+          img.encodeJpg(decoded, quality: preset.jpegQuality),
+        );
+      }
       final landscape = decoded.width > decoded.height;
+      final pageText =
+          ocrPageTexts != null && i < ocrPageTexts.length
+          ? ocrPageTexts[i].trim()
+          : '';
       pdf.addPage(
         pw.Page(
           pageFormat: landscape ? PdfPageFormat.a4.landscape : PdfPageFormat.a4,
           margin: const pw.EdgeInsets.all(12),
-          build: (context) => pw.Center(
-            child: pw.Image(pw.MemoryImage(bytes), fit: pw.BoxFit.contain),
-          ),
+          build: (context) {
+            final imageWidget = pw.Center(
+              child: pw.Image(pw.MemoryImage(bytes), fit: pw.BoxFit.contain),
+            );
+            if (pageText.isEmpty || font == null) return imageWidget;
+            return pw.Stack(
+              fit: pw.StackFit.expand,
+              children: [
+                pw.Positioned.fill(
+                  child: pw.Opacity(
+                    opacity: 0.002,
+                    child: pw.Text(
+                      pageText.length > 12000
+                          ? pageText.substring(0, 12000)
+                          : pageText,
+                      style: pw.TextStyle(font: font, fontSize: 6),
+                    ),
+                  ),
+                ),
+                imageWidget,
+              ],
+            );
+          },
         ),
       );
     }

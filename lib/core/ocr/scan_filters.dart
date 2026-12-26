@@ -4,11 +4,12 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 
 /// Visual presets available in the built-in document scanner.
-enum ScanFilterMode { bw, gray, color, original }
+enum ScanFilterMode { bw, stamps, gray, color, original }
 
 extension ScanFilterModeX on ScanFilterMode {
   String get labelRu => switch (this) {
     ScanFilterMode.bw => 'Ч/Б документ',
+    ScanFilterMode.stamps => 'Документ + печати',
     ScanFilterMode.gray => 'Серый документ',
     ScanFilterMode.color => 'Цветной документ',
     ScanFilterMode.original => 'Оригинал',
@@ -16,6 +17,7 @@ extension ScanFilterModeX on ScanFilterMode {
 
   String get shortLabelRu => switch (this) {
     ScanFilterMode.bw => 'Ч/Б',
+    ScanFilterMode.stamps => 'Печати',
     ScanFilterMode.gray => 'Серый',
     ScanFilterMode.color => 'Цвет',
     ScanFilterMode.original => 'Оригинал',
@@ -24,6 +26,8 @@ extension ScanFilterModeX on ScanFilterMode {
   String get descriptionRu => switch (this) {
     ScanFilterMode.bw =>
       'Адаптивное чёрно-белое усиление: ровный белый фон даже при тенях',
+    ScanFilterMode.stamps =>
+      'Белый фон и чёткий чёрный текст с сохранением синих и красных печатей и подписей',
     ScanFilterMode.gray =>
       'Оттенки серого с выравниванием контраста и лёгкой резкостью',
     ScanFilterMode.color =>
@@ -800,6 +804,70 @@ class ScanFilters {
     return quad;
   }
 
+  /// Sobel gradient-density bounding quad fallback for sheets photographed on
+  /// light desks where simple brightness thresholding misses the page boundary.
+  static ScanQuad? detectDocumentQuadByEdges(img.Image source) {
+    final w = source.width;
+    final h = source.height;
+    if (w < 80 || h < 80) return null;
+    const targetSide = 160;
+    final scale = targetSide / math.max(w, h);
+    final sw = math.max(24, (w * scale).round());
+    final sh = math.max(24, (h * scale).round());
+    final small = img.copyResize(source, width: sw, height: sh);
+    final lum = List<int>.filled(sw * sh, 0);
+    for (var y = 0; y < sh; y++) {
+      for (var x = 0; x < sw; x++) {
+        final px = small.getPixel(x, y);
+        lum[y * sw + x] = (px.r.toInt() * 3 + px.g.toInt() * 6 + px.b.toInt()) ~/ 10;
+      }
+    }
+    final colHits = List<int>.filled(sw, 0);
+    final rowHits = List<int>.filled(sh, 0);
+    const edgeThreshold = 42;
+    for (var y = 1; y < sh - 1; y++) {
+      for (var x = 1; x < sw - 1; x++) {
+        final gx = (lum[(y - 1) * sw + x + 1] + 2 * lum[y * sw + x + 1] + lum[(y + 1) * sw + x + 1]) -
+            (lum[(y - 1) * sw + x - 1] + 2 * lum[y * sw + x - 1] + lum[(y + 1) * sw + x - 1]);
+        final gy = (lum[(y + 1) * sw + x - 1] + 2 * lum[(y + 1) * sw + x] + lum[(y + 1) * sw + x + 1]) -
+            (lum[(y - 1) * sw + x - 1] + 2 * lum[(y - 1) * sw + x] + lum[(y - 1) * sw + x + 1]);
+        if (gx.abs() + gy.abs() >= edgeThreshold) {
+          colHits[x]++;
+          rowHits[y]++;
+        }
+      }
+    }
+    final minCol = math.max(4, (sh * 0.10).round());
+    final minRow = math.max(4, (sw * 0.10).round());
+    var left = 0;
+    while (left < sw ~/ 2 && colHits[left] < minCol) {
+      left++;
+    }
+    var right = sw - 1;
+    while (right > sw ~/ 2 && colHits[right] < minCol) {
+      right--;
+    }
+    var top = 0;
+    while (top < sh ~/ 2 && rowHits[top] < minRow) {
+      top++;
+    }
+    var bottom = sh - 1;
+    while (bottom > sh ~/ 2 && rowHits[bottom] < minRow) {
+      bottom--;
+    }
+    if (right - left < sw * 0.35 || bottom - top < sh * 0.35) return null;
+    final quad = ScanQuad(
+      topLeft: ScanPoint(left / (sw - 1), top / (sh - 1)),
+      topRight: ScanPoint(right / (sw - 1), top / (sh - 1)),
+      bottomRight: ScanPoint(right / (sw - 1), bottom / (sh - 1)),
+      bottomLeft: ScanPoint(left / (sw - 1), bottom / (sh - 1)),
+    ).clamped();
+    if (quad.isFull || !quad.isValid || quad.area < 0.15 || quad.area > 0.96) {
+      return null;
+    }
+    return quad;
+  }
+
   /// Robust line fit: Theil-Sen median slope + least-squares refinement on
   /// inliers. For [xAsFunctionOfY] models x = slope*y + intercept, otherwise
   /// y = slope*x + intercept.
@@ -1062,9 +1130,111 @@ class ScanFilters {
     );
   }
 
+  /// Normalizes uneven illumination / shadows using a fast integral-image local
+  /// background estimate (`pixel * 255 / max(bg, 1)`), preserving color hues.
+  static img.Image removeShadows(img.Image source) {
+    final w = source.width;
+    final h = source.height;
+    if (w < 8 || h < 8) return img.Image.from(source);
+    final stride = w + 1;
+    final intSum = List<int>.filled(stride * (h + 1), 0);
+    for (var y = 0; y < h; y++) {
+      var rowAcc = 0;
+      for (var x = 0; x < w; x++) {
+        final px = source.getPixel(x, y);
+        final lum =
+            (px.r.toInt() * 3 + px.g.toInt() * 6 + px.b.toInt()) ~/ 10;
+        rowAcc += lum;
+        intSum[(y + 1) * stride + (x + 1)] = intSum[y * stride + (x + 1)] + rowAcc;
+      }
+    }
+    final radius = math.max(12, math.min(w, h) ~/ 14);
+    final out = img.Image(width: w, height: h);
+    for (var y = 0; y < h; y++) {
+      final y0 = math.max(0, y - radius);
+      final y1 = math.min(h - 1, y + radius);
+      for (var x = 0; x < w; x++) {
+        final x0 = math.max(0, x - radius);
+        final x1 = math.min(w - 1, x + radius);
+        final area = (x1 - x0 + 1) * (y1 - y0 + 1);
+        final sum = intSum[(y1 + 1) * stride + (x1 + 1)] -
+            intSum[y0 * stride + (x1 + 1)] -
+            intSum[(y1 + 1) * stride + x0] +
+            intSum[y0 * stride + x0];
+        final bg = math.max(36, sum ~/ area);
+        final px = source.getPixel(x, y);
+        final nr = ((px.r.toInt() * 248) ~/ bg).clamp(0, 255);
+        final ng = ((px.g.toInt() * 248) ~/ bg).clamp(0, 255);
+        final nb = ((px.b.toInt() * 248) ~/ bg).clamp(0, 255);
+        out.setPixelRgb(x, y, nr, ng, nb);
+      }
+    }
+    return out;
+  }
+
+  /// White background + crisp dark text while preserving blue/red stamps and
+  /// handwritten signatures (`max(r,g,b) - min(r,g,b) >= 28`).
+  static img.Image applyStamps(img.Image source) {
+    final flat = removeShadows(source);
+    final w = flat.width;
+    final h = flat.height;
+    final out = img.Image(width: w, height: h);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        final px = flat.getPixel(x, y);
+        final r = px.r.toInt();
+        final g = px.g.toInt();
+        final b = px.b.toInt();
+        final maxC = math.max(r, math.max(g, b));
+        final minC = math.min(r, math.min(g, b));
+        final chroma = maxC - minC;
+        final lum = (r * 3 + g * 6 + b) ~/ 10;
+        if (chroma >= 28 && lum < 228) {
+          // Boost stamp/signature ink saturation cleanly.
+          final avg = (r + g + b) ~/ 3;
+          final sr = (avg + ((r - avg) * 1.45).round() - 10).clamp(0, 255);
+          final sg = (avg + ((g - avg) * 1.45).round() - 10).clamp(0, 255);
+          final sb = (avg + ((b - avg) * 1.45).round() - 10).clamp(0, 255);
+          out.setPixelRgb(x, y, sr, sg, sb);
+        } else if (lum >= 205) {
+          out.setPixelRgb(x, y, 255, 255, 255);
+        } else if (lum <= 125) {
+          final ink = (lum * 0.45).round().clamp(0, 75);
+          out.setPixelRgb(x, y, ink, ink, ink);
+        } else {
+          final stretched = (((lum - 125) * 255) ~/ 80).clamp(0, 255);
+          out.setPixelRgb(x, y, stretched, stretched, stretched);
+        }
+      }
+    }
+    return out;
+  }
+
+  /// Splits a double-page spread (passport/book/contract) vertically into two
+  /// separate page images.
+  static (img.Image left, img.Image right) splitDoublePage(
+    img.Image source, {
+    double splitRatio = 0.5,
+  }) {
+    final w = source.width;
+    final h = source.height;
+    final clamped = splitRatio.clamp(0.2, 0.8);
+    final mid = (w * clamped).round().clamp(1, w > 1 ? w - 1 : 1).toInt();
+    final left = img.copyCrop(source, x: 0, y: 0, width: mid, height: h);
+    final right = img.copyCrop(
+      source,
+      x: mid,
+      y: 0,
+      width: (w - mid) > 0 ? (w - mid) : 1,
+      height: h,
+    );
+    return (left, right);
+  }
+
   static img.Image apply(img.Image source, ScanFilterMode mode) =>
       switch (mode) {
         ScanFilterMode.bw => applyBw(source),
+        ScanFilterMode.stamps => applyStamps(source),
         ScanFilterMode.gray => applyGray(source),
         ScanFilterMode.color => applyColor(source),
         ScanFilterMode.original => img.Image.from(source),

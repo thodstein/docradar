@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -16,6 +17,7 @@ import '../../core/ocr/scan_filters.dart';
 import '../../core/utils/dr_date.dart';
 import '../../core/utils/safe_log.dart';
 import '../../services/document_scanner_service.dart';
+import '../../services/pdf_render_service.dart';
 import '../widgets/common.dart';
 import '../widgets/pickers.dart';
 
@@ -36,7 +38,15 @@ class _ScanPage {
   ScanPageResult rendered;
 }
 
-enum _PageAction { rotateLeft, moveLeft, moveRight, crop, perspective, delete }
+enum _PageAction {
+  rotateLeft,
+  moveLeft,
+  moveRight,
+  crop,
+  perspective,
+  splitSpread,
+  delete,
+}
 
 /// Built-in offline multi-page scanner: capture pages with the camera or pick
 /// images/files/clipboard, apply one of the document filters, rotate, crop,
@@ -65,6 +75,8 @@ class _ScannerScreenState extends State<ScannerScreen> {
   int _nextId = 1;
 
   ScanFilterMode _filter = ScanFilterMode.bw;
+  ScanPdfPreset _pdfPreset = ScanPdfPreset.standard;
+  bool _batchCapture = false;
   bool _autoCrop = true;
   bool _autoStraighten = true;
   bool _toInbox = true;
@@ -479,7 +491,12 @@ class _ScannerScreenState extends State<ScannerScreen> {
         return;
       }
       setState(() => _capturing = false);
-      if (x != null) await _addPicked([x], fromCamera: true);
+      if (x != null) {
+        await _addPicked([x], fromCamera: true);
+        if (_batchCapture && mounted && !_working) {
+          unawaited(_capture());
+        }
+      }
     } catch (e) {
       SafeLog.warn('Scanner capture failed: ${e.runtimeType}', name: 'scan');
       _say(
@@ -1033,6 +1050,142 @@ class _ScannerScreenState extends State<ScannerScreen> {
     );
   }
 
+  Future<void> _importFromPdf() async {
+    if (_working) return;
+    try {
+      final picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['pdf'],
+        dialogTitle: 'Выберите PDF для правки страниц',
+      );
+      if (picked.isEmpty || !mounted) return;
+      final pf = picked.first;
+      final bytes = pf.path != null && File(pf.path!).existsSync()
+          ? await File(pf.path!).readAsBytes()
+          : await pf.readAsBytes();
+      setState(() {
+        _busy = true;
+        _progressLabel = 'Импорт страниц PDF…';
+        _progressDone = 0;
+        _progressTotal = 1;
+        _message = null;
+      });
+      final pages = await PdfRenderService.rasterizePdfBytes(
+        bytes,
+        dpi: 150,
+        jpegQuality: 88,
+        maxPages: 30,
+        onPage: (done, total) {
+          if (!mounted) return;
+          setState(() {
+            _progressDone = done;
+            _progressTotal = total;
+            _progressLabel = 'Импорт страницы PDF $done из $total…';
+          });
+        },
+      );
+      if (pages.isEmpty) {
+        _say('В выбранном PDF нет страниц.', error: true);
+        return;
+      }
+      var added = 0;
+      final baseOpts = _currentOptions().copyWith(
+        filter: ScanFilterMode.original,
+        autoCrop: false,
+        autoStraighten: false,
+      );
+      for (final rendered in pages) {
+        if (!mounted) break;
+        final prep = await _scanner.preparePage(
+          rendered.imageBytes,
+          options: baseOpts,
+        );
+        if (!mounted) break;
+        setState(() {
+          _pages.add(
+            _ScanPage(
+              id: _nextId++,
+              original: prep.original,
+              options: baseOpts,
+              rendered: prep.rendered,
+            ),
+          );
+          _saved = false;
+        });
+        added++;
+      }
+      if (added > 0 && mounted) {
+        _say('Добавлено страниц из PDF: $added.');
+      }
+    } catch (e) {
+      if (mounted) _say('Не удалось импортировать PDF: $e', error: true);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _progressLabel = '';
+        });
+      }
+    }
+  }
+
+  Future<void> _splitSpread(int index) async {
+    if (_working || index < 0 || index >= _pages.length) return;
+    final page = _pages[index];
+    setState(() {
+      _busy = true;
+      _progressLabel = 'Разделение разворота…';
+    });
+    try {
+      final (left, right) = await _scanner.splitSpreadPage(
+        page.rendered.bytes,
+        options: page.options,
+      );
+      if (!mounted) return;
+      setState(() {
+        final leftPage = _ScanPage(
+          id: _nextId++,
+          original: left,
+          options: page.options.copyWith(clearCrop: true, clearPerspective: true),
+          rendered: left,
+        );
+        final rightPage = _ScanPage(
+          id: _nextId++,
+          original: right,
+          options: page.options.copyWith(clearCrop: true, clearPerspective: true),
+          rendered: right,
+        );
+        _pages.removeAt(index);
+        _pages.insertAll(index, [leftPage, rightPage]);
+        _saved = false;
+      });
+      _say('Разворот разделён на 2 страницы.');
+    } catch (e) {
+      if (mounted) _say('Не удалось разделить разворот: $e', error: true);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _progressLabel = '';
+        });
+      }
+    }
+  }
+
+  int _estimatedPdfBytes() {
+    if (_pages.isEmpty) return 0;
+    final rawSum = _pages.fold<int>(
+      0,
+      (acc, p) => acc + p.rendered.bytes.length,
+    );
+    final factor = switch (_pdfPreset) {
+      ScanPdfPreset.compact => 0.42,
+      ScanPdfPreset.standard => 0.72,
+      ScanPdfPreset.archive => 1.0,
+    };
+    return (rawSum * factor).round();
+  }
+
   Future<void> _save() async {
     if (_working || _pages.isEmpty) return;
     final controller = AppScope.read(context);
@@ -1049,9 +1202,11 @@ class _ScannerScreenState extends State<ScannerScreen> {
       _error = false;
     });
     try {
-      final pdf = await _scanner.buildPdf([
-        for (final page in _pages) page.rendered.bytes,
-      ], title: stem);
+      final pdf = await _scanner.buildPdf(
+        [for (final page in _pages) page.rendered.bytes],
+        title: stem,
+        preset: _pdfPreset,
+      );
       final baseTmp = Directory(p.join(controller.vaultDir.path, 'tmp'));
       if (!baseTmp.existsSync()) baseTmp.createSync(recursive: true);
       tmpDir = Directory(
@@ -1266,6 +1421,21 @@ class _ScannerScreenState extends State<ScannerScreen> {
         icon: const Icon(Icons.folder_open_outlined, size: 18),
         label: const Text('Файлы'),
       ),
+      OutlinedButton.icon(
+        key: const ValueKey('scanner-import-pdf-btn'),
+        onPressed: _working ? null : _importFromPdf,
+        icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+        label: const Text('Из PDF'),
+      ),
+      if (_cameraSupported)
+        FilterChip(
+          selected: _batchCapture,
+          onSelected: _working
+              ? null
+              : (v) => setState(() => _batchCapture = v),
+          avatar: const Icon(Icons.burst_mode_outlined, size: 16),
+          label: const Text('Серийная съёмка'),
+        ),
       if (_isDesktop)
         OutlinedButton.icon(
           onPressed: _working ? null : _pasteFromClipboard,
@@ -1497,6 +1667,8 @@ class _ScannerScreenState extends State<ScannerScreen> {
                                           unawaited(_openCrop(i));
                                         case _PageAction.perspective:
                                           unawaited(_openPerspective(i));
+                                        case _PageAction.splitSpread:
+                                          unawaited(_splitSpread(i));
                                         case _PageAction.delete:
                                           _remove(i);
                                       }
@@ -1559,6 +1731,33 @@ class _ScannerScreenState extends State<ScannerScreen> {
                                 ],
                               ),
                             ],
+                            if (_pages.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  for (final pr in ScanPdfPreset.values)
+                                    ChoiceChip(
+                                      key: ValueKey('scan-pdf-${pr.name}'),
+                                      label: Text(pr.labelRu),
+                                      selected: _pdfPreset == pr,
+                                      onSelected: _working
+                                          ? null
+                                          : (_) => setState(
+                                              () => _pdfPreset = pr,
+                                            ),
+                                    ),
+                                  Text(
+                                    '~${(_estimatedPdfBytes() / 1024).round()} КБ',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                             const SizedBox(height: 12),
                             FilledButton.icon(
                               onPressed: _working || _pages.isEmpty
@@ -1613,6 +1812,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
 
   static IconData _filterIcon(ScanFilterMode mode) => switch (mode) {
     ScanFilterMode.bw => Icons.contrast_rounded,
+    ScanFilterMode.stamps => Icons.approval_outlined,
     ScanFilterMode.gray => Icons.gradient_rounded,
     ScanFilterMode.color => Icons.palette_outlined,
     ScanFilterMode.original => Icons.image_outlined,
@@ -1798,6 +1998,14 @@ class _ScanPageCard extends StatelessWidget {
                         child: const _MenuRow(
                           icon: Icons.crop_free_rounded,
                           label: 'Выровнять перспективу',
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: _PageAction.splitSpread,
+                        enabled: !busy,
+                        child: const _MenuRow(
+                          icon: Icons.chrome_reader_mode_outlined,
+                          label: 'Разделить разворот (2 стр.)',
                         ),
                       ),
                       PopupMenuItem(

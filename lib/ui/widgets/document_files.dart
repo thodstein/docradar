@@ -759,6 +759,91 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
     );
   }
 
+  Future<void> _enhanceOcrWithAi() async {
+    final controller = AppScope.read(context);
+    if (_ocrText.trim().isEmpty) return;
+    final cfg = controller.currentAiRoutingConfig;
+    if (!cfg.isEnabled) {
+      showSnack(
+        context,
+        'Сначала включите локальный ИИ или API в «Автосортировка и правила».',
+      );
+      return;
+    }
+    setState(() => _ocrMessage = 'Улучшение OCR через ИИ…');
+    final res = await controller.aiRouter.enhanceOcrWithAi(
+      config: cfg,
+      ocrText: _ocrText,
+      title: widget.attachment.originalFilename,
+    );
+    if (!mounted) return;
+    if (res == null) {
+      setState(() => _ocrMessage = 'Не удалось получить ответ от ИИ.');
+      return;
+    }
+    setState(() => _ocrMessage = null);
+    final apply = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Результат улучшения OCR (ИИ)'),
+        content: SizedBox(
+          width: 600,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (res.summary.isNotEmpty) ...[
+                  Text(
+                    'Краткая сводка:',
+                    style: Theme.of(ctx).textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 4),
+                  SelectableText(res.summary),
+                  const SizedBox(height: 12),
+                ],
+                if (res.cleanedText.isNotEmpty) ...[
+                  Text(
+                    'Исправленный текст:',
+                    style: Theme.of(ctx).textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 4),
+                  SelectableText(
+                    res.cleanedText,
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          if (res.cleanedText.isNotEmpty)
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Применить к OCR'),
+            ),
+        ],
+      ),
+    );
+    if (apply == true && res.cleanedText.isNotEmpty && mounted) {
+      await controller.updateOcrTextManually(
+        widget.attachment.id,
+        res.cleanedText,
+      );
+      if (mounted) {
+        setState(() {
+          _ocrText = res.cleanedText;
+          _ocrMessage = 'Текст OCR обновлён с помощью ИИ.';
+        });
+      }
+    }
+  }
+
   Future<void> _copyOcrText() async {
     if (_ocrText.trim().isEmpty) return;
     await ClipboardGuard.copy(_ocrText.trim());
@@ -1148,6 +1233,15 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
                       onPressed: _copyOcrText,
                       icon: const Icon(Icons.copy_rounded, size: 17),
                       label: const Text('Копировать текст'),
+                    ),
+                  if (_ocrText.trim().isNotEmpty &&
+                      controller.currentAiRoutingConfig.isEnabled)
+                    OutlinedButton.icon(
+                      onPressed: (_ocrBusy || _loading)
+                          ? null
+                          : _enhanceOcrWithAi,
+                      icon: const Icon(Icons.auto_awesome_outlined, size: 17),
+                      label: const Text('Улучшить ИИ'),
                     ),
                   OutlinedButton.icon(
                     onPressed: (_ocrBusy || _loading) ? null : _editOcrText,

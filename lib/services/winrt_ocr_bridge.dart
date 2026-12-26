@@ -134,6 +134,141 @@ try {
     return windowsOcrLanguage;
   }
 
+  static const String batchScript = r'''
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType=WindowsRuntime]
+$null = [Windows.Storage.StorageFile, Windows.Foundation, ContentType=WindowsRuntime]
+$null = [Windows.Globalization.Language, Windows.Foundation, ContentType=WindowsRuntime]
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+function Await($WinRtTask, $ResultType) {
+  $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+  $netTask = $asTask.Invoke($null, @($WinRtTask))
+  $netTask.Wait(-1) | Out-Null
+  $netTask.Result
+}
+$listPath = $env:DOCRADAR_OCR_LIST
+$outPath = $env:DOCRADAR_OCR_OUT
+if ([string]::IsNullOrWhiteSpace($listPath) -or -not (Test-Path -LiteralPath $listPath)) { exit 3 }
+$langTag = $env:DOCRADAR_OCR_LANG
+$engine = $null
+if (-not [string]::IsNullOrWhiteSpace($langTag)) {
+  try { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage((New-Object Windows.Globalization.Language($langTag))) } catch { $engine = $null }
+}
+if ($null -eq $engine) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }
+if ($null -eq $engine) { exit 4 }
+$paths = [System.IO.File]::ReadAllLines($listPath, [System.Text.Encoding]::UTF8)
+$results = @()
+for ($i = 0; $i -lt $paths.Length; $i++) {
+  $imgPath = $paths[$i].Trim()
+  if ([string]::IsNullOrWhiteSpace($imgPath) -or -not (Test-Path -LiteralPath $imgPath)) {
+    $results += @{ index = $i; text = $null }
+    continue
+  }
+  try {
+    $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($imgPath)) ([Windows.Storage.StorageFile])
+    $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    try {
+      $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+      $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+      $ocr = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+      $items = @()
+      foreach ($line in $ocr.Lines) {
+        $words = @($line.Words)
+        if ($words.Count -eq 0) { continue }
+        $minX = ($words | ForEach-Object { $_.BoundingRect.X } | Measure-Object -Minimum).Minimum
+        $minY = ($words | ForEach-Object { $_.BoundingRect.Y } | Measure-Object -Minimum).Minimum
+        $txt = (($words | ForEach-Object { $_.Text }) -join ' ')
+        $items += [PSCustomObject]@{ x = [double]$minX; y = [double]$minY; text = $txt }
+      }
+      # Column-aware sort: group left/right halves only when distinctly separated.
+      $pageW = [double]$bitmap.PixelWidth
+      $midX = $pageW * 0.48
+      $leftCount = ($items | Where-Object { $_.x -lt ($pageW * 0.40) }).Count
+      $rightCount = ($items | Where-Object { $_.x -gt ($pageW * 0.54) }).Count
+      $ordered = if ($leftCount -ge 4 -and $rightCount -ge 4) {
+        $items | Sort-Object @{ Expression = { if ($_.x -lt $midX) { 0 } else { 1 } } }, @{ Expression = { $_.y } }, @{ Expression = { $_.x } }
+      } else {
+        $items | Sort-Object @{ Expression = { $_.y } }, @{ Expression = { $_.x } }
+      }
+      $joined = (($ordered | ForEach-Object { $_.text }) -join "`n")
+      $results += @{ index = $i; text = $joined }
+    } finally { $stream.Dispose() }
+  } catch {
+    $results += @{ index = $i; text = $null }
+  }
+}
+$json = ConvertTo-Json -InputObject $results -Depth 4 -Compress
+[System.IO.File]::WriteAllText($outPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+''';
+
+  static String get batchEncodedCommand =>
+      base64.encode(_utf16LeCodeUnits(batchScript));
+
+  /// Recognizes multiple images in ONE PowerShell/WinRT invocation (5–10× faster
+  /// for multi-page PDFs) with column-aware reading order. Returns `null` when
+  /// the batch bridge fails so callers fall back to per-page OCR cleanly.
+  Future<List<String?>?> recognizeBatch(
+    List<File> images, {
+    String language = windowsOcrLanguage,
+  }) async {
+    if (images.isEmpty) return const [];
+    if (!isSupported && _runProcess == null) return null;
+    final workDir = images.first.parent;
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final listFile = File('${workDir.path}${Platform.pathSeparator}ocr_batch_$stamp.txt');
+    final outFile = File('${workDir.path}${Platform.pathSeparator}ocr_batch_$stamp.json');
+    try {
+      await listFile.writeAsString(
+        images.map((f) => f.path).join('\n'),
+        encoding: utf8,
+        flush: true,
+      );
+      final arguments = [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-EncodedCommand',
+        batchEncodedCommand,
+      ];
+      final environment = {
+        'DOCRADAR_OCR_LIST': listFile.path,
+        'DOCRADAR_OCR_LANG': language,
+        'DOCRADAR_OCR_OUT': outFile.path,
+      };
+      final inject = _runProcess;
+      final result = inject != null
+          ? await inject('powershell.exe', arguments, environment)
+                .timeout(_timeout)
+          : await _runManaged('powershell.exe', arguments, environment);
+      if (result.exitCode != 0 || !outFile.existsSync()) return null;
+      final rawJson = await outFile.readAsString(encoding: utf8);
+      final decoded = jsonDecode(rawJson);
+      final items = decoded is List ? decoded : [decoded];
+      final out = List<String?>.filled(images.length, null);
+      for (final item in items) {
+        if (item is! Map) continue;
+        final idx = (item['index'] as num?)?.toInt();
+        if (idx == null || idx < 0 || idx >= images.length) continue;
+        final rawText = item['text'];
+        out[idx] = rawText == null ? null : normalizeOutput(rawText.toString());
+      }
+      return out;
+    } catch (_) {
+      return null;
+    } finally {
+      for (final f in [listFile, outFile]) {
+        try {
+          if (f.existsSync()) f.deleteSync();
+        } catch (_) {}
+      }
+    }
+  }
+
   /// `-EncodedCommand` payload: Base64 of UTF-16LE script text.
   static String get encodedCommand => base64.encode(_utf16LeCodeUnits(script));
 

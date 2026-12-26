@@ -591,6 +591,138 @@ class OcrService {
       int? firstHeight;
       var lastError = false;
 
+      // On Windows with WinRT and >= 2 scanned pages, batch up to 8 pages into
+      // a single PowerShell/WinRT invocation for a 5–10× speedup.
+      final useWinBatch =
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.windows &&
+          targets.length >= 2 &&
+          (_winOcr ?? WindowsOcrBridge()).isSupported;
+      if (useWinBatch) {
+        final bridge = _winOcr ??= WindowsOcrBridge();
+        final langTag = WindowsOcrBridge.languageTagFor(
+          options.normalizedLanguages,
+        );
+        final tempDir = await _ensureTempDir();
+        const chunkSize = 8;
+        for (var start = 0; start < targets.length; start += chunkSize) {
+          if (isCancelled?.call() ?? false) throw const _OcrCancelled();
+          final end = start + chunkSize < targets.length
+              ? start + chunkSize
+              : targets.length;
+          final chunkFiles = <File>[];
+          final chunkIndices = <int>[];
+          try {
+            for (var k = start; k < end; k++) {
+              final index = targets[k];
+              final page = doc.pages[index];
+              processedPages++;
+              final scale = _uniformPdfScale(
+                page.width,
+                page.height,
+                options.normalizedRasterDpi,
+              );
+              final rendered = await page.render(
+                fullWidth: page.width * scale,
+                fullHeight: page.height * scale,
+              );
+              if (rendered == null) {
+                lastError = true;
+                continue;
+              }
+              try {
+                final raster = PdfRenderService.encodeRendered(
+                  rendered,
+                  jpegQuality: options.normalizedJpegQuality,
+                );
+                firstWidth ??= rendered.width;
+                firstHeight ??= rendered.height;
+                final f = File(
+                  p.join(
+                    tempDir.path,
+                    'ocr_winbatch_${++_tempCounter}_$index.jpg',
+                  ),
+                );
+                await f.writeAsBytes(raster.imageBytes, flush: true);
+                chunkFiles.add(f);
+                chunkIndices.add(index);
+              } finally {
+                rendered.dispose();
+              }
+            }
+            if (chunkFiles.isEmpty) continue;
+            onProgress?.call(
+              OcrProgress(
+                0.4 + 0.55 * start / targets.length,
+                'Пакетное распознавание WinRT · ${start + 1}–$end из ${targets.length}',
+              ),
+            );
+            final batchTexts = await bridge.recognizeBatch(
+              chunkFiles,
+              language: langTag,
+            );
+            if (batchTexts != null) {
+              for (var j = 0; j < chunkIndices.length; j++) {
+                final idx = chunkIndices[j];
+                final txt = j < batchTexts.length ? batchTexts[j] : null;
+                if (txt == null) {
+                  lastError = true;
+                  continue;
+                }
+                final ocrText = normalizeOcrText(txt);
+                if (ocrText.isNotEmpty) {
+                  final layerLetters = _letterCount(pageTexts[idx].trim());
+                  if (layerLetters < _minCharsPerPage ||
+                      _letterCount(ocrText) >= layerLetters) {
+                    pageTexts[idx] = ocrText;
+                    ocrPagesUsed++;
+                  }
+                }
+              }
+            } else {
+              for (var j = 0; j < chunkIndices.length; j++) {
+                if (isCancelled?.call() ?? false) throw const _OcrCancelled();
+                final idx = chunkIndices[j];
+                final rawBytes = await chunkFiles[j].readAsBytes();
+                final recognized = await _recognizeBytes(
+                  rawBytes,
+                  options: options,
+                  isCancelled: isCancelled,
+                  onProgress: (_, _) {},
+                );
+                if (recognized.engineFailed) {
+                  lastError = true;
+                } else {
+                  final ocrText = normalizeOcrText(recognized.text);
+                  if (ocrText.isNotEmpty) {
+                    final layerLetters = _letterCount(pageTexts[idx].trim());
+                    if (layerLetters < _minCharsPerPage ||
+                        _letterCount(ocrText) >= layerLetters) {
+                      pageTexts[idx] = ocrText;
+                      ocrPagesUsed++;
+                    }
+                  }
+                }
+              }
+            }
+          } catch (e) {
+            if (e is _OcrCancelled) rethrow;
+            lastError = true;
+          } finally {
+            for (final f in chunkFiles) {
+              try {
+                if (f.existsSync()) f.deleteSync();
+              } catch (_) {}
+            }
+          }
+          onProgress?.call(
+            OcrProgress(
+              0.4 + 0.55 * end / targets.length,
+              'Распознавание сканов · $end из ${targets.length}',
+            ),
+          );
+        }
+      } else {
       for (var k = 0; k < targets.length; k++) {
         if (isCancelled?.call() ?? false) throw const _OcrCancelled();
         final index = targets[k];
@@ -664,6 +796,7 @@ class OcrService {
             'Распознавание сканов · ${k + 1} из ${targets.length}',
           ),
         );
+      }
       }
 
       if (confWeight > 0) meanConfidence = confWeighted / confWeight;
@@ -912,6 +1045,32 @@ class OcrService {
         );
         if (!second.engineFailed && _isBetterAttempt(second, best)) {
           best = second;
+        }
+      }
+    }
+    // Auto-rotation fallback for sideways/upside-down scans (90°/180°/270°).
+    if (options.autoRotate90 &&
+        (best.text.trim().isEmpty || best.quality.score < 45)) {
+      for (final turns in const [1, 2, 3]) {
+        if (isCancelled?.call() ?? false) throw const _OcrCancelled();
+        onProgress(0.84 + turns * 0.04, 'Проверка поворота ${turns * 90}°');
+        final rotatedRaw = await Isolate.run(() {
+          final decoded = img.decodeImage(raw);
+          if (decoded == null) return null;
+          final rot = ScanFilters.rotate90(decoded, turns);
+          return Uint8List.fromList(img.encodeJpg(rot, quality: 92));
+        });
+        if (rotatedRaw == null) continue;
+        final rotPrepared = await _prepareImage(rotatedRaw, options, primaryMode);
+        final rotAttempt = await _attempt(
+          rotPrepared,
+          options,
+          isCancelled: isCancelled,
+        );
+        if (!rotAttempt.engineFailed && _isBetterAttempt(rotAttempt, best)) {
+          best = rotAttempt;
+          retried = true;
+          if (best.quality.score >= 75) break;
         }
       }
     }

@@ -68,6 +68,7 @@ class AppSettings {
     this.ocrAutoCrop = true,
     this.ocrDeskew = true,
     this.ocrRetryLowQuality = true,
+    this.ocrAutoRotate90 = true,
     this.ocrMaxPages = 40,
     this.ocrRasterDpi = 250,
     this.ocrAutoOnImport = true,
@@ -208,6 +209,7 @@ class AppSettings {
   bool ocrAutoCrop;
   bool ocrDeskew;
   bool ocrRetryLowQuality;
+  bool ocrAutoRotate90;
   int ocrMaxPages;
   double ocrRasterDpi;
   bool ocrAutoOnImport;
@@ -255,6 +257,7 @@ class AppSettings {
     autoCrop: ocrAutoCrop,
     deskew: ocrDeskew,
     retryLowQuality: ocrRetryLowQuality,
+    autoRotate90: ocrAutoRotate90,
     maxRasterPages: ocrMaxPages,
     rasterDpi: ocrRasterDpi,
   );
@@ -328,6 +331,7 @@ class AppSettings {
     'ocr_auto_crop': ocrAutoCrop,
     'ocr_deskew': ocrDeskew,
     'ocr_retry_low_quality': ocrRetryLowQuality,
+    'ocr_auto_rotate_90': ocrAutoRotate90,
     'ocr_max_pages': ocrMaxPages,
     'ocr_raster_dpi': ocrRasterDpi,
     'ocr_auto_on_import': ocrAutoOnImport,
@@ -428,6 +432,7 @@ class AppSettings {
       ocrAutoCrop: json['ocr_auto_crop'] != false,
       ocrDeskew: json['ocr_deskew'] != false,
       ocrRetryLowQuality: json['ocr_retry_low_quality'] != false,
+      ocrAutoRotate90: json['ocr_auto_rotate_90'] != false,
       ocrMaxPages: ((json['ocr_max_pages'] as num?)?.toInt() ?? 40).clamp(
         1,
         500,
