@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../../app/app_controller.dart';
 import '../../../app/scope.dart';
+import '../../../core/archive/auto_router/ai_document_router.dart';
 import '../../../ui/widgets/common.dart';
 import '../domain/routing_decision.dart';
 import 'dry_run_sort_dialog.dart';
@@ -118,7 +119,7 @@ class RoutingRulesScreen extends StatelessWidget {
       children: [
         PageHeader(
           title: 'Автосортировка и правила',
-          subtitle: 'Уровень 1 — жёсткие правила; Уровень 2 — веса ключевых слов папок; Уровень 3 — локальное обучение TF-IDF',
+          subtitle: 'Уровень 1 — жёсткие правила; Уровень 2 — веса ключевых слов; Уровень 3 — локальное обучение TF-IDF; Уровень 4 — ИИ (опционально)',
           actions: const [],
         ),
         const SizedBox(height: 8),
@@ -157,6 +158,8 @@ class RoutingRulesScreen extends StatelessWidget {
             ),
           ],
         ),
+        const SizedBox(height: 12),
+        const _AiRoutingCard(),
         const SizedBox(height: 12),
         if (rules.isEmpty)
           EmptyState(
@@ -948,6 +951,303 @@ class _RuleDialogState extends State<_RuleDialog> {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _AiRoutingCard extends StatefulWidget {
+  const _AiRoutingCard();
+
+  @override
+  State<_AiRoutingCard> createState() => _AiRoutingCardState();
+}
+
+class _AiRoutingCardState extends State<_AiRoutingCard> {
+  final _baseUrl = TextEditingController();
+  final _model = TextEditingController();
+  final _apiKey = TextEditingController();
+  bool _loaded = false;
+  bool _testing = false;
+  bool _obscureKey = true;
+  String? _statusMsg;
+  bool _statusOk = false;
+  List<String> _models = const [];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_loaded) return;
+    _loaded = true;
+    final c = AppScope.read(context);
+    _baseUrl.text = c.settings.aiBaseUrl;
+    _model.text = c.settings.aiModel;
+    c.readAiApiKey().then((key) {
+      if (!mounted) return;
+      _apiKey.text = key;
+    });
+  }
+
+  @override
+  void dispose() {
+    _baseUrl.dispose();
+    _model.dispose();
+    _apiKey.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save(AppController c) async {
+    await c.updateSettings((s) {
+      s.aiBaseUrl = _baseUrl.text.trim();
+      s.aiModel = _model.text.trim();
+    });
+    await c.saveAiApiKey(_apiKey.text);
+  }
+
+  Future<void> _test(AppController c) async {
+    if (_testing) return;
+    await _save(c);
+    if (!mounted) return;
+    setState(() {
+      _testing = true;
+      _statusMsg = null;
+    });
+    final res = await c.testAiRoutingConnection();
+    if (!mounted) return;
+    setState(() {
+      _testing = false;
+      _statusOk = res.ok;
+      _statusMsg = res.message;
+      _models = res.models;
+      if (_model.text.trim().isEmpty && res.models.isNotEmpty) {
+        _model.text = res.models.first;
+      }
+    });
+    if (_model.text.trim().isNotEmpty) {
+      await c.updateSettings((s) => s.aiModel = _model.text.trim());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppScope.of(context);
+    final s = c.settings;
+    final theme = Theme.of(context);
+    return SectionCard(
+      key: const Key('ai-routing-card'),
+      title: 'ИИ-сортировка (Локальный ИИ / API)',
+      subtitle: 'Уровень 4 после офлайн-правил, ключевых слов и TF-IDF. По умолчанию выключено — работает на 100% локально.',
+      icon: Icons.psychology_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ChoiceChip(
+                key: const Key('ai-mode-off'),
+                label: const Text('Выключено (офлайн)'),
+                selected: s.aiRoutingMode == 'off',
+                onSelected: (_) =>
+                    c.updateSettings((x) => x.aiRoutingMode = 'off'),
+              ),
+              ChoiceChip(
+                key: const Key('ai-mode-local'),
+                label: const Text('Локальный ИИ'),
+                selected: s.aiRoutingMode == 'local',
+                onSelected: (_) {
+                  c.updateSettings((x) {
+                    x.aiRoutingMode = 'local';
+                    if (_baseUrl.text.trim().isEmpty) {
+                      final url = AiRoutingConfig.defaultBaseUrlForPreset(
+                        x.aiLocalPreset,
+                      );
+                      x.aiBaseUrl = url;
+                      _baseUrl.text = url;
+                    }
+                  });
+                },
+              ),
+              ChoiceChip(
+                key: const Key('ai-mode-api'),
+                label: const Text('Свой ИИ API (HTTPS)'),
+                selected: s.aiRoutingMode == 'custom_api',
+                onSelected: (_) =>
+                    c.updateSettings((x) => x.aiRoutingMode = 'custom_api'),
+              ),
+            ],
+          ),
+          if (s.aiRoutingMode != 'off') ...[
+            const SizedBox(height: 12),
+            if (s.aiRoutingMode == 'local') ...[
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final preset in const [
+                    ('ollama', 'Ollama'),
+                    ('lm_studio', 'LM Studio'),
+                    ('llama_cpp', 'llama.cpp'),
+                  ])
+                    ActionChip(
+                      key: Key('ai-preset-${preset.$1}'),
+                      label: Text(preset.$2),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        final url = AiRoutingConfig.defaultBaseUrlForPreset(
+                          preset.$1,
+                        );
+                        setState(() => _baseUrl.text = url);
+                        c.updateSettings((x) {
+                          x.aiLocalPreset = preset.$1;
+                          x.aiBaseUrl = url;
+                        });
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+            ],
+            Wrap(
+              spacing: 12,
+              runSpacing: 10,
+              children: [
+                SizedBox(
+                  width: 320,
+                  child: TextField(
+                    controller: _baseUrl,
+                    decoration: InputDecoration(
+                      labelText: s.aiRoutingMode == 'local'
+                          ? 'Локальный URL (Ollama / LM Studio / LAN)'
+                          : 'HTTPS API Base URL (OpenAI-совместимый)',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 240,
+                  child: TextField(
+                    controller: _model,
+                    decoration: const InputDecoration(
+                      labelText: 'Модель (например qwen2.5:7b)',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (_models.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final m in _models.take(8))
+                    ChoiceChip(
+                      label: Text(m, style: const TextStyle(fontSize: 11.5)),
+                      visualDensity: VisualDensity.compact,
+                      selected: _model.text.trim() == m,
+                      onSelected: (_) {
+                        setState(() => _model.text = m);
+                        c.updateSettings((x) => x.aiModel = m);
+                      },
+                    ),
+                ],
+              ),
+            ],
+            if (s.aiRoutingMode == 'custom_api') ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _apiKey,
+                obscureText: _obscureKey,
+                decoration: InputDecoration(
+                  labelText:
+                      'API Key (хранится в защищённом хранилище ОС)',
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.key_outlined, size: 18),
+                  suffixIcon: IconButton(
+                    icon: Icon(
+                      _obscureKey
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                      size: 18,
+                    ),
+                    onPressed: () =>
+                        setState(() => _obscureKey = !_obscureKey),
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 6),
+            SwitchListTile(
+              key: const Key('ai-redact-pii-switch'),
+              contentPadding: EdgeInsets.zero,
+              value: s.aiRedactPii,
+              onChanged: (v) => c.updateSettings((x) => x.aiRedactPii = v),
+              title: const Text('Скрывать персональные данные перед отправкой'),
+              subtitle: const Text(
+                'Маскирует ИНН, СНИЛС, паспорт, счета, телефоны и email в тексте OCR.',
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: s.aiOnlyFallback,
+              onChanged: (v) => c.updateSettings((x) => x.aiOnlyFallback = v),
+              title: const Text('Использовать ИИ только при низкой уверенности'),
+              subtitle: const Text(
+                'Сначала срабатывают правила и офлайн-классификатор; ИИ вызывается только если уверенность ниже порога.',
+              ),
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: () async {
+                    await _save(c);
+                    if (context.mounted) {
+                      showSnack(context, 'Настройки ИИ-сортировки сохранены.');
+                    }
+                  },
+                  icon: const Icon(Icons.save_outlined, size: 16),
+                  label: const Text('Сохранить'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _testing ? null : () => _test(c),
+                  icon: _testing
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.wifi_tethering_rounded, size: 16),
+                  label: const Text('Проверить и найти модели'),
+                ),
+              ],
+            ),
+            if (_statusMsg != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _statusMsg!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: _statusOk
+                      ? const Color(0xFF15803D)
+                      : theme.colorScheme.error,
+                ),
+              ),
+            ],
+            const SizedBox(height: 6),
+            Text(
+              s.aiRoutingMode == 'local'
+                  ? 'Безопасность: режим «Локальный ИИ» разрешает подключения только к 127.0.0.1, localhost и приватным LAN-адресам.'
+                  : 'Безопасность: внешний API разрешён только по HTTPS; отправляется усечённый OCR-текст (до 3000 символов) с маскированием ПДн.',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' as d;
 import 'package:shelf/shelf.dart';
 
 import '../../core/database/app_database.dart';
+import '../webauth/totp_service.dart';
 
 /// Browser session journal + PIN rate limiting (E2.3 / W2).
 ///
@@ -15,6 +16,7 @@ class WebAuthService {
   WebAuthService({
     required this.db,
     required this.pinProvider,
+    this.totpSecretProvider,
     DateTime Function()? now,
     this.maxAttempts = 5,
     this.lockoutDuration = const Duration(minutes: 5),
@@ -23,9 +25,15 @@ class WebAuthService {
 
   final AppDatabase db;
   final String Function() pinProvider;
+
+  /// Optional RFC 6238 Base32 TOTP secret provider. When non-empty, a valid
+  /// 6-digit TOTP code is accepted alongside the PIN (with replay protection
+  /// and the same 5-attempt lockout).
+  final String? Function()? totpSecretProvider;
   final DateTime Function() _now;
   final int maxAttempts;
   final Duration lockoutDuration;
+  int? _lastTotpStep;
 
   /// Server-side idle timeout: tokens unused longer than this are revoked
   /// even if the browser tab vanished without delivering its logout beacon.
@@ -96,10 +104,26 @@ class WebAuthService {
       state.failures = 0;
     }
     final expected = pinProvider().trim();
-    if (expected.isEmpty) {
+    final totpSecret = totpSecretProvider?.call()?.trim() ?? '';
+    if (expected.isEmpty && totpSecret.isEmpty) {
       return (ok: false, error: 'pin_not_configured', status: 403);
     }
-    if (!constantTimeEquals(pin.trim(), expected)) {
+    final provided = pin.trim();
+    var ok = expected.isNotEmpty && constantTimeEquals(provided, expected);
+    if (!ok && totpSecret.isNotEmpty) {
+      final matchedStep = TotpService.verifyCode(
+        totpSecret,
+        provided,
+        now: now,
+        window: 1,
+        lastUsedStep: _lastTotpStep,
+      );
+      if (matchedStep != null) {
+        _lastTotpStep = matchedStep;
+        ok = true;
+      }
+    }
+    if (!ok) {
       state.failures++;
       _globalFailures++;
       if (state.failures >= maxAttempts) {

@@ -17,6 +17,7 @@ import '../../core/utils/clipboard_guard.dart';
 import '../../core/utils/dr_date.dart';
 import '../../data/document_repository.dart';
 import '../../data/models.dart';
+import '../../features/archive/presentation/widgets/folder_tree_widget.dart';
 import '../../features/archive/presentation/widgets/physical_location_card.dart';
 import '../../features/archive/presentation/widgets/routing_suggestion_bar.dart';
 import '../widgets/common.dart';
@@ -498,6 +499,45 @@ class _DocumentScreenState extends State<DocumentScreen> {
   // Correspondence: close with response
   // ---------------------------------------------------------------------------
 
+  Future<void> _promptArchiveAfterCompletion(DocumentView view) async {
+    if (!mounted || view.isArchived) return;
+    final controller = AppScope.read(context);
+    final shouldArchive = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Отправить в Архив?'),
+        content: const Text(
+          'Документ отмечен как исполненный. Вы можете сразу убрать его в папку Архива или оставить на Радаре.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Оставить на Радаре'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.inventory_2_outlined, size: 17),
+            label: const Text('Выбрать папку Архива'),
+          ),
+        ],
+      ),
+    );
+    if (shouldArchive != true || !mounted) return;
+    final picked = await showArchiveFolderPicker(
+      context,
+      controller.archiveFolders,
+      selectedId: view.doc.folderId,
+      workspaceId: view.doc.workspaceId,
+      title: 'Отправить в Архив',
+    );
+    if (picked == null || !mounted) return;
+    await controller.archiveDocumentToFolder(
+      view.id,
+      folderId: picked == '__root__' ? null : picked,
+    );
+    if (mounted) showSnack(context, 'Документ перенесён в Архив.');
+  }
+
   Future<void> _closeCorrespondence(DocumentView view) async {
     final result = await showDialog<_CloseCorrespondenceInput>(
       context: context,
@@ -540,6 +580,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
         }
       }
     }, okMessage: 'Письмо закрыто ответом №${result.outgoingNumber}.');
+    if (mounted) await _promptArchiveAfterCompletion(view);
   }
 
   // ---------------------------------------------------------------------------
@@ -815,9 +856,33 @@ class _DocumentScreenState extends State<DocumentScreen> {
                                   if (view.isArchived) {
                                     await controller.unarchiveDocument(view.id);
                                   } else {
+                                    String? targetFolderId = view.doc.folderId;
+                                    final wsFolders = controller.archiveFolders
+                                        .where(
+                                          (f) =>
+                                              f.isDeleted == 0 &&
+                                              f.workspaceId ==
+                                                  view.doc.workspaceId,
+                                        )
+                                        .toList();
+                                    if (targetFolderId == null &&
+                                        wsFolders.isNotEmpty) {
+                                      final picked =
+                                          await showArchiveFolderPicker(
+                                            context,
+                                            controller.archiveFolders,
+                                            selectedId: view.doc.folderId,
+                                            workspaceId: view.doc.workspaceId,
+                                            title: 'Отправить в Архив',
+                                          );
+                                      if (picked == null) return;
+                                      targetFolderId = picked == '__root__'
+                                          ? null
+                                          : picked;
+                                    }
                                     await controller.archiveDocumentToFolder(
                                       view.id,
-                                      folderId: view.doc.folderId,
+                                      folderId: targetFolderId,
                                     );
                                   }
                                 },
@@ -1126,12 +1191,17 @@ class _DocumentScreenState extends State<DocumentScreen> {
                             color: DocRadarColors.trafficOk,
                             onTap: _busy
                                 ? null
-                                : () => _run(
-                                    () => controller.repo.markDone(view.id),
-                                    okMessage: 'Отмечено как исполненное.',
-                                    undoAction: () =>
-                                        controller.repo.returnToWork(view.id),
-                                  ),
+                                : () async {
+                                    await _run(
+                                      () => controller.repo.markDone(view.id),
+                                      okMessage: 'Отмечено как исполненное.',
+                                      undoAction: () =>
+                                          controller.repo.returnToWork(view.id),
+                                    );
+                                    if (mounted) {
+                                      await _promptArchiveAfterCompletion(view);
+                                    }
+                                  },
                           ),
                         if (view.status != TrafficStatus.archived)
                           _QuickStatus(

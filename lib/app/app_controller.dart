@@ -15,7 +15,10 @@ import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/app_version.dart';
+import '../core/archive/auto_router/ai_document_router.dart';
 import '../core/archive/auto_router/auto_router_engine.dart';
+import '../core/webauth/totp_service.dart';
+import '../ui/widgets/duplicate_resolution_dialog.dart';
 import '../core/archive/bulk_import_service.dart';
 import '../core/archive/incremental_backup_service.dart';
 import '../core/archive/thumbnail_generator.dart';
@@ -489,6 +492,8 @@ class AppController extends ChangeNotifier {
         } catch (_) {}
       }
       await _loadWebAccessPin();
+      await _loadWebTotpSecret();
+      await _loadAiApiKey();
       await _loadQuickStartState();
       syncLog = SyncLogStore(
         file: File(p.join(vaultDir.path, 'sync_log.json')),
@@ -1091,6 +1096,8 @@ class AppController extends ChangeNotifier {
     _autoRouterEngine = AutoRouterEngine(
       archive: archiveRepo,
       routing: routingRepo,
+      aiRouter: aiRouter,
+      aiConfigProvider: () => currentAiRoutingConfig,
       highThreshold: settings.routingHighThreshold,
       mediumThreshold: settings.routingMediumThreshold,
       isWorkspaceAccessible: isWorkspaceAccessible,
@@ -2581,6 +2588,12 @@ class AppController extends ChangeNotifier {
     List<File> files, {
     bool toInbox = true,
     String? workspaceId,
+    Future<DuplicateResolutionAction> Function({
+      required String filename,
+      required String existingTitle,
+      required String existingFolderPath,
+    })?
+    onDuplicate,
   }) async {
     if (!isUnlocked || files.isEmpty) return const [];
     importing = true;
@@ -2613,6 +2626,7 @@ class AppController extends ChangeNotifier {
           parentAttachmentId: parentAttachmentId,
           roleOverride: roleOverride,
           skipOcr: skipOcr,
+          onDuplicate: onDuplicate,
         );
       }
 
@@ -2960,6 +2974,12 @@ class AppController extends ChangeNotifier {
     String? parentAttachmentId,
     String? roleOverride,
     bool skipOcr = false,
+    Future<DuplicateResolutionAction> Function({
+      required String filename,
+      required String existingTitle,
+      required String existingFolderPath,
+    })?
+    onDuplicate,
   }) async {
     final name = p.basename(file.path);
     final mime = VaultRepository.guessMimeType(name);
@@ -2968,18 +2988,47 @@ class AppController extends ChangeNotifier {
     final repository = repo;
     final title = titleFromFilename(name);
     final role = roleOverride ?? 'primary';
+    var allowDuplicate = false;
     if (existing.isNotEmpty && role != 'signature') {
       final dup = existing.first;
       final dupView = viewById(dup.documentId);
-      final title = dupView?.title ?? 'другом документе';
-      return ImportItemResult(
-        filename: name,
-        status: 'duplicate',
-        message: 'Точный дубликат уже есть в документе «$title».',
-        existingDocumentId: dup.documentId,
-      );
+      final dupTitle = dupView?.title ?? 'другом документе';
+      final dupFolder = archiveFolderPath(dupView?.doc.folderId) ?? '';
+      if (onDuplicate != null) {
+        final action = await onDuplicate(
+          filename: name,
+          existingTitle: dupTitle,
+          existingFolderPath: dupFolder,
+        );
+        if (action == DuplicateResolutionAction.openExisting) {
+          return ImportItemResult(
+            filename: name,
+            status: 'open_existing',
+            message: 'Открыт существующий документ «$dupTitle».',
+            existingDocumentId: dup.documentId,
+          );
+        }
+        if (action == DuplicateResolutionAction.addAnyway) {
+          allowDuplicate = true;
+        } else {
+          return ImportItemResult(
+            filename: name,
+            status: 'duplicate',
+            message: 'Точный дубликат уже есть в документе «$dupTitle».',
+            existingDocumentId: dup.documentId,
+          );
+        }
+      } else {
+        return ImportItemResult(
+          filename: name,
+          status: 'duplicate',
+          message: 'Точный дубликат уже есть в документе «$dupTitle».',
+          existingDocumentId: dup.documentId,
+        );
+      }
     }
     final hiddenDuplicate =
+        !allowDuplicate &&
         role != 'signature' &&
         existing.isEmpty &&
         await _hasHiddenDuplicateSha(sha);
@@ -3011,7 +3060,7 @@ class AppController extends ChangeNotifier {
       mimeType: mime,
       role: role,
       parentAttachmentId: parentAttachmentId,
-      skipDuplicateCheck: hiddenDuplicate,
+      skipDuplicateCheck: hiddenDuplicate || allowDuplicate,
     );
     if (res.isDuplicate && res.duplicateAttachment != null) {
       if (created != null) await repository.purgeDocument(created.id);
@@ -6736,6 +6785,103 @@ class AppController extends ChangeNotifier {
   static const String _tunnelTokenKey = 'docradar.web.tunnel.token';
   static const String _telegramTokenKey = 'docradar.telegram.bot_token';
   static const String _webPinKey = 'docradar.web.pin';
+  static const String _webTotpSecretKey = 'docradar.web.totp.secret';
+  static const String _aiApiKeyKey = 'docradar.ai.api_key';
+  String _webTotpSecret = '';
+  String _aiApiKey = '';
+  final AiDocumentRouter aiRouter = AiDocumentRouter();
+
+  bool get webTotpEnabled =>
+      settings.webTotpEnabled && _webTotpSecret.trim().isNotEmpty;
+  String? get currentWebTotpSecret =>
+      _webTotpSecret.trim().isEmpty ? null : _webTotpSecret.trim();
+  String? get currentWebTotpUri {
+    final sec = currentWebTotpSecret;
+    if (sec == null) return null;
+    return TotpService.buildOtpAuthUri(secret: sec);
+  }
+
+  AiRoutingConfig get currentAiRoutingConfig => AiRoutingConfig(
+    mode: settings.aiRoutingMode,
+    localPreset: settings.aiLocalPreset,
+    baseUrl: settings.aiBaseUrl,
+    model: settings.aiModel,
+    apiKey: _aiApiKey,
+    timeoutSeconds: settings.aiTimeoutSeconds,
+    redactPii: settings.aiRedactPii,
+    onlyFallback: settings.aiOnlyFallback,
+  );
+
+  Future<void> _loadWebTotpSecret() async {
+    try {
+      _webTotpSecret = ((await secureStore.read(_webTotpSecretKey)) ?? '').trim();
+    } catch (_) {
+      _webTotpSecret = '';
+    }
+  }
+
+  Future<String> enableWebTotp() async {
+    var sec = _webTotpSecret.trim();
+    if (sec.isEmpty) {
+      sec = TotpService.generateSecret();
+      _webTotpSecret = sec;
+      try {
+        await secureStore.write(_webTotpSecretKey, sec);
+      } catch (_) {}
+    }
+    await updateSettings((s) => s.webTotpEnabled = true);
+    notifyListeners();
+    return sec;
+  }
+
+  Future<void> disableWebTotp() async {
+    await updateSettings((s) => s.webTotpEnabled = false);
+    notifyListeners();
+  }
+
+  Future<String> rotateWebTotpSecret() async {
+    final sec = TotpService.generateSecret();
+    _webTotpSecret = sec;
+    try {
+      await secureStore.write(_webTotpSecretKey, sec);
+    } catch (_) {}
+    await updateSettings((s) => s.webTotpEnabled = true);
+    notifyListeners();
+    return sec;
+  }
+
+  Future<void> _loadAiApiKey() async {
+    try {
+      _aiApiKey = ((await secureStore.read(_aiApiKeyKey)) ?? '').trim();
+    } catch (_) {
+      _aiApiKey = '';
+    }
+  }
+
+  Future<String> readAiApiKey() async {
+    if (_aiApiKey.isNotEmpty) return _aiApiKey;
+    await _loadAiApiKey();
+    return _aiApiKey;
+  }
+
+  Future<void> saveAiApiKey(String key) async {
+    final trimmed = key.trim();
+    _aiApiKey = trimmed;
+    if (trimmed.isEmpty) {
+      await secureStore.delete(_aiApiKeyKey);
+    } else {
+      await secureStore.write(_aiApiKeyKey, trimmed);
+    }
+    notifyListeners();
+  }
+
+  Future<AiConnectionStatus> testAiRoutingConnection({
+    AiRoutingConfig? configOverride,
+  }) => aiRouter.testConnection(configOverride ?? currentAiRoutingConfig);
+
+  Future<List<String>> fetchAiRoutingModels({
+    AiRoutingConfig? configOverride,
+  }) => aiRouter.listModels(configOverride ?? currentAiRoutingConfig);
   static const String _quickStartPasswordKey = 'docradar.quickstart.password';
   String _webAccessPin = '';
   static final RegExp _webPinPattern = RegExp(r'^\d{6}$');
@@ -6940,6 +7086,7 @@ class AppController extends ChangeNotifier {
     final auth = WebAuthService(
       db: repo.db,
       pinProvider: ensureWebPin,
+      totpSecretProvider: () => settings.webTotpEnabled ? _webTotpSecret : null,
       idleTimeoutMinutes: () => _webSessionIdleLimitMinutes,
     );
     final backend = WebVaultBackend(

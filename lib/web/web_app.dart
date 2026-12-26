@@ -1792,14 +1792,28 @@ class _WebClientHomeState extends State<WebClientHome> {
         ],
         const Divider(),
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-          child: Text(
-            'АРХИВ',
-            style: TextStyle(
-              fontSize: 11,
-              letterSpacing: 1.2,
-              color: scheme.onSurfaceVariant,
-            ),
+          padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'АРХИВ',
+                  style: TextStyle(
+                    fontSize: 11,
+                    letterSpacing: 1.2,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Создать папку',
+                visualDensity: VisualDensity.compact,
+                iconSize: 17,
+                onPressed: () =>
+                    _showCreateFolderDialog(parentId: _selectedFolderId),
+                icon: const Icon(Icons.create_new_folder_outlined),
+              ),
+            ],
           ),
         ),
         for (final root in roots) ...buildTree(root, 0),
@@ -1947,24 +1961,38 @@ class _WebClientHomeState extends State<WebClientHome> {
                           ],
                         ],
                       ),
-                      subtitle: Text(
-                        [
-                          (d['doc_type_title'] ?? '').toString(),
-                          if ((d['doc_number'] ?? '').toString().isNotEmpty)
-                            '№ ${d['doc_number']}',
-                          if ((d['folder_name'] ?? '').toString().isNotEmpty)
-                            'Папка: ${d['folder_name']}',
-                          'срок ${_docDate(d['due_date'])}',
-                          if (d['due_date'] != null &&
-                              d['days_left'] is num &&
-                              (d['days_left'] as num) < 900000)
-                            (d['days_left'] as num) < 0
-                                ? 'просрочено на ${-(d['days_left'] as num)} дн.'
-                                : 'осталось ${d['days_left']} дн.',
-                        ].join(' · '),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            [
+                              (d['doc_type_title'] ?? '').toString(),
+                              if ((d['doc_number'] ?? '').toString().isNotEmpty)
+                                '№ ${d['doc_number']}',
+                              if ((d['folder_name'] ?? '').toString().isNotEmpty)
+                                'Папка: ${d['folder_name']}',
+                              'срок ${_docDate(d['due_date'])}',
+                              if (d['due_date'] != null &&
+                                  d['days_left'] is num &&
+                                  (d['days_left'] as num) < 900000)
+                                (d['days_left'] as num) < 0
+                                    ? 'просрочено на ${-(d['days_left'] as num)} дн.'
+                                    : 'осталось ${d['days_left']} дн.',
+                            ].join(' · '),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          if ((d['snippet'] ?? '').toString().trim().isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 3),
+                              child: _snippetHighlight(
+                                d['snippet'].toString(),
+                                TextStyle(fontSize: 11.5, color: muted),
+                              ),
+                            ),
+                        ],
                       ),
                       trailing: IconButton(
                         tooltip: 'Открыть карточку и расшифровать файлы',
@@ -2090,6 +2118,11 @@ class _WebClientHomeState extends State<WebClientHome> {
                 icon: const Icon(Icons.copy_all_rounded, size: 15),
                 label: const Text('Копировать реквизиты'),
               ),
+            OutlinedButton.icon(
+              onPressed: () => _showMoveDocumentDialog(d),
+              icon: const Icon(Icons.drive_file_move_outlined, size: 15),
+              label: const Text('В папку'),
+            ),
             OutlinedButton.icon(
               onPressed: () => _showExportDialog([(d['id'] ?? '').toString()]),
               icon: const Icon(Icons.archive_outlined, size: 15),
@@ -2328,6 +2361,127 @@ class _WebClientHomeState extends State<WebClientHome> {
     );
     if (format != null) await _export(ids, format);
   }
+
+  Widget _snippetHighlight(String snippet, TextStyle baseStyle) {
+    final spans = <TextSpan>[];
+    var cursor = 0;
+    while (cursor < snippet.length) {
+      final start = snippet.indexOf('[[', cursor);
+      if (start < 0) {
+        spans.add(TextSpan(text: snippet.substring(cursor)));
+        break;
+      }
+      if (start > cursor) {
+        spans.add(TextSpan(text: snippet.substring(cursor, start)));
+      }
+      final end = snippet.indexOf(']]', start + 2);
+      if (end < 0) {
+        spans.add(TextSpan(text: snippet.substring(start)));
+        break;
+      }
+      spans.add(
+        TextSpan(
+          text: snippet.substring(start + 2, end),
+          style: baseStyle.copyWith(
+            fontWeight: FontWeight.w700,
+            backgroundColor: _accent.withValues(alpha: 0.25),
+          ),
+        ),
+      );
+      cursor = end + 2;
+    }
+    return Text.rich(
+      TextSpan(style: baseStyle, children: spans),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
+  Future<void> _showCreateFolderDialog({String? parentId}) async {
+    final webKey = _webKey;
+    final token = _token;
+    if (webKey == null || token == null) return;
+    final ctrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Новая папка архива'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Название папки'),
+          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Создать'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (name == null || name.isEmpty || !mounted) return;
+    try {
+      await _api.createFolder(
+        name: name,
+        parentId: parentId,
+        webKey: webKey,
+        token: token,
+      );
+      await _loadBootstrap();
+      if (mounted) {
+        setState(() => _info = 'Папка «$name» создана.');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Ошибка создания папки: $e');
+    }
+  }
+
+  Future<void> _showMoveDocumentDialog(Map<String, dynamic> doc) async {
+    final webKey = _webKey;
+    final token = _token;
+    if (webKey == null || token == null) return;
+    final docId = (doc['id'] ?? '').toString();
+    if (docId.isEmpty) return;
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Переместить в папку'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, '__root__'),
+            child: const Text('Без папки (корень)'),
+          ),
+          for (final f in _folders)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, (f['id'] ?? '').toString()),
+              child: Text((f['name'] ?? '').toString()),
+            ),
+        ],
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    try {
+      await _api.moveDocument(
+        documentId: docId,
+        folderId: chosen == '__root__' ? null : chosen,
+        webKey: webKey,
+        token: token,
+      );
+      await _loadBootstrap();
+      if (mounted) {
+        setState(() => _info = 'Документ перемещён.');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Не удалось переместить: $e');
+    }
+  }
+
 }
 
 class _WebReleasesDialog extends StatefulWidget {

@@ -9,6 +9,7 @@ import '../../../data/models.dart';
 import '../../../features/archive/data/archive_repository.dart';
 import '../../../features/archive/data/routing_repository.dart';
 import '../../../features/archive/domain/routing_decision.dart';
+import '../auto_router/ai_document_router.dart';
 import '../auto_router/local_classifier.dart';
 import '../auto_router/rules_evaluator.dart';
 import '../auto_router/text_tokenizer.dart';
@@ -22,6 +23,8 @@ class AutoRouterEngine {
     required this.routing,
     RulesEvaluator rulesEvaluator = const RulesEvaluator(),
     LocalClassifier classifier = const LocalClassifier(),
+    AiDocumentRouter? aiRouter,
+    AiRoutingConfig Function()? aiConfigProvider,
     double highThreshold = highConfidenceThreshold,
     double mediumThreshold = mediumConfidenceThreshold,
     DateTime Function()? now,
@@ -29,6 +32,8 @@ class AutoRouterEngine {
     this.isWorkspaceAccessible,
   }) : _rules = rulesEvaluator,
        _classifier = classifier,
+       _aiRouter = aiRouter,
+       _aiConfigProvider = aiConfigProvider,
        _now = now ?? DateTime.now,
        _uuid = uuid ?? const Uuid(),
        highThreshold = highThreshold.clamp(0.50, 0.99),
@@ -41,6 +46,8 @@ class AutoRouterEngine {
   final RoutingRepository routing;
   final RulesEvaluator _rules;
   final LocalClassifier _classifier;
+  final AiDocumentRouter? _aiRouter;
+  final AiRoutingConfig Function()? _aiConfigProvider;
   final DateTime Function() _now;
   final Uuid _uuid;
 
@@ -141,34 +148,105 @@ class AutoRouterEngine {
 
     final folders = await archive.allFolders();
     final workspaceFolders = folders
-        .where((f) => f.workspaceId == view.doc.workspaceId)
+        .where((f) => f.workspaceId == view.doc.workspaceId && f.isDeleted == 0)
         .toList();
     if (workspaceFolders.isEmpty) return null;
     final folderIds = workspaceFolders.map((f) => f.id).toSet();
+    final parentByFolderId = {for (final f in workspaceFolders) f.id: f.parentId};
+    final folderNamesById = {for (final f in workspaceFolders) f.id: f.name};
     final terms = await routing.terms(folderIds: folderIds);
-    if (terms.isEmpty) return null;
     final counts = TextTokenizer.documentTermCounts(
       title: view.doc.title,
       issuer: view.doc.issuer ?? '',
       ownerName: view.doc.ownerName ?? '',
       ocrText: text,
     );
-    if (counts.isEmpty) return null;
-    final score = _classifier.best(
-      docTermCounts: counts,
-      terms: terms,
-      folderIds: folderIds,
-    );
-    if (score == null) return null;
-    final path = _pathOf(folders, score.folderId) ?? '';
-    return RoutingDecision(
-      documentId: documentId,
-      targetFolderId: score.folderId,
-      resolvedPath: path,
-      confidence: score.confidence.clamp(0.0, 0.95),
-      source: score.source,
-      reason: score.reason,
-    );
+    RoutingDecision? offlineDecision;
+    if (terms.isNotEmpty && counts.isNotEmpty) {
+      final ranked = _classifier.rank(
+        docTermCounts: counts,
+        terms: terms,
+        folderIds: folderIds,
+        parentByFolderId: parentByFolderId,
+        folderNamesById: folderNamesById,
+        limit: 3,
+      );
+      if (ranked.isNotEmpty) {
+        final top = ranked.first;
+        final alts = [
+          for (final alt in ranked.skip(1))
+            RoutingAlternative(
+              folderId: alt.folderId,
+              resolvedPath: _pathOf(folders, alt.folderId) ?? '',
+              confidence: alt.confidence.clamp(0.0, 0.95),
+              source: alt.source,
+            ),
+        ];
+        offlineDecision = RoutingDecision(
+          documentId: documentId,
+          targetFolderId: top.folderId,
+          resolvedPath: _pathOf(folders, top.folderId) ?? '',
+          confidence: top.confidence.clamp(0.0, 0.95),
+          source: top.source,
+          reason: top.reason,
+          alternatives: alts,
+        );
+      }
+    }
+
+    // Level 4: Optional Local AI (Ollama/LM Studio/llama.cpp) or Custom HTTPS API.
+    final aiRouter = _aiRouter;
+    final aiConfig = _aiConfigProvider?.call();
+    final shouldTryAi =
+        aiRouter != null &&
+        aiConfig != null &&
+        aiConfig.isEnabled &&
+        (!aiConfig.onlyFallback ||
+            offlineDecision == null ||
+            offlineDecision.confidence < highThreshold);
+    if (shouldTryAi) {
+      final aiOptions = [
+        for (final f in workspaceFolders)
+          AiFolderOption(id: f.id, path: _pathOf(folders, f.id) ?? f.name),
+      ];
+      final aiDecision = await aiRouter.classify(
+        config: aiConfig,
+        documentId: documentId,
+        title: view.doc.title,
+        issuer: view.doc.issuer ?? '',
+        docType: view.doc.docType,
+        filename: input.originalFilename,
+        ocrText: text,
+        folders: aiOptions,
+      );
+      if (aiDecision != null &&
+          (offlineDecision == null ||
+              aiDecision.confidence >= offlineDecision.confidence ||
+              offlineDecision.confidence < mediumThreshold)) {
+        final alts = <RoutingAlternative>[
+          if (offlineDecision?.targetFolderId != null &&
+              offlineDecision!.targetFolderId != aiDecision.targetFolderId)
+            RoutingAlternative(
+              folderId: offlineDecision.targetFolderId!,
+              resolvedPath: offlineDecision.resolvedPath,
+              confidence: offlineDecision.confidence,
+              source: offlineDecision.source,
+            ),
+          ...aiDecision.alternatives,
+        ].take(3).toList();
+        return RoutingDecision(
+          documentId: aiDecision.documentId,
+          targetFolderId: aiDecision.targetFolderId,
+          resolvedPath: aiDecision.resolvedPath,
+          confidence: aiDecision.confidence,
+          source: aiDecision.source,
+          reason: aiDecision.reason,
+          autoActions: aiDecision.autoActions,
+          alternatives: alts,
+        );
+      }
+    }
+    return offlineDecision;
   }
 
   Future<List<RoutingDecision>> previewBatchSort(

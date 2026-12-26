@@ -450,6 +450,119 @@ class _WebAccessSettingsScreenState extends State<WebAccessSettingsScreen> {
                           ),
                         ],
                       ),
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: c.webTotpEnabled,
+                        onChanged: (v) async {
+                          if (v) {
+                            await c.enableWebTotp();
+                            if (context.mounted) {
+                              showSnack(
+                                context,
+                                'TOTP включён: добавьте QR-код в Google Authenticator или KeePassXC.',
+                              );
+                            }
+                          } else {
+                            await c.disableWebTotp();
+                            if (context.mounted) {
+                              showSnack(context, 'TOTP отключён.');
+                            }
+                          }
+                        },
+                        title: const Text(
+                          'Вход по TOTP (Google Authenticator / KeePassXC)',
+                        ),
+                        subtitle: const Text(
+                          'Дополнительный одноразовый 6-значный код (RFC 6238, шаг 30 с). Секрет хранится только в защищённом хранилище ОС.',
+                        ),
+                      ),
+                      if (c.webTotpEnabled &&
+                          (c.currentWebTotpUri ?? '').isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: QrImageView(
+                                data: c.currentWebTotpUri!,
+                                size: 108,
+                                backgroundColor: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Отсканируйте QR-код в приложении-аутентификаторе:',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    children: [
+                                      OutlinedButton.icon(
+                                        onPressed: () async {
+                                          final sec =
+                                              c.currentWebTotpSecret ?? '';
+                                          if (sec.isEmpty) return;
+                                          await ClipboardGuard.copy(sec);
+                                          if (context.mounted) {
+                                            showSnack(
+                                              context,
+                                              'Секрет TOTP скопирован.',
+                                            );
+                                          }
+                                        },
+                                        icon: const Icon(
+                                          Icons.copy_rounded,
+                                          size: 15,
+                                        ),
+                                        label: const Text('Копировать секрет'),
+                                      ),
+                                      OutlinedButton.icon(
+                                        onPressed: () async {
+                                          final verified = await requestStepUp(
+                                            context,
+                                            reason:
+                                                'Подтвердите личность, чтобы обновить секрет TOTP',
+                                            title: 'Новый секрет TOTP',
+                                            message:
+                                                'Потребуется заново отсканировать QR-код в приложении-аутентификаторе.',
+                                          );
+                                          if (!verified || !context.mounted) {
+                                            return;
+                                          }
+                                          await c.rotateWebTotpSecret();
+                                          if (context.mounted) {
+                                            showSnack(
+                                              context,
+                                              'Секрет TOTP обновлён.',
+                                            );
+                                          }
+                                        },
+                                        icon: const Icon(
+                                          Icons.autorenew_rounded,
+                                          size: 15,
+                                        ),
+                                        label: const Text('Обновить секрет'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       Wrap(
                         spacing: 12,

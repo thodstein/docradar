@@ -264,6 +264,53 @@ class WebApiRoutes {
           'enc': await WebCrypto.encryptJson(webKey, {'ok': true, ...uploaded}),
         });
       }
+      if (method == 'POST' && path == '/api/v1/folders') {
+        final raw = await _readBody(request, maxBytes: authBodyLimit);
+        final wrapper = (jsonDecode(utf8.decode(raw)) as Map?)?.cast<String, dynamic>();
+        final enc = (wrapper?['enc'] ?? '').toString();
+        final body = enc.isNotEmpty
+            ? ((await WebCrypto.decryptJson(webKey, enc)) as Map)
+                  .cast<String, dynamic>()
+            : (wrapper ?? const <String, dynamic>{});
+        final name = (body['name'] ?? '').toString().trim();
+        if (name.isEmpty) {
+          return _json({'error': 'empty_folder_name'}, status: 400);
+        }
+        final parentId = (body['parent_id'] ?? '').toString().trim();
+        final created = await backend.createFolder(
+          name: name,
+          parentId: parentId.isEmpty ? null : parentId,
+        );
+        return _json({'enc': await WebCrypto.encryptJson(webKey, created)});
+      }
+      if (method == 'POST' &&
+          path.startsWith('/api/v1/documents/') &&
+          path.endsWith('/move')) {
+        final id = path.substring(
+          '/api/v1/documents/'.length,
+          path.length - '/move'.length,
+        );
+        if (!_docIdPattern.hasMatch(id)) {
+          return _json({'error': 'bad_document_id'}, status: 400);
+        }
+        final raw = await _readBody(request, maxBytes: authBodyLimit);
+        final wrapper = (jsonDecode(utf8.decode(raw)) as Map?)?.cast<String, dynamic>();
+        final enc = (wrapper?['enc'] ?? '').toString();
+        final body = enc.isNotEmpty
+            ? ((await WebCrypto.decryptJson(webKey, enc)) as Map)
+                  .cast<String, dynamic>()
+            : (wrapper ?? const <String, dynamic>{});
+        final rawFolder = (body['folder_id'] ?? '').toString().trim();
+        final isArchived = body['is_archived'] is bool
+            ? body['is_archived'] as bool
+            : null;
+        final moved = await backend.moveDocument(
+          documentId: id,
+          folderId: rawFolder.isEmpty ? null : rawFolder,
+          isArchived: isArchived,
+        );
+        return _json({'enc': await WebCrypto.encryptJson(webKey, moved)});
+      }
       return _json({'error': 'not_found'}, status: 404);
     } on _BodyTooLarge {
       return _json({'error': 'payload_too_large'}, status: 413);

@@ -1,3 +1,36 @@
+/// Alternative candidate folder returned by AutoRouterEngine.
+class RoutingAlternative {
+  const RoutingAlternative({
+    required this.folderId,
+    required this.resolvedPath,
+    required this.confidence,
+    required this.source,
+  });
+
+  final String folderId;
+  final String resolvedPath;
+  final double confidence;
+  final String source;
+
+  Map<String, dynamic> toJson() => {
+    'folder_id': folderId,
+    'resolved_path': resolvedPath,
+    'confidence': confidence,
+    'source': source,
+  };
+
+  factory RoutingAlternative.fromJson(Map<String, dynamic> json) =>
+      RoutingAlternative(
+        folderId: (json['folder_id'] ?? '').toString(),
+        resolvedPath: (json['resolved_path'] ?? '').toString(),
+        confidence: ((json['confidence'] as num?)?.toDouble() ?? 0).clamp(
+          0.0,
+          1.0,
+        ),
+        source: (json['source'] ?? 'taxonomy').toString(),
+      );
+}
+
 /// Result of AutoRouterEngine classification for a single document.
 class RoutingDecision {
   const RoutingDecision({
@@ -9,16 +42,18 @@ class RoutingDecision {
     required this.reason,
     this.matchedRuleId,
     this.autoActions = const {},
+    this.alternatives = const [],
   });
 
   final String documentId;
   final String? targetFolderId;
   final String resolvedPath;
   final double confidence;
-  final String source; // rule | taxonomy | ml_tfidf
+  final String source; // rule | taxonomy | ml_tfidf | ai_local | ai_api
   final String reason;
   final String? matchedRuleId;
   final Map<String, dynamic> autoActions;
+  final List<RoutingAlternative> alternatives;
 
   bool get isHighConfidence => confidence >= 0.8;
   bool get isMediumConfidence => confidence >= 0.5 && confidence < 0.8;
@@ -32,6 +67,8 @@ class RoutingDecision {
     'reason': reason,
     'matched_rule_id': matchedRuleId,
     'auto_actions': autoActions,
+    if (alternatives.isNotEmpty)
+      'alternatives': [for (final a in alternatives) a.toJson()],
   };
 
   factory RoutingDecision.fromJson(Map<String, dynamic> json) =>
@@ -48,6 +85,11 @@ class RoutingDecision {
         matchedRuleId: json['matched_rule_id']?.toString(),
         autoActions:
             (json['auto_actions'] as Map?)?.cast<String, dynamic>() ?? const {},
+        alternatives: [
+          for (final raw in (json['alternatives'] as List? ?? const []))
+            if (raw is Map)
+              RoutingAlternative.fromJson(raw.cast<String, dynamic>()),
+        ],
       );
 }
 

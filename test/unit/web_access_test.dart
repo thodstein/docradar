@@ -101,6 +101,29 @@ class _FakeBackend implements WebApiBackend {
   );
 
   @override
+  Future<Map<String, dynamic>> createFolder({
+    required String name,
+    String? parentId,
+  }) async => {
+    'id': 'f-new',
+    'name': name,
+    'parent_id': parentId,
+    'workspace_id': 'ws-1',
+  };
+
+  @override
+  Future<Map<String, dynamic>> moveDocument({
+    required String documentId,
+    String? folderId,
+    bool? isArchived,
+  }) async => {
+    'ok': true,
+    'document_id': documentId,
+    'folder_id': folderId,
+    if (isArchived != null) 'is_archived': isArchived,
+  };
+
+  @override
   Future<Map<String, dynamic>> releases({bool refresh = false}) async => {
     'current_version': '1.4.5',
     'current_build': 11,
@@ -699,6 +722,75 @@ void main() {
         expect(sessions.every((s) => s.isRevoked == 1), isTrue);
       },
     );
+
+    test('WebAccessServer supports encrypted createFolder and moveDocument', () async {
+      final dir = Directory.systemTemp.createTempSync('docradar_web_folders_');
+      final db = AppDatabase.memory();
+      final dek = Uint8List.fromList(List<int>.generate(32, (i) => i + 7));
+      final webKey = WebCrypto.webApiKeyFromDek(dek);
+      final auth = WebAuthService(db: db, pinProvider: () => '123456');
+      final backend = _FakeBackend(dek);
+      final server = WebAccessServer(
+        webClientDir: dir,
+        auth: auth,
+        backend: backend,
+        port: 0,
+      );
+      await server.start();
+      addTearDown(() async {
+        await server.stop();
+        await db.close();
+        try {
+          dir.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final base = server.localUrl;
+      final login = await _http(
+        'POST',
+        '$base/api/v1/auth/login',
+        headers: {'content-type': 'application/json'},
+        body: utf8.encode(jsonEncode({'pin': '123456'})),
+      );
+      final token =
+          (jsonDecode(utf8.decode(login.body)) as Map)['token'] as String;
+      final headers = {
+        'authorization': 'Bearer $token',
+        'content-type': 'application/json',
+      };
+
+      final folderEnv = await WebCrypto.encryptJson(webKey, {
+        'name': 'Новая папка',
+      });
+      final folderResp = await _http(
+        'POST',
+        '$base/api/v1/folders',
+        headers: headers,
+        body: utf8.encode(jsonEncode({'enc': folderEnv})),
+      );
+      expect(folderResp.status, 200);
+      final folderEnc =
+          (jsonDecode(utf8.decode(folderResp.body)) as Map)['enc'] as String;
+      final folderData =
+          await WebCrypto.decryptJson(webKey, folderEnc) as Map;
+      expect(folderData['name'], 'Новая папка');
+
+      final moveEnv = await WebCrypto.encryptJson(webKey, {
+        'folder_id': 'f-new',
+        'is_archived': true,
+      });
+      final moveResp = await _http(
+        'POST',
+        '$base/api/v1/documents/d1/move',
+        headers: headers,
+        body: utf8.encode(jsonEncode({'enc': moveEnv})),
+      );
+      expect(moveResp.status, 200);
+      final moveEnc =
+          (jsonDecode(utf8.decode(moveResp.body)) as Map)['enc'] as String;
+      final moveData = await WebCrypto.decryptJson(webKey, moveEnc) as Map;
+      expect(moveData['ok'], isTrue);
+      expect(moveData['folder_id'], 'f-new');
+    });
 
     test('WebStaticHandler serves SPA fallback for /releases and /web-access', () async {
       final dir = Directory.systemTemp.createTempSync('docradar_spa_routes_');

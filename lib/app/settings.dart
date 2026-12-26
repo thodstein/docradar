@@ -36,6 +36,7 @@ class AppSettings {
     this.webAccessMode = 'quick',
     this.webAccessDomain = '',
     this.webIdleTimeoutMinutes = 10,
+    this.webTotpEnabled = false,
     this.quietHoursEnabled = false,
     this.quietStartHour = 23,
     this.quietEndHour = 8,
@@ -80,6 +81,13 @@ class AppSettings {
     this.archiveCacheLimitMb = 500,
     this.archiveOffloadAfterDays = 7,
     this.archiveAutoPinHot = false,
+    this.aiRoutingMode = 'off',
+    this.aiLocalPreset = 'ollama',
+    this.aiBaseUrl = 'http://127.0.0.1:11434',
+    this.aiModel = '',
+    this.aiTimeoutSeconds = 20,
+    this.aiRedactPii = true,
+    this.aiOnlyFallback = true,
   }) : registryColumns = registryColumns ?? const [];
 
   String themeMode; // system | light | dark
@@ -226,6 +234,20 @@ class AppSettings {
   /// prescriptions) pinned offline so LRU/Auto-Offload never evicts them.
   bool archiveAutoPinHot;
 
+  /// Optional Web access TOTP (RFC 6238). Secret lives strictly in secure
+  /// storage (`docradar.web.totp.secret`), never in `settings.json`.
+  bool webTotpEnabled;
+
+  /// Optional AI-assisted document sorting (non-secret preferences only; API
+  /// key lives strictly in platform secure storage under `docradar.ai.api_key`).
+  String aiRoutingMode; // off | local | custom_api
+  String aiLocalPreset; // ollama | lm_studio | llama_cpp | custom_local
+  String aiBaseUrl;
+  String aiModel;
+  int aiTimeoutSeconds;
+  bool aiRedactPii;
+  bool aiOnlyFallback;
+
   OcrOptions get ocrOptions => OcrOptions(
     languages: ocrLanguage,
     psm: ocrPsm,
@@ -319,6 +341,14 @@ class AppSettings {
     'archive_cache_limit_mb': archiveCacheLimitMb,
     'archive_offload_after_days': archiveOffloadAfterDays,
     'archive_auto_pin_hot': archiveAutoPinHot,
+    'web_totp_enabled': webTotpEnabled,
+    'ai_routing_mode': aiRoutingMode,
+    'ai_local_preset': aiLocalPreset,
+    'ai_base_url': aiBaseUrl,
+    'ai_model': aiModel,
+    'ai_timeout_seconds': aiTimeoutSeconds,
+    'ai_redact_pii': aiRedactPii,
+    'ai_only_fallback': aiOnlyFallback,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -435,6 +465,26 @@ class AppSettings {
             365,
           ),
       archiveAutoPinHot: json['archive_auto_pin_hot'] == true,
+      webTotpEnabled: json['web_totp_enabled'] == true,
+      aiRoutingMode: const {'off', 'local', 'custom_api'}
+              .contains((json['ai_routing_mode'] ?? 'off').toString())
+          ? (json['ai_routing_mode'] ?? 'off').toString()
+          : 'off',
+      aiLocalPreset: const {
+        'ollama',
+        'lm_studio',
+        'llama_cpp',
+        'custom_local',
+      }.contains((json['ai_local_preset'] ?? 'ollama').toString())
+          ? (json['ai_local_preset'] ?? 'ollama').toString()
+          : 'ollama',
+      aiBaseUrl:
+          (json['ai_base_url'] ?? 'http://127.0.0.1:11434').toString().trim(),
+      aiModel: (json['ai_model'] ?? '').toString().trim(),
+      aiTimeoutSeconds:
+          ((json['ai_timeout_seconds'] as num?)?.toInt() ?? 20).clamp(5, 90),
+      aiRedactPii: json['ai_redact_pii'] != false,
+      aiOnlyFallback: json['ai_only_fallback'] != false,
     );
   }
 

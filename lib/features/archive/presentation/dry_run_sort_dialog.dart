@@ -162,6 +162,8 @@ class _DryRunSortDialogState extends State<DryRunSortDialog> {
     'rule' => 'Правило',
     'taxonomy' => 'Ключевые слова',
     'ml_tfidf' => 'Локальное обучение',
+    'ai_local' => 'Локальный ИИ',
+    'ai_api' => 'ИИ API',
     _ => source,
   };
 

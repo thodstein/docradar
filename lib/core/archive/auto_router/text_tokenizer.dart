@@ -205,7 +205,38 @@ class TextTokenizer {
     ];
   }
 
-  /// Weighted term counts from document fields (title/issuer repeated twice).
+  static List<String> trigrams(List<String> tokens) {
+    if (tokens.length < 3) return const [];
+    return [
+      for (var i = 0; i + 2 < tokens.length; i++)
+        '${tokens[i]} ${tokens[i + 1]} ${tokens[i + 2]}',
+    ];
+  }
+
+  /// Domain synonym expansion for RU regulatory / personal document classes.
+  static const Map<String, List<String>> _domainSynonyms = {
+    'пожнадзор': ['мчс', 'гпн', 'пожарн'],
+    'гпн': ['мчс', 'пожарн'],
+    'аупт': ['пожарн', 'тушен'],
+    'соуэ': ['пожарн', 'сигнализац'],
+    'апс': ['пожарн', 'сигнализац'],
+    'птм': ['пожарн', 'обучен'],
+    'потб': ['транспортн', 'безопасн'],
+    'итсотб': ['транспортн', 'безопасн'],
+    'уган': ['ространснадзор', 'транспортн'],
+    'упд': ['договор', 'акт'],
+    'торг': ['договор', 'акт'],
+    'осаго': ['авто', 'полис'],
+    'каско': ['авто', 'полис'],
+    'стс': ['авто'],
+    'птс': ['авто'],
+    'егрн': ['росреестр', 'недвижим'],
+    'зсго': ['го', 'чс'],
+    'кчс': ['го', 'чс'],
+  };
+
+  /// Weighted term counts from document fields (title/issuer repeated twice),
+  /// including unigrams, bigrams, trigrams and RU domain synonym signals.
   static Map<String, int> documentTermCounts({
     required String title,
     String issuer = '',
@@ -217,9 +248,18 @@ class TextTokenizer {
       final tokens = tokenize(text);
       for (final t in tokens) {
         counts[t] = (counts[t] ?? 0) + multiplier;
+        final syns = _domainSynonyms[t];
+        if (syns != null) {
+          for (final s in syns) {
+            counts[s] = (counts[s] ?? 0) + 1;
+          }
+        }
       }
       for (final bg in bigrams(tokens)) {
         counts[bg] = (counts[bg] ?? 0) + 1;
+      }
+      for (final tg in trigrams(tokens)) {
+        counts[tg] = (counts[tg] ?? 0) + 1;
       }
     }
 

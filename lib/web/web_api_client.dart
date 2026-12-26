@@ -295,6 +295,93 @@ class WebApiClient {
     return Drb1ChunkCipher.decrypt(encrypted, dek, blobUuid);
   }
 
+  /// Creates a new archive folder via an encrypted JSON envelope.
+  Future<Map<String, dynamic>> createFolder({
+    required String name,
+    String? parentId,
+    required Uint8List webKey,
+    required String token,
+  }) async {
+    final envelope = await WebCrypto.encryptJson(webKey, {
+      'name': name,
+      if (parentId != null && parentId.isNotEmpty) 'parent_id': parentId,
+    });
+    Response<dynamic> r;
+    try {
+      r = await _dio.post<dynamic>(
+        '/api/v1/folders',
+        data: jsonEncode({'enc': envelope}),
+        options: Options(
+          headers: {
+            'authorization': 'Bearer $token',
+            'content-type': 'application/json; charset=utf-8',
+          },
+          responseType: ResponseType.plain,
+        ),
+      );
+    } on DioException {
+      throw WebApiException('Не удалось создать папку: нет связи.');
+    }
+    final status = r.statusCode ?? 0;
+    dynamic decoded = r.data;
+    if (decoded is String && decoded.trim().isNotEmpty) {
+      try {
+        decoded = jsonDecode(decoded);
+      } catch (_) {}
+    }
+    if (status != 200 || decoded is! Map || decoded['enc'] == null) {
+      throw WebApiException(_errorMessage(status, decoded), status: status);
+    }
+    return ((await WebCrypto.decryptJson(
+      webKey,
+      decoded['enc'].toString(),
+    )) as Map).cast<String, dynamic>();
+  }
+
+  /// Moves a document to [folderId] (or root when null) via encrypted envelope.
+  Future<Map<String, dynamic>> moveDocument({
+    required String documentId,
+    String? folderId,
+    bool? isArchived,
+    required Uint8List webKey,
+    required String token,
+  }) async {
+    final envelope = await WebCrypto.encryptJson(webKey, {
+      'folder_id': folderId ?? '',
+      if (isArchived != null) 'is_archived': isArchived,
+    });
+    Response<dynamic> r;
+    try {
+      r = await _dio.post<dynamic>(
+        '/api/v1/documents/$documentId/move',
+        data: jsonEncode({'enc': envelope}),
+        options: Options(
+          headers: {
+            'authorization': 'Bearer $token',
+            'content-type': 'application/json; charset=utf-8',
+          },
+          responseType: ResponseType.plain,
+        ),
+      );
+    } on DioException {
+      throw WebApiException('Не удалось переместить документ: нет связи.');
+    }
+    final status = r.statusCode ?? 0;
+    dynamic decoded = r.data;
+    if (decoded is String && decoded.trim().isNotEmpty) {
+      try {
+        decoded = jsonDecode(decoded);
+      } catch (_) {}
+    }
+    if (status != 200 || decoded is! Map || decoded['enc'] == null) {
+      throw WebApiException(_errorMessage(status, decoded), status: status);
+    }
+    return ((await WebCrypto.decryptJson(
+      webKey,
+      decoded['enc'].toString(),
+    )) as Map).cast<String, dynamic>();
+  }
+
   /// Public GitHub Releases metadata + update manifest summary from the PC.
   Future<Map<String, dynamic>> releases({
     required Uint8List webKey,

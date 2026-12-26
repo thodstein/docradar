@@ -16,6 +16,7 @@ import '../core/pdf/bundle_models.dart';
 import '../data/document_repository.dart';
 import '../data/models.dart';
 import '../core/web_server/web_api_backend.dart';
+import '../features/archive/data/archive_repository.dart';
 import '../features/archive/domain/smart_folder_query.dart';
 import '../services/export_service.dart';
 import '../services/pdf_render_service.dart';
@@ -304,10 +305,20 @@ class WebVaultBackend implements WebApiBackend {
         if (lowerFolderIds.contains(v.doc.folderId)) ids.add(v.id);
       }
     }
+    final snippetHits = await repo.db.ftsSearchSnippets(q);
+    final snippetByDoc = <String, String>{};
+    for (final h in snippetHits) {
+      snippetByDoc.putIfAbsent(h.documentId, () => h.snippet);
+    }
     final result = <Map<String, dynamic>>[];
     for (final v in active) {
       if (!ids.contains(v.id)) continue;
-      result.add(_docSummary(v, folderName: folderMap[v.doc.folderId]));
+      final item = _docSummary(v, folderName: folderMap[v.doc.folderId]);
+      final snippet = snippetByDoc[v.id];
+      if (snippet != null && snippet.isNotEmpty) {
+        item['snippet'] = snippet;
+      }
+      result.add(item);
       if (result.length >= 60) break;
     }
     return result;
@@ -607,6 +618,79 @@ class WebVaultBackend implements WebApiBackend {
       };
     }
     return provider(refresh);
+  }
+
+  @override
+  Future<Map<String, dynamic>> createFolder({
+    required String name,
+    String? parentId,
+  }) async {
+    if (canUpload != null && !canUpload!()) {
+      throw const FormatException('folder_creation_forbidden');
+    }
+    final clean = name.trim();
+    if (clean.isEmpty) throw const FormatException('empty_folder_name');
+    final archiveRepo = ArchiveRepository(repo: repo);
+    String? wsId;
+    if (parentId != null && parentId.isNotEmpty) {
+      final parent = await archiveRepo.folderById(parentId);
+      if (parent == null || parent.isDeleted != 0) {
+        throw const FormatException('parent_folder_not_found');
+      }
+      if (!(isWorkspaceAccessible?.call(parent.workspaceId) ?? true)) {
+        throw const FormatException('workspace_locked');
+      }
+      wsId = parent.workspaceId;
+    }
+    final created = await archiveRepo.createFolder(
+      name: clean,
+      parentId: parentId,
+      workspaceId: wsId,
+    );
+    return {
+      'id': created.id,
+      'name': created.name,
+      'parent_id': created.parentId,
+      'workspace_id': created.workspaceId,
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> moveDocument({
+    required String documentId,
+    String? folderId,
+    bool? isArchived,
+  }) async {
+    if (canUpload != null && !canUpload!()) {
+      throw const FormatException('move_forbidden');
+    }
+    final view = await repo.loadView(documentId);
+    if (view == null || !_visible(view)) {
+      throw const FormatException('document_not_found');
+    }
+    if (view.doc.isLocked == 1) {
+      throw const FormatException('legal_hold');
+    }
+    final archiveRepo = ArchiveRepository(repo: repo);
+    if (folderId != null && folderId.isNotEmpty) {
+      final target = await archiveRepo.folderById(folderId);
+      if (target == null ||
+          target.isDeleted != 0 ||
+          target.workspaceId != view.doc.workspaceId) {
+        throw const FormatException('folder_not_found');
+      }
+    }
+    await archiveRepo.moveDocumentToFolder(
+      documentId,
+      folderId,
+      archived: isArchived,
+    );
+    return {
+      'ok': true,
+      'document_id': documentId,
+      'folder_id': folderId,
+      if (isArchived != null) 'is_archived': isArchived,
+    };
   }
 
   static bool _bytesEqual(List<int> a, List<int> b) {

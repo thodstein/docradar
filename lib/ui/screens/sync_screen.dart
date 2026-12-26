@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../app/app_controller.dart';
@@ -591,6 +592,53 @@ class _SyncScreenState extends State<SyncScreen> {
                       title: 'Синхронизация Windows ↔ Android',
                       subtitle: 'Прямой обмен по локальной сети без облака: изменения передаются в зашифрованном виде, файлы — уже зашифрованными блоками',
                     ),
+                    if (controller.isPortable) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        key: const Key('portable-webdav-banner'),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.primaryContainer
+                              .withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: Theme.of(context).colorScheme.primary
+                                .withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Wrap(
+                          spacing: 12,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            const Icon(Icons.enhanced_encryption_outlined, size: 22),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 680),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Portable-режим: рекомендуем WebDAV по HTTPS (порт 443)',
+                                    style: Theme.of(context).textTheme.titleSmall
+                                        ?.copyWith(fontWeight: FontWeight.w800),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Работает без прав администратора и через корпоративный файрвол: все дельты и файлы уходят уже зашифрованными (AES-256-GCM).',
+                                    style: Theme.of(context).textTheme.bodySmall,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () => context.go('/settings'),
+                              icon: const Icon(Icons.settings_outlined, size: 16),
+                              label: const Text('Настроить WebDAV'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 14),
                     _StatusBanner(
                       serverRunning: serverRunning,

@@ -1,6 +1,14 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../app/scope.dart';
+import '../../core/import/eml_parser.dart';
 import '../../core/templates/template_defaults.dart';
 import '../../core/utils/dr_date.dart';
 import '../../data/models.dart';
@@ -106,6 +114,9 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
   DateTime? _dueDate;
   String? _error;
   bool _saving = false;
+  bool _emlDragOver = false;
+  String? _emlFilename;
+  List<EmlAttachment> _pendingEmlAttachments = const [];
 
   @override
   void initState() {
@@ -153,6 +164,45 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
     });
   }
 
+  Future<void> _applyEmlBytes(String filename, List<int> rawBytes) async {
+    try {
+      final msg = EmlParser.parse(Uint8List.fromList(rawBytes));
+      final fields = EmlParser.toDocumentFields(msg);
+      final title = (fields['title'] as String? ?? '').trim();
+      final issuer = (fields['issuer'] as String? ?? '').trim();
+      final issueDate = fields['issueDate'] as DateTime?;
+      final notes = (fields['notes'] as String? ?? '').trim();
+      if (!mounted) return;
+      setState(() {
+        _docType = 'correspondence';
+        if (title.isNotEmpty) _title.text = title;
+        if (issuer.isNotEmpty) _issuer.text = issuer;
+        if (issueDate != null) _issueDate = issueDate;
+        if (notes.isNotEmpty) _notes.text = notes;
+        _emlFilename = filename;
+        _pendingEmlAttachments = msg.attachments;
+        _error = null;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = 'Не удалось разобрать письмо .eml: $e');
+      }
+    }
+  }
+
+  Future<void> _pickEmlFile() async {
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['eml'],
+    );
+    if (picked.isEmpty) return;
+    final f = picked.first;
+    final bytes = f.path != null && File(f.path!).existsSync()
+        ? await File(f.path!).readAsBytes()
+        : await f.readAsBytes();
+    await _applyEmlBytes(f.name, bytes);
+  }
+
   Future<void> _save() async {
     final controller = AppScope.read(context);
     if (_title.text.trim().isEmpty) {
@@ -192,6 +242,40 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
         currency: _currency,
       );
       final view = await controller.repo.createDocument(draft);
+      if (_pendingEmlAttachments.isNotEmpty) {
+        String? parentId;
+        final sigs = <EmlAttachment>[];
+        for (final att in _pendingEmlAttachments) {
+          final lower = att.filename.toLowerCase();
+          if (lower.endsWith('.sig') || lower.endsWith('.p7s')) {
+            sigs.add(att);
+            continue;
+          }
+          final stored = await controller.repo.addAttachmentBytes(
+            view.id,
+            att.bytes,
+            filename: att.filename,
+            mimeType: att.mimeType,
+            role: 'primary',
+          );
+          if (stored.attachment != null && controller.settings.ocrAutoOnImport) {
+            parentId ??= stored.attachment!.id;
+            unawaited(controller.runOcrForAttachment(stored.attachment!.id));
+          } else if (stored.attachment != null) {
+            parentId ??= stored.attachment!.id;
+          }
+        }
+        for (final sig in sigs) {
+          await controller.repo.addAttachmentBytes(
+            view.id,
+            sig.bytes,
+            filename: sig.filename,
+            mimeType: sig.mimeType,
+            role: 'signature',
+            parentAttachmentId: parentId,
+          );
+        }
+      }
       await controller.refresh();
       if (mounted) Navigator.of(context).pop(view);
     } catch (e) {
@@ -206,7 +290,7 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
     final controller = AppScope.of(context);
     final theme = Theme.of(context);
     final templates = controller.templates;
-    return Column(
+    final body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
@@ -219,6 +303,12 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
                   style: theme.textTheme.titleLarge,
                 ),
               ),
+              TextButton.icon(
+                key: const Key('new-doc-pick-eml'),
+                onPressed: _saving ? null : _pickEmlFile,
+                icon: const Icon(Icons.mail_outline_rounded, size: 17),
+                label: const Text('Из .eml'),
+              ),
               IconButton(
                 tooltip: 'Закрыть',
                 onPressed: () => Navigator.of(context).pop(),
@@ -227,6 +317,23 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
             ],
           ),
         ),
+        if (_emlFilename != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: InputChip(
+                avatar: const Icon(Icons.mark_email_read_outlined, size: 16),
+                label: Text(
+                  'Письмо: $_emlFilename · вложений: ${_pendingEmlAttachments.length}',
+                ),
+                onDeleted: () => setState(() {
+                  _emlFilename = null;
+                  _pendingEmlAttachments = const [];
+                }),
+              ),
+            ),
+          ),
         const Divider(),
         Expanded(
           child: SingleChildScrollView(
@@ -555,6 +662,30 @@ class _NewDocumentFormState extends State<_NewDocumentForm> {
           ),
         ),
       ],
+    );
+    if (kIsWeb) return body;
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _emlDragOver = true),
+      onDragExited: (_) => setState(() => _emlDragOver = false),
+      onDragDone: (details) async {
+        setState(() => _emlDragOver = false);
+        for (final item in details.files) {
+          if (item.name.toLowerCase().endsWith('.eml')) {
+            final bytes = await item.readAsBytes();
+            await _applyEmlBytes(item.name, bytes);
+            break;
+          }
+        }
+      },
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          border: _emlDragOver
+              ? Border.all(color: theme.colorScheme.primary, width: 2)
+              : null,
+        ),
+        child: body,
+      ),
     );
   }
 }

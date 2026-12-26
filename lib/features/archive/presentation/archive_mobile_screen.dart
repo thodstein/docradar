@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../app/app_controller.dart';
 import '../../../app/scope.dart';
@@ -39,6 +42,7 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
   String? _folderId;
   String? _workspaceId;
   String? _selectedSmartFolderId;
+  String _scope = 'folder'; // folder | archive | all
   Map<String, FtsSnippetHit> _snippets = const {};
   int _generation = 0;
   bool _onlyWithoutPaper = false;
@@ -133,7 +137,12 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
         continue;
       }
       if (activeSmartQuery != null && !activeSmartQuery.matches(v)) continue;
-      if (_folderId != null && !folderSet.contains(v.doc.folderId)) continue;
+      if (_scope == 'archive' && !v.isArchived) continue;
+      if (_scope == 'folder' &&
+          _folderId != null &&
+          !folderSet.contains(v.doc.folderId)) {
+        continue;
+      }
       if (_onlyWithoutPaper && v.doc.physicalStatus != 'digital_only') {
         continue;
       }
@@ -160,6 +169,136 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
       return db.compareTo(da);
     });
     return out;
+  }
+
+  Future<void> _scanBarcodeForSearch() async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (_) => const _MobileSearchBarcodeDialog(),
+    );
+    if (raw == null || raw.trim().isEmpty || !mounted) return;
+    _searchCtrl.text = raw.trim();
+    _onSearchChanged(raw.trim());
+  }
+
+  Future<void> _showMoveFolderSheet(
+    AppController controller,
+    ArchiveFolder folder,
+  ) async {
+    final excluded = _descendants(controller, folder.id);
+    final candidates = controller.archiveFolders
+        .where(
+          (f) =>
+              f.isDeleted == 0 &&
+              f.workspaceId == folder.workspaceId &&
+              !excluded.contains(f.id),
+        )
+        .toList();
+    final target = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Text(
+                'Переместить папку «${folder.name}»',
+                style: Theme.of(
+                  ctx,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.home_outlined),
+              title: const Text('В корень архива'),
+              onTap: () => Navigator.pop(ctx, '__root__'),
+            ),
+            for (final c in candidates)
+              ListTile(
+                leading: Icon(
+                  archiveIconFor(c.icon),
+                  color: archiveColorFromHex(c.colorHex),
+                ),
+                title: Text(controller.archiveFolderPath(c.id) ?? c.name),
+                onTap: () => Navigator.pop(ctx, c.id),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (target == null || !mounted) return;
+    final parentId = target == '__root__' ? null : target;
+    await controller.archiveRepo.updateFolder(
+      folder.id,
+      parentId: parentId,
+      clearParent: parentId == null,
+    );
+    await controller.refresh();
+    if (mounted) {
+      showSnack(context, 'Папка «${folder.name}» перемещена.');
+    }
+  }
+
+  Future<void> _showMoveDocumentSheet(
+    AppController controller,
+    DocumentView view,
+  ) async {
+    final candidates = controller.archiveFolders
+        .where(
+          (f) => f.isDeleted == 0 && f.workspaceId == view.doc.workspaceId,
+        )
+        .toList();
+    final target = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Text(
+                'Переместить «${view.title}»',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  ctx,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.folder_off_outlined),
+              title: const Text('Без папки (корень)'),
+              selected: view.doc.folderId == null,
+              onTap: () => Navigator.pop(ctx, '__root__'),
+            ),
+            for (final c in candidates)
+              ListTile(
+                leading: Icon(
+                  archiveIconFor(c.icon),
+                  color: archiveColorFromHex(c.colorHex),
+                ),
+                title: Text(controller.archiveFolderPath(c.id) ?? c.name),
+                selected: view.doc.folderId == c.id,
+                onTap: () => Navigator.pop(ctx, c.id),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (target == null || !mounted) return;
+    await controller.moveDocumentToFolder(
+      view.id,
+      target == '__root__' ? null : target,
+    );
+    if (mounted) {
+      showSnack(context, 'Документ перемещён.');
+    }
   }
 
   Future<void> _openViewer(Attachment att) async {
@@ -271,12 +410,23 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
                 controller: _searchCtrl,
                 onChanged: _onSearchChanged,
                 decoration: InputDecoration(
-                  hintText: 'Поиск по архиву и OCR-тексту…',
+                  hintText: 'Поиск по архиву, штрихкоду и OCR…',
                   prefixIcon: const Icon(Icons.search_rounded),
                   isDense: true,
-                  suffixIcon: _searchCtrl.text.isEmpty
-                      ? null
-                      : IconButton(
+                  suffixIcon: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!kIsWeb && Platform.isAndroid)
+                        IconButton(
+                          tooltip: 'Сканировать инвентарный код',
+                          onPressed: _scanBarcodeForSearch,
+                          icon: const Icon(
+                            Icons.qr_code_scanner_rounded,
+                            size: 19,
+                          ),
+                        ),
+                      if (_searchCtrl.text.isNotEmpty)
+                        IconButton(
                           tooltip: 'Очистить',
                           onPressed: () {
                             _searchCtrl.clear();
@@ -284,7 +434,37 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
                           },
                           icon: const Icon(Icons.close_rounded, size: 18),
                         ),
+                    ],
+                  ),
                 ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  ChoiceChip(
+                    key: const Key('mobile-scope-folder'),
+                    label: const Text('Папка'),
+                    selected: _scope == 'folder',
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() => _scope = 'folder'),
+                  ),
+                  ChoiceChip(
+                    key: const Key('mobile-scope-archive'),
+                    label: const Text('Весь архив'),
+                    selected: _scope == 'archive',
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() => _scope = 'archive'),
+                  ),
+                  ChoiceChip(
+                    key: const Key('mobile-scope-all'),
+                    label: const Text('Радар + Архив'),
+                    selected: _scope == 'all',
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() => _scope = 'all'),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
               if (controller.smartFolders.any((s) => s.isDeleted == 0)) ...[
@@ -365,18 +545,21 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
                         onPressed: () => setState(() => _folderId = null),
                       ),
                     for (final f in childFolders)
-                      ActionChip(
-                        avatar: Icon(
-                          archiveIconFor(f.icon),
-                          size: 15,
-                          color: archiveColorFromHex(f.colorHex),
+                      GestureDetector(
+                        onLongPress: () => _showMoveFolderSheet(controller, f),
+                        child: ActionChip(
+                          avatar: Icon(
+                            archiveIconFor(f.icon),
+                            size: 15,
+                            color: archiveColorFromHex(f.colorHex),
+                          ),
+                          label: Text(
+                            f.name,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setState(() => _folderId = f.id),
                         ),
-                        label: Text(
-                          f.name,
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => setState(() => _folderId = f.id),
                       ),
                   ],
                 ),
@@ -491,19 +674,7 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
                         case 'tray':
                           controller.toggleBundleTray(view.id);
                         case 'folder':
-                          final picked = await showArchiveFolderPicker(
-                            context,
-                            controller.archiveFolders,
-                            selectedId: view.doc.folderId,
-                            workspaceId: view.doc.workspaceId,
-                            title: 'Переместить документ',
-                          );
-                          if (picked != null) {
-                            await controller.moveDocumentToFolder(
-                              view.id,
-                              picked == '__root__' ? null : picked,
-                            );
-                          }
+                          await _showMoveDocumentSheet(controller, view);
                       }
                     },
                     itemBuilder: (_) => [
@@ -640,6 +811,70 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _MobileSearchBarcodeDialog extends StatefulWidget {
+  const _MobileSearchBarcodeDialog();
+
+  @override
+  State<_MobileSearchBarcodeDialog> createState() =>
+      _MobileSearchBarcodeDialogState();
+}
+
+class _MobileSearchBarcodeDialogState
+    extends State<_MobileSearchBarcodeDialog> {
+  final MobileScannerController _controller = MobileScannerController(
+    detectionSpeed: DetectionSpeed.noDuplicates,
+    formats: const [
+      BarcodeFormat.qrCode,
+      BarcodeFormat.code128,
+      BarcodeFormat.code39,
+      BarcodeFormat.code93,
+      BarcodeFormat.ean13,
+      BarcodeFormat.dataMatrix,
+    ],
+  );
+  bool _handled = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Поиск по штрихкоду'),
+      content: SizedBox(
+        width: 320,
+        height: 320,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: MobileScanner(
+            controller: _controller,
+            onDetect: (capture) {
+              if (_handled) return;
+              for (final barcode in capture.barcodes) {
+                final raw = barcode.rawValue;
+                if (raw != null && raw.trim().isNotEmpty) {
+                  _handled = true;
+                  Navigator.pop(context, raw);
+                  return;
+                }
+              }
+            },
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Отмена'),
+        ),
+      ],
     );
   }
 }

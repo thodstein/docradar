@@ -219,7 +219,7 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
                       keyboardType: TextInputType.number,
                       enabled: !widget.busy,
                       decoration: InputDecoration(
-                        labelText: 'PIN-код веб-сессии (с компьютера)',
+                        labelText: 'PIN-код веб-сессии или TOTP (6 цифр)',
                         prefixIcon: const Icon(Icons.pin_rounded, size: 19),
                         suffixIcon: IconButton(
                           tooltip: _obscurePin ? 'Показать' : 'Скрыть',

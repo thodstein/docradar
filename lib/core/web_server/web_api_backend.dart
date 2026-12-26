@@ -84,4 +84,18 @@ abstract interface class WebApiBackend {
   /// «Релизы GitHub» view. [refresh] asks the PC to re-fetch online sources;
   /// otherwise cached data is returned. Never contains document data or keys.
   Future<Map<String, dynamic>> releases({bool refresh = false});
+
+  /// Creates an archive folder from the authenticated Web client.
+  Future<Map<String, dynamic>> createFolder({
+    required String name,
+    String? parentId,
+  });
+
+  /// Moves a document into [folderId] (or root when `null`) and optionally
+  /// updates its archive state.
+  Future<Map<String, dynamic>> moveDocument({
+    required String documentId,
+    String? folderId,
+    bool? isArchived,
+  });
 }

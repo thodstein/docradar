@@ -13,6 +13,7 @@ import '../../core/utils/dr_date.dart';
 import '../../data/models.dart';
 import '../../features/registry/import_wizard.dart';
 import '../widgets/common.dart';
+import '../widgets/duplicate_resolution_dialog.dart';
 import '../widgets/pickers.dart';
 
 class InboxScreen extends StatefulWidget {
@@ -50,8 +51,35 @@ class _InboxScreenState extends State<InboxScreen> {
             : 'Выберите файлы документа',
       );
       if (picked.files.isEmpty) return;
-      final res = await controller.importFiles(picked.files, toInbox: toInbox);
-      if (mounted) setState(() => _results = [...res, ..._results]);
+      final res = await controller.importFiles(
+        picked.files,
+        toInbox: toInbox,
+        onDuplicate: ({
+          required filename,
+          required existingTitle,
+          required existingFolderPath,
+        }) async {
+          if (!mounted) return DuplicateResolutionAction.skip;
+          return showDuplicateResolutionDialog(
+            context,
+            filename: filename,
+            existingTitle: existingTitle,
+            existingFolderPath: existingFolderPath,
+          );
+        },
+      );
+      if (mounted) {
+        setState(() => _results = [...res, ..._results]);
+        final toOpen = res
+            .where(
+              (r) =>
+                  r.status == 'open_existing' && r.existingDocumentId != null,
+            )
+            .firstOrNull;
+        if (toOpen != null) {
+          context.go('/doc/${toOpen.existingDocumentId}');
+        }
+      }
     } catch (e) {
       if (mounted)
         showSnack(context, 'Не удалось открыть файлы: $e', error: true);
@@ -92,8 +120,35 @@ class _InboxScreenState extends State<InboxScreen> {
         await collect(f);
       }
       if (files.isEmpty) return;
-      final res = await controller.importFiles(files, toInbox: true);
-      if (mounted) setState(() => _results = [...res, ..._results]);
+      final res = await controller.importFiles(
+        files,
+        toInbox: true,
+        onDuplicate: ({
+          required filename,
+          required existingTitle,
+          required existingFolderPath,
+        }) async {
+          if (!mounted) return DuplicateResolutionAction.skip;
+          return showDuplicateResolutionDialog(
+            context,
+            filename: filename,
+            existingTitle: existingTitle,
+            existingFolderPath: existingFolderPath,
+          );
+        },
+      );
+      if (mounted) {
+        setState(() => _results = [...res, ..._results]);
+        final toOpen = res
+            .where(
+              (r) =>
+                  r.status == 'open_existing' && r.existingDocumentId != null,
+            )
+            .firstOrNull;
+        if (toOpen != null) {
+          context.go('/doc/${toOpen.existingDocumentId}');
+        }
+      }
     } finally {
       for (final t in temp) {
         try {
