@@ -505,15 +505,22 @@ class AppSettings {
   }
 
   Future<void> save(File file, {bool includeLegacyWebPin = false}) async {
-    file.parent.createSync(recursive: true);
-    final tmp = File('${file.path}.tmp');
-    await tmp.writeAsString(
-      const JsonEncoder.withIndent('  ')
-          .convert(toJson(includeLegacyWebPin: includeLegacyWebPin)),
-      flush: true,
-    );
-    if (file.existsSync()) await file.delete();
-    await tmp.rename(file.path);
+    try {
+      if (!file.parent.existsSync()) {
+        file.parent.createSync(recursive: true);
+      }
+      final tmp = File('${file.path}.tmp');
+      await tmp.writeAsString(
+        const JsonEncoder.withIndent('  ')
+            .convert(toJson(includeLegacyWebPin: includeLegacyWebPin)),
+        flush: true,
+      );
+      if (!tmp.existsSync()) return;
+      if (file.existsSync()) await file.delete();
+      await tmp.rename(file.path);
+    } on FileSystemException {
+      // Directory may have been torn down while a background save finished.
+    }
   }
 }
 

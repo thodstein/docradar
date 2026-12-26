@@ -10,6 +10,7 @@ import '../../app/scope.dart';
 import '../../app/theme.dart';
 import '../../core/calendar/traffic_light_evaluator.dart';
 import '../../core/database/app_database.dart';
+import '../../core/documents/smart_renamer.dart';
 import '../../core/pdf/qr_label_builder.dart';
 import '../../core/utils/dr_date.dart';
 import '../../data/models.dart';
@@ -753,6 +754,247 @@ class _RegistryScreenState extends State<RegistryScreen> {
           v.id,
           controller.repo.draftFromView(v).copyWith(ownerName: owner),
         );
+      }
+    });
+  }
+
+  Future<void> _bulkSmartRename() async {
+    final controller = AppScope.read(context);
+    final docs = _results.where((v) => _selected.contains(v.id)).toList();
+    if (docs.isEmpty) return;
+    final tplCtrl = TextEditingController(
+      text: SmartRenamer.presets.first.template,
+    );
+    final applied = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text('Умное переименование (${docs.length} док.)'),
+          content: SizedBox(
+            width: 560,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final preset in SmartRenamer.presets)
+                        ActionChip(
+                          label: Text(
+                            preset.label,
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () =>
+                              setLocal(() => tplCtrl.text = preset.template),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: tplCtrl,
+                    onChanged: (_) => setLocal(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'Шаблон',
+                      helperText:
+                          'Переменные: {year}, {month}, {doc_type}, {issuer}, {doc_number}, {category}, {owner}, {title}',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Предпросмотр (до → после):',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final v in docs.take(5))
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: Text(
+                        '«${v.doc.title}»  →  «${SmartRenamer.format(v, tplCtrl.text)}»',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  if (docs.length > 5)
+                    Text(
+                      '… и ещё ${docs.length - 5} док.',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, tplCtrl.text.trim()),
+              child: const Text('Переименовать'),
+            ),
+          ],
+        ),
+      ),
+    );
+    tplCtrl.dispose();
+    if (applied == null || applied.isEmpty || !mounted) return;
+    final previousTitles = {for (final v in docs) v.id: v.doc.title};
+    for (final v in docs) {
+      final next = SmartRenamer.format(v, applied);
+      if (next != v.doc.title) {
+        await controller.repo.updateDocument(
+          v.id,
+          controller.repo.draftFromView(v).copyWith(title: next),
+        );
+      }
+    }
+    await controller.refresh();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Переименовано документов: ${docs.length}'),
+        action: SnackBarAction(
+          label: 'Отменить',
+          onPressed: () async {
+            for (final entry in previousTitles.entries) {
+              final cur = controller.viewById(entry.key);
+              if (cur != null) {
+                await controller.repo.updateDocument(
+                  cur.id,
+                  controller.repo.draftFromView(cur).copyWith(title: entry.value),
+                );
+              }
+            }
+            await controller.refresh();
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _bulkMetaEdit() async {
+    final controller = AppScope.read(context);
+    final docs = _results.where((v) => _selected.contains(v.id)).toList();
+    if (docs.isEmpty) return;
+    String? folderId = '__keep__';
+    final ownerCtrl = TextEditingController();
+    final retentionCtrl = TextEditingController();
+    final tagCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text('Массовая правка (${docs.length} док.)'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<String>(
+                    initialValue: folderId,
+                    decoration: const InputDecoration(labelText: 'Папка архива'),
+                    items: [
+                      const DropdownMenuItem(
+                        value: '__keep__',
+                        child: Text('Не менять'),
+                      ),
+                      const DropdownMenuItem(
+                        value: '__none__',
+                        child: Text('Убрать из папки (Inbox)'),
+                      ),
+                      for (final f in controller.archiveFolders)
+                        DropdownMenuItem(value: f.id, child: Text(f.name)),
+                    ],
+                    onChanged: (v) => setLocal(() => folderId = v),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: ownerCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Ответственный (пусто = не менять)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: retentionCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Срок хранения (лет от сегодня, пусто = не менять)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: tagCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Добавить тег (пусто = не менять)',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Применить'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final owner = ownerCtrl.text.trim();
+    final years = int.tryParse(retentionCtrl.text.trim());
+    final tagName = tagCtrl.text.trim();
+    ownerCtrl.dispose();
+    retentionCtrl.dispose();
+    tagCtrl.dispose();
+    if (ok != true || !mounted) return;
+    await _runBulk('Метаданные обновлены · документов: ${docs.length}', (
+      ctrl,
+      selectedDocs,
+    ) async {
+      final now = DateTime.now();
+      for (final v in selectedDocs) {
+        if (folderId != '__keep__') {
+          await ctrl.repo.setDocumentFolder(
+            v.id,
+            folderId == '__none__' ? null : folderId,
+          );
+        }
+        var draft = ctrl.repo.draftFromView(v);
+        var dirty = false;
+        if (owner.isNotEmpty) {
+          draft = draft.copyWith(ownerName: owner);
+          dirty = true;
+        }
+        if (years != null && years > 0) {
+          draft = draft.copyWith(
+            retentionUntil: DateTime(now.year + years, now.month, now.day),
+          );
+          dirty = true;
+        }
+        if (dirty) {
+          await ctrl.repo.updateDocument(v.id, draft);
+        }
+        if (tagName.isNotEmpty) {
+          final existingNames = v.tags.map((t) => t.name.toLowerCase()).toSet();
+          if (!existingNames.contains(tagName.toLowerCase())) {
+            await ctrl.repo.setDocumentTags(v.id, [
+              ...v.tags.map((t) => t.name),
+              tagName,
+            ]);
+          }
+        }
       }
     });
   }
@@ -1827,6 +2069,18 @@ class _RegistryScreenState extends State<RegistryScreen> {
             onPressed: _bulkOwner,
             icon: const Icon(Icons.person_outline_rounded, size: 16),
             label: const Text('Ответственный'),
+          ),
+          OutlinedButton.icon(
+            key: const Key('registry-bulk-rename-btn'),
+            onPressed: _bulkSmartRename,
+            icon: const Icon(Icons.drive_file_rename_outline_rounded, size: 16),
+            label: const Text('Умное переименование'),
+          ),
+          OutlinedButton.icon(
+            key: const Key('registry-bulk-meta-btn'),
+            onPressed: _bulkMetaEdit,
+            icon: const Icon(Icons.edit_note_rounded, size: 16),
+            label: const Text('Массовая правка'),
           ),
           OutlinedButton.icon(
             onPressed: _bulkBuffers,

@@ -11,8 +11,10 @@ import '../../../core/archive/on_demand/page_preview_service.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/utils/dr_date.dart';
 import '../../../data/models.dart';
+import '../../../ui/widgets/ai_vault_qa_dialog.dart';
 import '../../../ui/widgets/common.dart';
 import '../../../ui/widgets/new_document_dialog.dart';
+import '../../../ui/widgets/pickers.dart';
 import '../domain/smart_folder_query.dart';
 import 'archive_mobile_screen.dart';
 import 'dry_run_sort_dialog.dart';
@@ -474,6 +476,80 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                       onPressed: () => showSemanticGroupingDialog(context),
                       icon: const Icon(Icons.hub_outlined, size: 16),
                       label: const Text('По смыслу'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('archive-ask-ai-btn'),
+                      onPressed: docs.isEmpty
+                          ? null
+                          : () async {
+                              final contexts = <({String id, String title, String snippet})>[];
+                              for (final v in docs.take(12)) {
+                                final parts = <String>[];
+                                for (final a in v.attachments) {
+                                  final t = (await controller.repo.readOcrText(a) ?? '').trim();
+                                  if (t.isNotEmpty) parts.add(t);
+                                }
+                                final ocr = parts.join('\n');
+                                contexts.add((
+                                  id: v.id,
+                                  title: v.doc.title,
+                                  snippet: ocr.isNotEmpty
+                                      ? ocr
+                                      : [
+                                          v.doc.category ?? '',
+                                          v.doc.issuer ?? '',
+                                          v.doc.docNumber ?? '',
+                                          v.doc.notes ?? '',
+                                        ].where((s) => s.isNotEmpty).join(' · '),
+                                ));
+                              }
+                              if (!context.mounted) return;
+                              await showAiVaultQaDialog(
+                                context,
+                                heading: _selectedFolderId == null
+                                    ? 'ИИ по архиву'
+                                    : 'ИИ по папке',
+                                contexts: contexts,
+                              );
+                            },
+                      icon: const Icon(Icons.psychology_outlined, size: 16),
+                      label: const Text('Спросить ИИ'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('archive-destruction-act-btn'),
+                      onPressed: docs.isEmpty
+                          ? null
+                          : () async {
+                              final expired = docs
+                                  .where((v) =>
+                                      v.doc.retentionUntil != null &&
+                                      DateTime.fromMillisecondsSinceEpoch(
+                                        v.doc.retentionUntil!,
+                                      ).isBefore(DateTime.now()))
+                                  .toList();
+                              final target = expired.isNotEmpty ? expired : docs;
+                              final bytes = await controller
+                                  .buildDestructionActPdf(
+                                    target,
+                                    actNumber:
+                                        '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}',
+                                  );
+                              final stamp = formatIsoDate(DateTime.now());
+                              final saved = await saveBytesInteractive(
+                                fileName: 'akt_unichtozheniya_$stamp.pdf',
+                                bytes: bytes,
+                                mimeType: 'application/pdf',
+                                dialogTitle: 'Сохранить акт об уничтожении (PDF)',
+                              );
+                              if (saved && context.mounted) {
+                                showSnack(
+                                  context,
+                                  'Акт об уничтожении сохранён (${target.length} док.).',
+                                );
+                              }
+                            },
+                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                      label: const Text('Акт уничтожения (PDF)'),
                     ),
                     OutlinedButton.icon(
                       onPressed: () => context.go('/archive/routing'),

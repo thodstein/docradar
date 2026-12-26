@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cryptography/cryptography.dart' show Ed25519, SimpleKeyPair, SimplePublicKey, Signature, KeyPairType;
 import 'package:path/path.dart' as p;
 
 /// Name of the manifest placed next to the update package.
@@ -114,6 +115,7 @@ class UpdateManifest {
     required this.files,
     this.releasedAt,
     this.notes = '',
+    this.ed25519Signature,
   });
 
   final String version;
@@ -121,6 +123,27 @@ class UpdateManifest {
   final Map<String, UpdateFileSpec> files;
   final DateTime? releasedAt;
   final String notes;
+  final String? ed25519Signature;
+
+  /// Deterministic canonical JSON payload covered by [ed25519Signature].
+  String canonicalPayload() {
+    final sortedKeys = files.keys.toList()..sort();
+    return jsonEncode({
+      'format': 1,
+      'version': version,
+      'build_number': buildNumber,
+      if (releasedAt != null) 'released_at': releasedAt!.toUtc().toIso8601String(),
+      'notes': notes,
+      'files': {
+        for (final k in sortedKeys)
+          k: {
+            'file_name': files[k]!.fileName,
+            'sha256': files[k]!.sha256,
+            'size': files[k]!.sizeBytes,
+          },
+      },
+    });
+  }
 
   Map<String, dynamic> toJson() => {
     'format': 1,
@@ -129,6 +152,8 @@ class UpdateManifest {
     if (releasedAt != null) 'released_at': releasedAt!.toIso8601String(),
     'notes': notes,
     'files': {for (final e in files.entries) e.key: e.value.toJson()},
+    if (ed25519Signature != null && ed25519Signature!.trim().isNotEmpty)
+      'signature_ed25519': ed25519Signature!.trim(),
   };
 
   static UpdateManifest? tryParse(String raw) {
@@ -160,15 +185,57 @@ class UpdateManifest {
         releasedAt = DateTime.tryParse(rawDate)?.toUtc();
       }
       final notes = (map['notes'] ?? '').toString();
+      final sigRaw = map['signature_ed25519']?.toString().trim();
       return UpdateManifest(
         version: version,
         buildNumber: build,
         files: files,
         releasedAt: releasedAt,
         notes: notes.length > 4000 ? notes.substring(0, 4000) : notes,
+        ed25519Signature:
+            (sigRaw == null || sigRaw.isEmpty) ? null : sigRaw,
       );
     } catch (_) {
       return null;
+    }
+  }
+}
+
+/// Optional Ed25519 cryptographic signature helper for `docradar_update.json`.
+class UpdateSignatureVerifier {
+  const UpdateSignatureVerifier._();
+
+  static final Ed25519 _ed25519 = Ed25519();
+
+  static Future<String> signManifest(
+    UpdateManifest manifest, {
+    required SimpleKeyPair keyPair,
+  }) async {
+    final sig = await _ed25519.sign(
+      utf8.encode(manifest.canonicalPayload()),
+      keyPair: keyPair,
+    );
+    return base64Encode(sig.bytes);
+  }
+
+  static Future<bool> verifyManifest(
+    UpdateManifest manifest, {
+    required List<int> publicKeyBytes,
+  }) async {
+    final sigB64 = manifest.ed25519Signature?.trim();
+    if (sigB64 == null || sigB64.isEmpty || publicKeyBytes.length != 32) {
+      return false;
+    }
+    try {
+      final sigBytes = base64Decode(sigB64);
+      if (sigBytes.length != 64) return false;
+      final pub = SimplePublicKey(publicKeyBytes, type: KeyPairType.ed25519);
+      return await _ed25519.verify(
+        utf8.encode(manifest.canonicalPayload()),
+        signature: Signature(sigBytes, publicKey: pub),
+      );
+    } catch (_) {
+      return false;
     }
   }
 }

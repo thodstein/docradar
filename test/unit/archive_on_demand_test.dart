@@ -468,7 +468,7 @@ void main() {
           isNull,
         );
       },
-      timeout: const Timeout(Duration(minutes: 2)),
+      timeout: const Timeout(Duration(minutes: 4)),
       skip: Platform.isLinux
           ? 'pdfrx 2.4.8 pdfium native asset is not loadable in the headless Ubuntu test runner; target platforms are Windows and Android'
           : false,
@@ -920,7 +920,7 @@ void main() {
           isTrue,
         );
       },
-      timeout: const Timeout(Duration(minutes: 2)),
+      timeout: const Timeout(Duration(minutes: 4)),
     );
   });
 

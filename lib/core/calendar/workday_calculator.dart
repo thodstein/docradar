@@ -22,6 +22,18 @@ class WorkdayCalendarData {
   final Set<DateTime> workingWeekends;
   final Set<DateTime> shortDays;
 
+  /// Latest calendar year covered by loaded holiday/workday data (0 if empty).
+  int get maxYear {
+    var m = 0;
+    for (final d in holidays) {
+      if (d.year > m) m = d.year;
+    }
+    for (final d in workingWeekends) {
+      if (d.year > m) m = d.year;
+    }
+    return m;
+  }
+
   factory WorkdayCalendarData.fromJson(Map<String, dynamic> json) {
     final holidays = <DateTime>{};
     final working = <DateTime>{};

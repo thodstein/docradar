@@ -19,6 +19,8 @@ import '../core/archive/auto_router/ai_document_router.dart';
 import '../core/archive/auto_router/auto_router_engine.dart';
 import '../core/archive/auto_router/semantic_clustering_engine.dart';
 import '../features/archive/domain/folder_set.dart';
+import '../features/dossiers/domain/inspection_checklist.dart';
+import '../services/destruction_act_service.dart';
 import '../core/webauth/totp_service.dart';
 import '../ui/widgets/duplicate_resolution_dialog.dart';
 import '../core/archive/bulk_import_service.dart';
@@ -265,6 +267,11 @@ class AppController extends ChangeNotifier {
   List<SmartFolder> smartFolders = const [];
   List<RoutingRuleSpec> routingRules = const [];
   List<FolderSet> folderSets = const [];
+  List<InspectionChecklist> customChecklists = const [];
+  List<InspectionChecklist> get allChecklists => [
+    ...InspectionChecklist.builtIn,
+    ...customChecklists,
+  ];
   ResolvedEndpoint pcEndpoint = const ResolvedEndpoint(
     transport: EndpointTransport.offline,
   );
@@ -1962,6 +1969,7 @@ class AppController extends ChangeNotifier {
         _archiveRepo?.smartFolders() ?? Future.value(const <SmartFolder>[]),
         _routingRepo?.rules() ?? Future.value(const <RoutingRuleSpec>[]),
         _routingRepo?.folderSets() ?? Future.value(const <FolderSet>[]),
+        repository.savedPresets(InspectionChecklist.presetType),
       ]);
       // A lock closed the vault while this refresh was awaiting the DB.
       if (!identical(_repo, repository)) return;
@@ -1993,6 +2001,23 @@ class AppController extends ChangeNotifier {
           .where((r) => isWorkspaceAccessible(r.workspaceId))
           .toList();
       folderSets = results[10] as List<FolderSet>;
+      final checklistPresets = results[11] as List<SavedPreset>;
+      customChecklists = [
+        for (final preset in checklistPresets)
+          () {
+            try {
+              final raw = jsonDecode(preset.configJson);
+              if (raw is Map) {
+                return InspectionChecklist.fromPreset(
+                  id: preset.id,
+                  name: preset.name,
+                  config: raw.cast<String, dynamic>(),
+                );
+              }
+            } catch (_) {}
+            return null;
+          }(),
+      ].whereType<InspectionChecklist>().toList();
       if (_routingRepo != null) {
         lastRoutingBatchId = await _routingRepo!.latestBatchId();
       }
@@ -7059,6 +7084,124 @@ class AppController extends ChangeNotifier {
   Future<List<String>> fetchAiRoutingModels({
     AiRoutingConfig? configOverride,
   }) => aiRouter.listModels(configOverride ?? currentAiRoutingConfig);
+
+  Future<({bool ok, String message})> pullAiOllamaModel(
+    String model, {
+    AiRoutingConfig? configOverride,
+  }) => aiRouter.pullOllamaModel(configOverride ?? currentAiRoutingConfig, model);
+
+  Future<({String answer, List<String> citedIds})?> askAiAboutDocuments({
+    required String question,
+    required List<({String id, String title, String snippet})> contexts,
+  }) => aiRouter.askDocuments(
+    config: currentAiRoutingConfig,
+    question: question,
+    contexts: contexts,
+  );
+
+  /// Runs a non-destructive multi-step diagnostic against the configured
+  /// WebDAV server (`PROPFIND` → `MKCOL` → `PUT/GET` → `DELETE`).
+  Future<WebDavDiagnosticReport> testWebDavConnectionFull({
+    String? folderOverride,
+  }) async {
+    final url = settings.webdavUrl.trim();
+    if (url.isEmpty) {
+      return const WebDavDiagnosticReport(
+        steps: [
+          WebDavDiagnosticStep(
+            name: 'Конфигурация',
+            ok: false,
+            message: 'Не указан адрес WebDAV в настройках резервных копий.',
+          ),
+        ],
+      );
+    }
+    final portableErr = _portableWebDavError(url);
+    if (portableErr != null) {
+      return WebDavDiagnosticReport(
+        steps: [
+          WebDavDiagnosticStep(
+            name: 'Безопасность',
+            ok: false,
+            message: portableErr,
+          ),
+        ],
+      );
+    }
+    final password = await secureStore.read('docradar.webdav.password') ?? '';
+    final folder = (folderOverride ?? settings.webdavSyncFolder).trim();
+    final store = WebDavSyncStore(
+      url: url,
+      user: settings.webdavUser,
+      password: password,
+      folder: folder.isEmpty ? 'docradar-sync' : folder,
+    );
+    return store.runDiagnostic();
+  }
+
+  /// Creates or updates a user-defined [InspectionChecklist] persisted in
+  /// `saved_presets`.
+  Future<InspectionChecklist> saveInspectionChecklist({
+    String? id,
+    required String name,
+    String description = '',
+    required List<InspectionChecklistItem> items,
+  }) async {
+    final repository = repo;
+    final cleanName = name.trim().isEmpty ? 'Мой чек-лист' : name.trim();
+    final payload = InspectionChecklist(
+      id: id ?? '',
+      name: cleanName,
+      description: description.trim(),
+      items: items,
+    ).toJson();
+    if (id == null || id.isEmpty) {
+      final preset = await repository.savePreset(
+        InspectionChecklist.presetType,
+        cleanName,
+        payload,
+      );
+      await refresh();
+      return InspectionChecklist.fromPreset(
+        id: preset.id,
+        name: preset.name,
+        config: payload,
+      );
+    }
+    await repository.updatePreset(id, cleanName, payload);
+    await refresh();
+    return InspectionChecklist.fromPreset(
+      id: id,
+      name: cleanName,
+      config: payload,
+    );
+  }
+
+  Future<void> deleteInspectionChecklist(String id) async {
+    if (id.startsWith('builtin_')) return;
+    await repo.deletePreset(id);
+    await refresh();
+  }
+
+  /// Builds a printable Russian «Акт о выделении к уничтожению» PDF using the
+  /// bundled Cyrillic Roboto font.
+  Future<Uint8List> buildDestructionActPdf(
+    List<DocumentView> docs, {
+    String organization = 'Организация',
+    String actNumber = '1',
+  }) async {
+    Uint8List? fontBytes;
+    try {
+      final data = await rootBundle.load('assets/fonts/Roboto-Regular.ttf');
+      fontBytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } catch (_) {}
+    return DestructionActService.buildPdf(
+      docs,
+      ttfFontBytes: fontBytes,
+      organization: organization,
+      actNumber: actNumber,
+    );
+  }
   static const String _quickStartPasswordKey = 'docradar.quickstart.password';
   String _webAccessPin = '';
   static final RegExp _webPinPattern = RegExp(r'^\d{6}$');

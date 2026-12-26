@@ -21,6 +21,7 @@ import '../../features/archive/presentation/widgets/folder_tree_widget.dart';
 import '../../features/archive/presentation/widgets/physical_location_card.dart';
 import '../../features/archive/presentation/widgets/routing_suggestion_bar.dart';
 import '../widgets/common.dart';
+import '../widgets/ai_vault_qa_dialog.dart';
 import '../widgets/cover_letter_dialog.dart';
 import '../widgets/document_card_editor.dart';
 import '../widgets/document_files.dart';
@@ -938,6 +939,34 @@ class _DocumentScreenState extends State<DocumentScreen> {
                                 await _copyDetails(view);
                               case 'cover_letter':
                                 await _openCoverLetter(view);
+                              case 'ask_ai':
+                                if (mounted) {
+                                  final parts = <String>[];
+                                  for (final a in view.attachments) {
+                                    final t = (await controller.repo.readOcrText(a) ?? '').trim();
+                                    if (t.isNotEmpty) parts.add(t);
+                                  }
+                                  final ocrText = parts.join('\n\n');
+                                  if (!mounted) return;
+                                  await showAiVaultQaDialog(
+                                    context,
+                                    heading: 'ИИ по документу',
+                                    contexts: [
+                                      (
+                                        id: view.id,
+                                        title: view.doc.title,
+                                        snippet: ocrText.isNotEmpty
+                                            ? ocrText
+                                            : [
+                                                view.doc.category ?? '',
+                                                view.doc.issuer ?? '',
+                                                view.doc.docNumber ?? '',
+                                                view.doc.notes ?? '',
+                                              ].where((s) => s.isNotEmpty).join(' · '),
+                                      ),
+                                    ],
+                                  );
+                                }
                               case 'pin':
                                 try {
                                   final pinned = await controller
@@ -1009,6 +1038,19 @@ class _DocumentScreenState extends State<DocumentScreen> {
                                   size: 18,
                                 ),
                                 title: Text('Копировать реквизиты'),
+                              ),
+                            ),
+                            const PopupMenuItem(
+                              key: Key('doc-ask-ai-btn'),
+                              value: 'ask_ai',
+                              child: ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(
+                                  Icons.psychology_outlined,
+                                  size: 18,
+                                ),
+                                title: Text('Спросить ИИ'),
                               ),
                             ),
                             if (view.doc.docType == 'prescription' ||

@@ -1868,6 +1868,11 @@ class _WebClientHomeState extends State<WebClientHome> {
                 _statChip('Просрочено', '${_stats['overdue'] ?? 0}', _red),
                 _statChip('Срочно', '${_stats['critical'] ?? 0}', _amber),
                 _statChip('Скоро срок', '${_stats['warning'] ?? 0}', _green),
+                FilledButton.tonalIcon(
+                  onPressed: () => _showUpsertDocumentDialog(),
+                  icon: const Icon(Icons.add_rounded, size: 16),
+                  label: const Text('Документ'),
+                ),
                 Text(
                   _query.isNotEmpty
                       ? 'Поиск: «$_query» · найдено ${docs.length}'
@@ -2118,6 +2123,11 @@ class _WebClientHomeState extends State<WebClientHome> {
                 icon: const Icon(Icons.copy_all_rounded, size: 15),
                 label: const Text('Копировать реквизиты'),
               ),
+            OutlinedButton.icon(
+              onPressed: () => _showUpsertDocumentDialog(existing: d),
+              icon: const Icon(Icons.edit_outlined, size: 15),
+              label: const Text('Редактировать'),
+            ),
             OutlinedButton.icon(
               onPressed: () => _showMoveDocumentDialog(d),
               icon: const Icon(Icons.drive_file_move_outlined, size: 15),
@@ -2479,6 +2489,233 @@ class _WebClientHomeState extends State<WebClientHome> {
       }
     } catch (e) {
       if (mounted) setState(() => _error = 'Не удалось переместить: $e');
+    }
+  }
+
+  Future<void> _showUpsertDocumentDialog({Map<String, dynamic>? existing}) async {
+    final webKey = _webKey;
+    final token = _token;
+    if (webKey == null || token == null) return;
+    final titleCtrl = TextEditingController(
+      text: (existing?['title'] ?? '').toString(),
+    );
+    final numberCtrl = TextEditingController(
+      text: (existing?['doc_number'] ?? '').toString(),
+    );
+    final issuerCtrl = TextEditingController(
+      text: (existing?['issuer'] ?? '').toString(),
+    );
+    final notesCtrl = TextEditingController(
+      text: (existing?['notes'] ?? '').toString(),
+    );
+    var docType = (existing?['doc_type'] ?? 'standard').toString();
+    var folderId =
+        existing?['folder_id']?.toString() ?? _selectedFolderId ?? '';
+    final dueRaw = existing?['due_date'];
+    var dueDate = dueRaw is num
+        ? DateTime.fromMillisecondsSinceEpoch(dueRaw.toInt())
+        : null;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text(
+            existing == null ? 'Новый документ' : 'Редактировать документ',
+          ),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: titleCtrl,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Название документа *',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: const [
+                      'standard',
+                      'prescription',
+                      'correspondence',
+                      'contract',
+                      'recurring',
+                    ].contains(docType)
+                        ? docType
+                        : 'standard',
+                    decoration: const InputDecoration(labelText: 'Тип'),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'standard',
+                        child: Text('Документ'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'prescription',
+                        child: Text('Предписание'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'correspondence',
+                        child: Text('Письмо'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'contract',
+                        child: Text('Договор'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'recurring',
+                        child: Text('Регламент'),
+                      ),
+                    ],
+                    onChanged: (v) =>
+                        setLocal(() => docType = v ?? 'standard'),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: numberCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Номер',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: issuerCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Орган / контрагент',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: _folders.any(
+                      (f) => (f['id'] ?? '').toString() == folderId,
+                    )
+                        ? folderId
+                        : '',
+                    decoration: const InputDecoration(labelText: 'Папка'),
+                    items: [
+                      const DropdownMenuItem(
+                        value: '',
+                        child: Text('Без папки (Inbox)'),
+                      ),
+                      for (final f in _folders)
+                        DropdownMenuItem(
+                          value: (f['id'] ?? '').toString(),
+                          child: Text((f['name'] ?? '').toString()),
+                        ),
+                    ],
+                    onChanged: (v) => setLocal(() => folderId = v ?? ''),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          dueDate == null
+                              ? 'Срок: не указан'
+                              : 'Срок: ${dueDate!.day.toString().padLeft(2, '0')}.${dueDate!.month.toString().padLeft(2, '0')}.${dueDate!.year}',
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: ctx,
+                            firstDate: DateTime(2000),
+                            lastDate: DateTime(2100),
+                            initialDate: dueDate ?? DateTime.now(),
+                          );
+                          if (picked != null) {
+                            setLocal(() => dueDate = picked);
+                          }
+                        },
+                        child: const Text('Выбрать дату'),
+                      ),
+                      if (dueDate != null)
+                        IconButton(
+                          tooltip: 'Сбросить дату',
+                          onPressed: () => setLocal(() => dueDate = null),
+                          icon: const Icon(Icons.clear_rounded, size: 18),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: notesCtrl,
+                    minLines: 2,
+                    maxLines: 4,
+                    decoration: const InputDecoration(labelText: 'Примечание'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (titleCtrl.text.trim().isEmpty) return;
+                Navigator.pop(ctx, true);
+              },
+              child: Text(existing == null ? 'Создать' : 'Сохранить'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final title = titleCtrl.text.trim();
+    final number = numberCtrl.text.trim();
+    final issuer = issuerCtrl.text.trim();
+    final notes = notesCtrl.text.trim();
+    titleCtrl.dispose();
+    numberCtrl.dispose();
+    issuerCtrl.dispose();
+    notesCtrl.dispose();
+
+    if (saved != true || title.isEmpty || !mounted) return;
+    try {
+      final result = await _api.upsertDocument(
+        id: existing?['id']?.toString(),
+        title: title,
+        docType: docType,
+        docNumber: number,
+        issuer: issuer,
+        notes: notes,
+        folderId: folderId.isEmpty ? null : folderId,
+        dueDateMs: dueDate?.millisecondsSinceEpoch,
+        webKey: webKey,
+        token: token,
+      );
+      await _loadBootstrap();
+      final docId = (result['id'] ?? existing?['id'] ?? '').toString();
+      if (existing != null && docId.isNotEmpty) {
+        await _openDocument(docId);
+      }
+      if (mounted) {
+        setState(
+          () => _info = existing == null
+              ? 'Документ «$title» создан.'
+              : 'Документ «$title» обновлён.',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = 'Не удалось сохранить документ: $e');
+      }
     }
   }
 

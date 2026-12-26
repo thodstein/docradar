@@ -693,6 +693,76 @@ class WebVaultBackend implements WebApiBackend {
     };
   }
 
+  @override
+  Future<Map<String, dynamic>> upsertDocument({
+    String? id,
+    required String title,
+    String? docType,
+    String? docNumber,
+    String? issuer,
+    String? notes,
+    String? folderId,
+    int? dueDateMs,
+  }) async {
+    if (canUpload != null && !canUpload!()) {
+      throw const FormatException('edit_forbidden');
+    }
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty) {
+      throw const FormatException('empty_title');
+    }
+    final archiveRepo = ArchiveRepository(repo: repo);
+    final dueDate = dueDateMs == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(dueDateMs);
+    if (id != null && id.isNotEmpty) {
+      final existing = await repo.loadView(id);
+      if (existing == null || !_visible(existing)) {
+        throw const FormatException('document_not_found');
+      }
+      if (existing.doc.isLocked == 1) {
+        throw const FormatException('legal_hold');
+      }
+      await repo.updateDocument(
+        id,
+        DocumentDraft(
+          workspaceId: existing.doc.workspaceId,
+          folderId: folderId ?? existing.doc.folderId,
+          isArchived: existing.isArchived,
+          docType: docType ?? existing.doc.docType,
+          title: cleanTitle,
+          docNumber: docNumber ?? existing.doc.docNumber ?? '',
+          issuer: issuer ?? existing.doc.issuer ?? '',
+          ownerName: existing.doc.ownerName ?? '',
+          category: existing.doc.category ?? '',
+          physicalLocation: existing.doc.physicalLocation ?? '',
+          notes: notes ?? existing.doc.notes ?? '',
+          dueDate: dueDate ?? (existing.doc.dueDate == null ? null : DateTime.fromMillisecondsSinceEpoch(existing.doc.dueDate!)),
+        ),
+      );
+      final updated = await repo.loadView(id);
+      return _docSummary(updated!, folderName: null);
+    }
+    String? wsId;
+    if (folderId != null && folderId.isNotEmpty) {
+      final f = await archiveRepo.folderById(folderId);
+      if (f != null && f.isDeleted == 0) wsId = f.workspaceId;
+    }
+    final created = await repo.createDocument(
+      DocumentDraft(
+        workspaceId: wsId,
+        folderId: (folderId == null || folderId.isEmpty) ? null : folderId,
+        docType: (docType == null || docType.isEmpty) ? 'standard' : docType,
+        title: cleanTitle,
+        docNumber: (docNumber ?? '').trim(),
+        issuer: (issuer ?? '').trim(),
+        notes: (notes ?? '').trim(),
+        dueDate: dueDate,
+      ),
+    );
+    return _docSummary(created, folderName: null);
+  }
+
   static bool _bytesEqual(List<int> a, List<int> b) {
     if (a.length != b.length) return false;
     var diff = 0;

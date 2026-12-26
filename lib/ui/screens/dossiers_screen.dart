@@ -9,6 +9,7 @@ import '../../core/calendar/traffic_light_evaluator.dart';
 import '../../core/database/app_database.dart';
 import '../../data/document_repository.dart';
 import '../../data/models.dart';
+import '../../features/dossiers/domain/inspection_checklist.dart';
 import '../widgets/common.dart';
 import '../widgets/document_files.dart';
 import '../widgets/new_document_dialog.dart';
@@ -459,6 +460,41 @@ class _DossiersScreenState extends State<DossiersScreen> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [list, const SizedBox(height: 14), detail],
                       ),
+                    const SizedBox(height: 20),
+                    _ChecklistsSection(
+                      key: const Key('dossiers-checklists-section'),
+                      checklists: controller.allChecklists,
+                      docs: controller.visibleViews,
+                      onCreate: () => _createChecklistDialog(context),
+                      onDelete: (id) async {
+                        await controller.deleteInspectionChecklist(id);
+                        if (context.mounted) {
+                          showSnack(context, 'Чек-лист удалён.');
+                        }
+                      },
+                      onBuildBundle: (docIds) async {
+                        final matched = controller.visibleViews
+                            .where((v) => docIds.contains(v.id))
+                            .toList();
+                        if (matched.isEmpty) {
+                          showSnack(
+                            context,
+                            'Нет подходящих документов для сборки пакета.',
+                            error: true,
+                          );
+                          return;
+                        }
+                        await showDialog<void>(
+                          context: context,
+                          barrierDismissible: false,
+                          builder: (_) => BundleExportDialog(
+                            docs: matched,
+                            redactions: const {},
+                            initialMode: 'pdf',
+                          ),
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),
@@ -1961,4 +1997,285 @@ class _PickDocumentDialogState extends State<_PickDocumentDialog> {
     TrafficStatus.done => 6,
     TrafficStatus.archived => 7,
   };
+}
+
+Future<void> _createChecklistDialog(BuildContext context) async {
+  final controller = AppScope.read(context);
+  final nameCtrl = TextEditingController();
+  final descCtrl = TextEditingController();
+  final linesCtrl = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Новый чек-лист проверки'),
+      content: SizedBox(
+        width: 480,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Название чек-листа *',
+                  hintText: 'Например: Проверка Роспотребнадзора',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: descCtrl,
+                decoration: const InputDecoration(labelText: 'Описание'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: linesCtrl,
+                minLines: 4,
+                maxLines: 8,
+                decoration: const InputDecoration(
+                  labelText: 'Пункты (по одному в строке)',
+                  hintText: 'Название: слово1, слово2\nДоговор аренды: договор, аренд',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (nameCtrl.text.trim().isEmpty) return;
+            Navigator.pop(ctx, true);
+          },
+          child: const Text('Создать'),
+        ),
+      ],
+    ),
+  );
+  final name = nameCtrl.text.trim();
+  final desc = descCtrl.text.trim();
+  final rawLines = linesCtrl.text;
+  nameCtrl.dispose();
+  descCtrl.dispose();
+  linesCtrl.dispose();
+  if (ok != true || name.isEmpty) return;
+  final items = <InspectionChecklistItem>[];
+  for (final line in rawLines.split('\n')) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) continue;
+    final parts = trimmed.split(':');
+    final title = parts.first.trim();
+    final keywords = parts.length > 1
+        ? parts
+              .sublist(1)
+              .join(':')
+              .split(',')
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .toList()
+        : title
+              .split(RegExp(r'\s+'))
+              .where((w) => w.length >= 3)
+              .take(3)
+              .toList();
+    items.add(InspectionChecklistItem(title: title, keywords: keywords));
+  }
+  await controller.saveInspectionChecklist(
+    name: name,
+    description: desc,
+    items: items.isEmpty
+        ? [InspectionChecklistItem(title: name, keywords: [name])]
+        : items,
+  );
+  if (context.mounted) {
+    showSnack(context, 'Чек-лист «$name» сохранён.');
+  }
+}
+
+class _ChecklistsSection extends StatelessWidget {
+  const _ChecklistsSection({
+    super.key,
+    required this.checklists,
+    required this.docs,
+    required this.onCreate,
+    required this.onDelete,
+    required this.onBuildBundle,
+  });
+
+  final List<InspectionChecklist> checklists;
+  final List<DocumentView> docs;
+  final VoidCallback onCreate;
+  final Future<void> Function(String id) onDelete;
+  final Future<void> Function(List<String> docIds) onBuildBundle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SectionCard(
+      title: 'Чек-листы проверок',
+      subtitle: 'Готовые шаблоны (МЧС, тендер, авто, недвижимость) и ваши чек-листы с автоматической проверкой готовности',
+      icon: Icons.checklist_rounded,
+      trailing: OutlinedButton.icon(
+        onPressed: onCreate,
+        icon: const Icon(Icons.add_rounded, size: 17),
+        label: const Text('Создать чек-лист'),
+      ),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        children: [
+          for (final cl in checklists)
+            () {
+              final eval = cl.evaluate(docs);
+              return SizedBox(
+                width: 380,
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerLowest,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: theme.colorScheme.outlineVariant.withValues(
+                        alpha: 0.55,
+                      ),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              cl.name,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            '${eval.readinessPercent}%',
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: eval.readinessPercent == 100
+                                  ? DocRadarColors.trafficOk
+                                  : theme.colorScheme.primary,
+                            ),
+                          ),
+                          if (!cl.isBuiltIn)
+                            IconButton(
+                              tooltip: 'Удалить чек-лист',
+                              iconSize: 17,
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => onDelete(cl.id),
+                              icon: const Icon(Icons.delete_outline_rounded),
+                            ),
+                        ],
+                      ),
+                      if (cl.description.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          cl.description,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: eval.totalCount == 0
+                              ? 0
+                              : eval.okCount / eval.totalCount,
+                          minHeight: 7,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          Chip(
+                            label: Text('Готово: ${eval.okCount}'),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          if (eval.overdueCount > 0)
+                            Chip(
+                              label: Text('Просрочено: ${eval.overdueCount}'),
+                              visualDensity: VisualDensity.compact,
+                              backgroundColor: DocRadarColors.trafficOverdue
+                                  .withValues(alpha: 0.14),
+                            ),
+                          if (eval.missingCount > 0)
+                            Chip(
+                              label: Text('Нет: ${eval.missingCount}'),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      for (final item in eval.items)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Row(
+                            children: [
+                              Icon(
+                                switch (item.status) {
+                                  ChecklistItemStatus.ok =>
+                                    Icons.check_circle_rounded,
+                                  ChecklistItemStatus.overdue =>
+                                    Icons.warning_amber_rounded,
+                                  ChecklistItemStatus.missing =>
+                                    Icons.radio_button_unchecked_rounded,
+                                },
+                                size: 15,
+                                color: switch (item.status) {
+                                  ChecklistItemStatus.ok =>
+                                    DocRadarColors.trafficOk,
+                                  ChecklistItemStatus.overdue =>
+                                    DocRadarColors.trafficOverdue,
+                                  ChecklistItemStatus.missing =>
+                                    theme.colorScheme.onSurfaceVariant,
+                                },
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  item.item.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FilledButton.tonalIcon(
+                          onPressed: eval.matchedDocumentIds.isEmpty
+                              ? null
+                              : () => onBuildBundle(eval.matchedDocumentIds),
+                          icon: const Icon(Icons.folder_zip_outlined, size: 16),
+                          label: Text(
+                            'Собрать пакет (${eval.matchedDocumentIds.length})',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }(),
+        ],
+      ),
+    );
+  }
 }

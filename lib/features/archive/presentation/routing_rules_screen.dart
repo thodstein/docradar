@@ -1001,6 +1001,7 @@ class _AiRoutingCardState extends State<_AiRoutingCard> {
   final _apiKey = TextEditingController();
   bool _loaded = false;
   bool _testing = false;
+  bool _pulling = false;
   bool _obscureKey = true;
   String? _statusMsg;
   bool _statusOk = false;
@@ -1057,6 +1058,32 @@ class _AiRoutingCardState extends State<_AiRoutingCard> {
     });
     if (_model.text.trim().isNotEmpty) {
       await c.updateSettings((s) => s.aiModel = _model.text.trim());
+    }
+  }
+
+  Future<void> _pullModel(AppController c, String target) async {
+    final modelName = target.trim();
+    if (modelName.isEmpty || _pulling) return;
+    await _save(c);
+    if (!mounted) return;
+    setState(() {
+      _pulling = true;
+      _statusOk = true;
+      _statusMsg = 'Загрузка модели «$modelName» в Ollama… (может занять несколько минут)';
+    });
+    final res = await c.pullAiOllamaModel(modelName);
+    if (!mounted) return;
+    setState(() {
+      _pulling = false;
+      _statusOk = res.ok;
+      _statusMsg = res.message;
+      if (res.ok) {
+        _model.text = modelName;
+        if (!_models.contains(modelName)) _models = [..._models, modelName];
+      }
+    });
+    if (res.ok) {
+      await c.updateSettings((s) => s.aiModel = modelName);
     }
   }
 
@@ -1140,6 +1167,36 @@ class _AiRoutingCardState extends State<_AiRoutingCard> {
                 ],
               ),
               const SizedBox(height: 10),
+              if (s.aiLocalPreset == 'ollama') ...[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'Рекомендуемые:',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    for (final m in AiDocumentRouter.recommendedLocalModels)
+                      ActionChip(
+                        label: Text(
+                          m.label,
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _pulling
+                            ? null
+                            : () {
+                                setState(() => _model.text = m.id);
+                                c.updateSettings((x) => x.aiModel = m.id);
+                              },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
             ],
             Wrap(
               spacing: 12,
@@ -1256,6 +1313,26 @@ class _AiRoutingCardState extends State<_AiRoutingCard> {
                       : const Icon(Icons.wifi_tethering_rounded, size: 16),
                   label: const Text('Проверить и найти модели'),
                 ),
+                if (s.aiRoutingMode == 'local' && s.aiLocalPreset == 'ollama')
+                  OutlinedButton.icon(
+                    key: const Key('ai-ollama-pull-btn'),
+                    onPressed: _pulling || _testing
+                        ? null
+                        : () => _pullModel(
+                            c,
+                            _model.text.trim().isEmpty
+                                ? 'qwen2.5:3b'
+                                : _model.text.trim(),
+                          ),
+                    icon: _pulling
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.download_rounded, size: 16),
+                    label: const Text('Скачать модель (Ollama)'),
+                  ),
               ],
             ),
             if (_statusMsg != null) ...[

@@ -119,9 +119,9 @@ class LocalDirSyncStore implements SyncRemoteStore {
     out.sort();
     return out;
   }
+
 }
 
-/// WebDAV variant of the encrypted sync folder (self-hosted Nextcloud, NAS
 /// WebDAV, Yandex.Disk/Google Drive WebDAV gateways, etc.). All files written
 /// to the server are ciphertext produced by the same envelope format as the
 /// local folder transport, so the provider sees neither document names nor
@@ -326,4 +326,136 @@ class WebDavSyncStore implements SyncRemoteStore {
     out.sort();
     return out;
   }
+
+  /// Runs a full non-destructive WebDAV diagnostic:
+  /// PROPFIND/ping -> MKCOL -> PUT+GET byte-for-byte -> DELETE cleanup.
+  Future<WebDavDiagnosticReport> runDiagnostic() async {
+    final steps = <WebDavDiagnosticStep>[];
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    final probeDir = _dirPath('.docradar_diag_$stamp');
+    final probeFile = '$probeDir/probe.bin';
+    final probeBytes = Uint8List.fromList(utf8.encode('docradar-probe-$stamp'));
+
+    String friendly(Object e) {
+      final raw = e.toString();
+      if (raw.contains('401')) return 'HTTP 401: неверный логин или пароль приложения.';
+      if (raw.contains('403')) return 'HTTP 403: нет прав доступа к папке.';
+      if (raw.contains('405')) return 'HTTP 405: метод не разрешён (проверьте WebDAV-шлюз).';
+      if (raw.contains('Handshake') || raw.contains('CERTIFICATE')) {
+        return 'Ошибка TLS/сертификата: проверьте HTTPS-адрес сервера.';
+      }
+      return raw.length > 160 ? '${raw.substring(0, 160)}…' : raw;
+    }
+
+    // 1. Connectivity & auth (ping / list root).
+    try {
+      await _client.ping();
+      await _client.readDir(_dirPath(''));
+      steps.add(
+        const WebDavDiagnosticStep(
+          name: 'Подключение и авторизация (PROPFIND)',
+          ok: true,
+          message: 'Сервер ответил и каталог доступен для чтения.',
+        ),
+      );
+    } catch (e) {
+      steps.add(
+        WebDavDiagnosticStep(
+          name: 'Подключение и авторизация (PROPFIND)',
+          ok: false,
+          message: friendly(e),
+        ),
+      );
+      return WebDavDiagnosticReport(steps: steps);
+    }
+
+    // 2. MKCOL probe directory.
+    try {
+      await _client.mkdirAll(probeDir);
+      steps.add(
+        const WebDavDiagnosticStep(
+          name: 'Создание каталога (MKCOL)',
+          ok: true,
+          message: 'Права на создание папок подтверждены.',
+        ),
+      );
+    } catch (e) {
+      steps.add(
+        WebDavDiagnosticStep(
+          name: 'Создание каталога (MKCOL)',
+          ok: false,
+          message: friendly(e),
+        ),
+      );
+      return WebDavDiagnosticReport(steps: steps);
+    }
+
+    // 3. PUT + GET round-trip.
+    try {
+      await _client.write(probeFile, probeBytes);
+      final back = await _client.read(probeFile);
+      final match = utf8.decode(back) == utf8.decode(probeBytes);
+      steps.add(
+        WebDavDiagnosticStep(
+          name: 'Запись и чтение файла (PUT/GET)',
+          ok: match,
+          message: match
+              ? 'Байты совпали 100%.'
+              : 'Полученные данные отличаются от отправленных.',
+        ),
+      );
+    } catch (e) {
+      steps.add(
+        WebDavDiagnosticStep(
+          name: 'Запись и чтение файла (PUT/GET)',
+          ok: false,
+          message: friendly(e),
+        ),
+      );
+    }
+
+    // 4. DELETE cleanup.
+    try {
+      await _client.removeAll(probeDir);
+      steps.add(
+        const WebDavDiagnosticStep(
+          name: 'Очистка тестовых файлов (DELETE)',
+          ok: true,
+          message: 'Тестовая папка удалена.',
+        ),
+      );
+    } catch (e) {
+      steps.add(
+        WebDavDiagnosticStep(
+          name: 'Очистка тестовых файлов (DELETE)',
+          ok: false,
+          message: friendly(e),
+        ),
+      );
+    }
+
+    return WebDavDiagnosticReport(steps: steps);
+  }
+}
+
+class WebDavDiagnosticStep {
+  const WebDavDiagnosticStep({
+    required this.name,
+    required this.ok,
+    required this.message,
+  });
+
+  final String name;
+  final bool ok;
+  final String message;
+}
+
+class WebDavDiagnosticReport {
+  const WebDavDiagnosticReport({required this.steps});
+
+  final List<WebDavDiagnosticStep> steps;
+  bool get ok => steps.isNotEmpty && steps.every((s) => s.ok);
+  String get summary => ok
+      ? 'WebDAV полностью готов к синхронизации (${steps.length}/${steps.length} проверок пройдено).'
+      : 'Проверка WebDAV выявила проблемы (${steps.where((s) => s.ok).length}/${steps.length}).';
 }

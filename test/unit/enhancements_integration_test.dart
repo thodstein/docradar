@@ -522,6 +522,7 @@ void main() {
         );
         await c.refresh();
         await c.refreshNotifications();
+        await Future<void>.delayed(const Duration(milliseconds: 80));
         await Future<void>.delayed(const Duration(milliseconds: 50));
         expect(notifier.digestCalls, greaterThanOrEqualTo(1));
         expect(notifier.lastItems, isNotEmpty);

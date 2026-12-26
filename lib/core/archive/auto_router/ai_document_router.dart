@@ -274,6 +274,136 @@ class AiDocumentRouter {
     return sorted;
   }
 
+  /// Recommended compact local models for Russian document sorting & Vision-OCR.
+  static const List<({String id, String label})> recommendedLocalModels = [
+    (id: 'qwen2.5:3b', label: 'Qwen 2.5 3B (быстрая, RU)'),
+    (id: 'qwen2.5:7b', label: 'Qwen 2.5 7B (лучшее качество RU)'),
+    (id: 'qwen2.5vl:7b', label: 'Qwen 2.5 VL 7B (Vision-OCR)'),
+  ];
+
+  /// Downloads a model into a local Ollama server via `POST /api/pull`.
+  /// Loopback/RFC1918 validation is enforced strictly.
+  Future<({bool ok, String message})> pullOllamaModel(
+    AiRoutingConfig config,
+    String model,
+  ) async {
+    final targetModel = model.trim();
+    if (targetModel.isEmpty) {
+      return (ok: false, message: 'Укажите имя модели Ollama.');
+    }
+    if (!config.isLocal) {
+      return (
+        ok: false,
+        message: 'Скачивание моделей доступно только в режиме «Локальный ИИ».',
+      );
+    }
+    final err = validateEndpoint(config);
+    if (err != null) return (ok: false, message: err);
+    final base = _trimBase(config.baseUrl);
+    try {
+      final resp = await _post(
+        Uri.parse('$base/api/pull'),
+        _headers(config),
+        jsonEncode({'name': targetModel, 'stream': false}),
+        const Duration(minutes: 10),
+      );
+      if (resp.status >= 200 && resp.status < 300) {
+        return (
+          ok: true,
+          message: 'Модель «$targetModel» загружена в Ollama.',
+        );
+      }
+      return (
+        ok: false,
+        message: 'Ollama вернул HTTP ${resp.status} при загрузке «$targetModel».',
+      );
+    } catch (e) {
+      return (ok: false, message: 'Не удалось скачать «$targetModel»: $e');
+    }
+  }
+
+  /// Local AI Vault Q&A (offline RAG) with PII redaction and strict citation
+  /// filtering against the provided context document IDs.
+  Future<({String answer, List<String> citedIds})?> askDocuments({
+    required AiRoutingConfig config,
+    required String question,
+    required List<({String id, String title, String snippet})> contexts,
+  }) async {
+    final q = question.trim();
+    if (!config.isEnabled || q.isEmpty || contexts.isEmpty) return null;
+    if (validateEndpoint(config) != null) return null;
+    final model = config.model.trim();
+    if (model.isEmpty) return null;
+
+    String maybeRedact(String s) =>
+        config.redactPii ? AiPiiRedactor.redact(s) : s;
+
+    final limited = contexts.take(12).toList();
+    final ctxLines = [
+      for (final c in limited)
+        '[ID:${c.id}] ${maybeRedact(c.title)}\n${maybeRedact(c.snippet.length > 900 ? c.snippet.substring(0, 900) : c.snippet)}',
+    ].join('\n\n---\n\n');
+
+    final systemPrompt =
+        'Ты локальный аналитик документов DocRadar. Отвечай ТОЛЬКО на основе '
+        'переданных фрагментов документов на русском языке. Если ответа нет в '
+        'тексте — честно скажи об этом. Ответь ТОЛЬКО валидным JSON: '
+        '{"answer":"...","cited_ids":["id1","id2"]}';
+    final userPrompt = 'Документы:\n$ctxLines\n\nВопрос: ${maybeRedact(q)}';
+
+    final base = _trimBase(config.baseUrl);
+    final timeout = Duration(seconds: config.timeoutSeconds.clamp(10, 120));
+    try {
+      final uri = config.isOllama
+          ? Uri.parse('$base/api/chat')
+          : Uri.parse(
+              base.endsWith('/v1')
+                  ? '$base/chat/completions'
+                  : '$base/v1/chat/completions',
+            );
+      final payload = config.isOllama
+          ? jsonEncode({
+              'model': model,
+              'stream': false,
+              'format': 'json',
+              'options': {'temperature': 0.15},
+              'messages': [
+                {'role': 'system', 'content': systemPrompt},
+                {'role': 'user', 'content': userPrompt},
+              ],
+            })
+          : jsonEncode({
+              'model': model,
+              'temperature': 0.15,
+              'response_format': {'type': 'json_object'},
+              'messages': [
+                {'role': 'system', 'content': systemPrompt},
+                {'role': 'user', 'content': userPrompt},
+              ],
+            });
+      final resp = await _post(uri, _headers(config), payload, timeout);
+      if (resp.status < 200 || resp.status >= 300) return null;
+      final content = _extractContent(jsonDecode(resp.body));
+      if (content == null || content.trim().isEmpty) return null;
+      final json = _extractJsonObject(content);
+      if (json == null) return null;
+      final answer = (json['answer'] ?? '').toString().trim();
+      if (answer.isEmpty) return null;
+      final allowed = {for (final c in limited) c.id};
+      final cited = <String>[];
+      final rawCited = json['cited_ids'];
+      if (rawCited is List) {
+        for (final id in rawCited) {
+          final s = id.toString().trim();
+          if (allowed.contains(s) && !cited.contains(s)) cited.add(s);
+        }
+      }
+      return (answer: answer, citedIds: cited);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Tests connectivity and returns latency + discovered model names.
   Future<AiConnectionStatus> testConnection(AiRoutingConfig config) async {
     final err = validateEndpoint(config);

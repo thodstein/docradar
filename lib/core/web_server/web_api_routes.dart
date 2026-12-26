@@ -283,6 +283,32 @@ class WebApiRoutes {
         );
         return _json({'enc': await WebCrypto.encryptJson(webKey, created)});
       }
+      if (method == 'POST' && path == '/api/v1/documents') {
+        final raw = await _readBody(request, maxBytes: authBodyLimit);
+        final wrapper = (jsonDecode(utf8.decode(raw)) as Map?)?.cast<String, dynamic>();
+        final enc = (wrapper?['enc'] ?? '').toString();
+        final body = enc.isNotEmpty
+            ? ((await WebCrypto.decryptJson(webKey, enc)) as Map)
+                  .cast<String, dynamic>()
+            : (wrapper ?? const <String, dynamic>{});
+        final title = (body['title'] ?? '').toString().trim();
+        if (title.isEmpty) {
+          return _json({'error': 'empty_title'}, status: 400);
+        }
+        final saved = await backend.upsertDocument(
+          id: (body['id'] ?? '').toString().trim().isEmpty
+              ? null
+              : body['id'].toString().trim(),
+          title: title,
+          docType: body['doc_type']?.toString(),
+          docNumber: body['doc_number']?.toString(),
+          issuer: body['issuer']?.toString(),
+          notes: body['notes']?.toString(),
+          folderId: body['folder_id']?.toString(),
+          dueDateMs: (body['due_date_ms'] as num?)?.toInt(),
+        );
+        return _json({'enc': await WebCrypto.encryptJson(webKey, saved)});
+      }
       if (method == 'POST' &&
           path.startsWith('/api/v1/documents/') &&
           path.endsWith('/move')) {

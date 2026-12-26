@@ -69,6 +69,7 @@ class UpdateService {
     windowsUpdater,
     void Function(int code)? exitApp,
     Future<String> Function(File file)? sha256File,
+    List<int>? updatePublicKey,
     ReleaseService? releaseService,
     UpdateTransport? transport,
   }) : _platformKeyOverride = platformKeyOverride,
@@ -77,6 +78,7 @@ class UpdateService {
        _windowsUpdater = windowsUpdater,
        _exitApp = exitApp ?? exit,
        _sha256File = sha256File,
+       _updatePublicKey = updatePublicKey,
        releaseService =
            releaseService ??
            ReleaseService(transport: transport ?? HttpUpdateTransport());
@@ -101,6 +103,7 @@ class UpdateService {
   _windowsUpdater;
   final void Function(int code) _exitApp;
   final Future<String> Function(File file)? _sha256File;
+  final List<int>? _updatePublicKey;
   final ReleaseService releaseService;
 
   /// Platform key used in `docradar_update.json`: `windows`, `android`,
@@ -598,6 +601,22 @@ class UpdateService {
           message:
               'Файл $updateManifestFileName повреждён или имеет неподдерживаемый формат.',
         );
+      }
+      final pubKey = _updatePublicKey;
+      if (pubKey != null && manifest.ed25519Signature != null) {
+        final sigOk = await UpdateSignatureVerifier.verifyManifest(
+          manifest,
+          publicKeyBytes: pubKey,
+        );
+        if (!sigOk) {
+          return UpdateCheckResult(
+            status: UpdateCheckStatus.invalidManifest,
+            source: source,
+            sourceLabel: label,
+            message:
+                'Неверная цифровая подпись Ed25519 манифеста $updateManifestFileName.',
+          );
+        }
       }
       final key = platformKey;
       final spec = manifest.files[key];

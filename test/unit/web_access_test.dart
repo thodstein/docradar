@@ -124,6 +124,27 @@ class _FakeBackend implements WebApiBackend {
   };
 
   @override
+  Future<Map<String, dynamic>> upsertDocument({
+    String? id,
+    required String title,
+    String? docType,
+    String? docNumber,
+    String? issuer,
+    String? notes,
+    String? folderId,
+    int? dueDateMs,
+  }) async => {
+    'id': id ?? 'new-doc-1',
+    'title': title,
+    'doc_type': docType ?? 'standard',
+    'doc_number': docNumber ?? '',
+    'issuer': issuer ?? '',
+    'notes': notes ?? '',
+    'folder_id': folderId,
+    'due_date_ms': dueDateMs,
+  };
+
+  @override
   Future<Map<String, dynamic>> releases({bool refresh = false}) async => {
     'current_version': '1.4.5',
     'current_build': 11,
@@ -790,6 +811,26 @@ void main() {
       final moveData = await WebCrypto.decryptJson(webKey, moveEnc) as Map;
       expect(moveData['ok'], isTrue);
       expect(moveData['folder_id'], 'f-new');
+
+      final docEnv = await WebCrypto.encryptJson(webKey, {
+        'title': 'Новый документ из Web',
+        'doc_type': 'contract',
+        'doc_number': '101-W',
+        'issuer': 'ООО Вектор',
+        'folder_id': 'f-new',
+      });
+      final docResp = await _http(
+        'POST',
+        '$base/api/v1/documents',
+        headers: headers,
+        body: utf8.encode(jsonEncode({'enc': docEnv})),
+      );
+      expect(docResp.status, 200);
+      final docEnc =
+          (jsonDecode(utf8.decode(docResp.body)) as Map)['enc'] as String;
+      final docData = await WebCrypto.decryptJson(webKey, docEnc) as Map;
+      expect(docData['id'], 'new-doc-1');
+      expect(docData['title'], 'Новый документ из Web');
     });
 
     test('WebStaticHandler serves SPA fallback for /releases and /web-access', () async {

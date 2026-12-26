@@ -98,4 +98,16 @@ abstract interface class WebApiBackend {
     String? folderId,
     bool? isArchived,
   });
+
+  /// Creates or updates a document card from the authenticated Web client.
+  Future<Map<String, dynamic>> upsertDocument({
+    String? id,
+    required String title,
+    String? docType,
+    String? docNumber,
+    String? issuer,
+    String? notes,
+    String? folderId,
+    int? dueDateMs,
+  });
 }

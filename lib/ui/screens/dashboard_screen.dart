@@ -911,6 +911,12 @@ class DashboardScreen extends StatelessWidget {
                       ],
                       const _DeadlineCalendarCard(),
                       const SizedBox(height: 16),
+                      _DataHealthCard(
+                        key: const Key('dashboard-data-health-card'),
+                        views: views,
+                        calendarMaxYear: controller.calendar.data.maxYear,
+                      ),
+                      const SizedBox(height: 16),
                       const _UpcomingExpensesCard(),
                       const SizedBox(height: 16),
                       const _HorizonCard(),
@@ -2982,6 +2988,127 @@ class _UpcomingExpensesCardState extends State<_UpcomingExpensesCard> {
                 ),
               ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DataHealthCard extends StatelessWidget {
+  const _DataHealthCard({
+    super.key,
+    required this.views,
+    required this.calendarMaxYear,
+  });
+
+  final List<DocumentView> views;
+  final int calendarMaxYear;
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final active = views.where((v) => v.doc.isDeleted == 0).toList();
+    final noFolder = active.where((v) => v.doc.folderId == null).length;
+    final noDue = active
+        .where((v) => v.doc.dueDate == null && v.status.isActive)
+        .length;
+    final weakOcr = active
+        .where(
+          (v) =>
+              v.attachments.isNotEmpty &&
+              v.attachments.every(
+                (a) =>
+                    a.ocrTextGz == null ||
+                    a.ocrTextGz!.isEmpty ||
+                    (a.ocrQualityScore != null && a.ocrQualityScore! < 0.35),
+              ),
+        )
+        .length;
+    final noFiles = active.where((v) => v.attachments.isEmpty).length;
+    final expiredRetention = active
+        .where(
+          (v) =>
+              v.doc.retentionUntil != null &&
+              DateTime.fromMillisecondsSinceEpoch(
+                v.doc.retentionUntil!,
+              ).isBefore(now),
+        )
+        .length;
+    final maxDocYear = active
+        .map((v) => v.effectiveDueDate?.year ?? 0)
+        .fold<int>(0, (a, b) => a > b ? a : b);
+    final calendarOutdated =
+        calendarMaxYear > 0 && maxDocYear > calendarMaxYear;
+
+    Widget chip(String label, int count, Color color, VoidCallback onTap) =>
+        ActionChip(
+          avatar: CircleAvatar(
+            backgroundColor: color.withValues(alpha: 0.16),
+            child: Text(
+              '$count',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
+            ),
+          ),
+          label: Text(label),
+          onPressed: onTap,
+        );
+
+    return SectionCard(
+      title: 'Здоровье базы',
+      subtitle: 'Быстрый контроль незаполненных карточек, OCR, вложений и сроков хранения',
+      icon: Icons.health_and_safety_outlined,
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          chip(
+            'Без папки',
+            noFolder,
+            noFolder > 0 ? DocRadarColors.trafficWarning : DocRadarColors.trafficOk,
+            () => context.go('/archive'),
+          ),
+          chip(
+            'Без срока',
+            noDue,
+            noDue > 0 ? DocRadarColors.trafficInProgress : DocRadarColors.trafficOk,
+            () => context.go('/registry'),
+          ),
+          chip(
+            'Слабый/пустой OCR',
+            weakOcr,
+            weakOcr > 0 ? DocRadarColors.trafficCritical : DocRadarColors.trafficOk,
+            () => context.go('/registry'),
+          ),
+          chip(
+            'Без вложений',
+            noFiles,
+            noFiles > 0 ? DocRadarColors.trafficWarning : DocRadarColors.trafficOk,
+            () => context.go('/registry'),
+          ),
+          chip(
+            'Истёк срок хранения',
+            expiredRetention,
+            expiredRetention > 0
+                ? DocRadarColors.trafficOverdue
+                : DocRadarColors.trafficOk,
+            () => context.go('/archive'),
+          ),
+          if (calendarOutdated)
+            ActionChip(
+              avatar: const Icon(
+                Icons.calendar_month_outlined,
+                size: 16,
+                color: DocRadarColors.trafficOverdue,
+              ),
+              label: Text(
+                'Есть сроки после $calendarMaxYear г. — обновите календарь',
+              ),
+              onPressed: () => context.go('/settings'),
+            ),
         ],
       ),
     );

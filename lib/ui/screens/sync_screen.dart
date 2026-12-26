@@ -225,6 +225,71 @@ class _SyncScreenState extends State<SyncScreen> {
     await _reload();
   }
 
+  Future<void> _runWebDavDiag() async {
+    final controller = AppScope.read(context);
+    final folder = _webdavFolderCtrl.text.trim().isEmpty
+        ? 'docradar-sync'
+        : _webdavFolderCtrl.text.trim();
+    setState(() {
+      _working = true;
+      _message = null;
+      _messageIsError = false;
+    });
+    final report = await controller.testWebDavConnectionFull(
+      folderOverride: folder,
+    );
+    if (!mounted) return;
+    setState(() => _working = false);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(
+              report.ok ? Icons.verified_rounded : Icons.error_outline_rounded,
+              color: report.ok
+                  ? const Color(0xFF15803D)
+                  : Theme.of(ctx).colorScheme.error,
+            ),
+            const SizedBox(width: 8),
+            const Expanded(child: Text('Диагностика WebDAV')),
+          ],
+        ),
+        content: SizedBox(
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(report.summary),
+              const SizedBox(height: 10),
+              for (final step in report.steps)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    step.ok ? Icons.check_circle_rounded : Icons.cancel_rounded,
+                    color: step.ok
+                        ? const Color(0xFF15803D)
+                        : Theme.of(ctx).colorScheme.error,
+                    size: 18,
+                  ),
+                  title: Text(step.name),
+                  subtitle: Text(step.message),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Закрыть'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _exportDelta() async {
     final controller = AppScope.read(context);
     File? scratch;
@@ -1139,25 +1204,41 @@ class _SyncScreenState extends State<SyncScreen> {
                                 const SizedBox(height: 10),
                                 Align(
                                   alignment: Alignment.centerLeft,
-                                  child: FilledButton.icon(
-                                    onPressed: busy ? null : _syncWebDav,
-                                    icon:
-                                        controller.syncing &&
-                                            controller.syncProgress != null
-                                        ? const SizedBox(
-                                            width: 15,
-                                            height: 15,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                        : const Icon(
-                                            Icons.cloud_sync_outlined,
-                                            size: 18,
-                                          ),
-                                    label: const Text(
-                                      'Синхронизировать через WebDAV',
-                                    ),
+                                  child: Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      FilledButton.icon(
+                                        onPressed: busy ? null : _syncWebDav,
+                                        icon:
+                                            controller.syncing &&
+                                                controller.syncProgress != null
+                                            ? const SizedBox(
+                                                width: 15,
+                                                height: 15,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                    ),
+                                              )
+                                            : const Icon(
+                                                Icons.cloud_sync_outlined,
+                                                size: 18,
+                                              ),
+                                        label: const Text(
+                                          'Синхронизировать через WebDAV',
+                                        ),
+                                      ),
+                                      OutlinedButton.icon(
+                                        key: const Key('sync-webdav-diag-btn'),
+                                        onPressed: busy ? null : _runWebDavDiag,
+                                        icon: const Icon(
+                                          Icons.network_check_rounded,
+                                          size: 18,
+                                        ),
+                                        label: const Text('Полный тест WebDAV'),
+                                      ),
+                                    ],
                                   ),
                                 ),
                                 const SizedBox(height: 8),

@@ -295,6 +295,61 @@ class WebApiClient {
     return Drb1ChunkCipher.decrypt(encrypted, dek, blobUuid);
   }
 
+  /// Creates or updates a document card via an encrypted JSON envelope.
+  Future<Map<String, dynamic>> upsertDocument({
+    String? id,
+    required String title,
+    String? docType,
+    String? docNumber,
+    String? issuer,
+    String? notes,
+    String? folderId,
+    int? dueDateMs,
+    required Uint8List webKey,
+    required String token,
+  }) async {
+    final envelope = await WebCrypto.encryptJson(webKey, {
+      if (id != null && id.isNotEmpty) 'id': id,
+      'title': title,
+      if (docType != null && docType.isNotEmpty) 'doc_type': docType,
+      if (docNumber != null) 'doc_number': docNumber,
+      if (issuer != null) 'issuer': issuer,
+      if (notes != null) 'notes': notes,
+      if (folderId != null) 'folder_id': folderId,
+      if (dueDateMs != null) 'due_date_ms': dueDateMs,
+    });
+    Response<dynamic> r;
+    try {
+      r = await _dio.post<dynamic>(
+        '/api/v1/documents',
+        data: jsonEncode({'enc': envelope}),
+        options: Options(
+          headers: {
+            'authorization': 'Bearer $token',
+            'content-type': 'application/json; charset=utf-8',
+          },
+          responseType: ResponseType.plain,
+        ),
+      );
+    } on DioException {
+      throw WebApiException('Не удалось сохранить документ: нет связи.');
+    }
+    final status = r.statusCode ?? 0;
+    dynamic decoded = r.data;
+    if (decoded is String && decoded.trim().isNotEmpty) {
+      try {
+        decoded = jsonDecode(decoded);
+      } catch (_) {}
+    }
+    if (status != 200 || decoded is! Map || decoded['enc'] == null) {
+      throw WebApiException(_errorMessage(status, decoded), status: status);
+    }
+    return ((await WebCrypto.decryptJson(
+      webKey,
+      decoded['enc'].toString(),
+    )) as Map).cast<String, dynamic>();
+  }
+
   /// Creates a new archive folder via an encrypted JSON envelope.
   Future<Map<String, dynamic>> createFolder({
     required String name,
