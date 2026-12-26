@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
+
 import '../../../features/archive/domain/routing_decision.dart';
 
 /// Optional AI-assisted document sorting configuration.
@@ -67,9 +69,14 @@ class AiRoutingConfig {
 }
 
 class AiFolderOption {
-  const AiFolderOption({required this.id, required this.path});
+  const AiFolderOption({
+    required this.id,
+    required this.path,
+    this.description = '',
+  });
   final String id;
   final String path;
+  final String description;
 }
 
 class AiConnectionStatus {
@@ -149,6 +156,28 @@ class AiDocumentRouter {
 
   final AiHttpPost _post;
   final AiHttpGet _get;
+
+  // Bounded in-memory LRU cache to avoid repeating identical AI requests across
+  // Dry Run previews. Keyed by SHA-256 of prompt inputs + folder set hash.
+  static const int _maxCacheEntries = 500;
+  final Map<String, RoutingDecision?> _cache = {};
+
+  void clearCache() => _cache.clear();
+
+  RoutingDecision? _cacheGet(String key) {
+    if (!_cache.containsKey(key)) return null;
+    final value = _cache.remove(key);
+    _cache[key] = value;
+    return value;
+  }
+
+  void _cachePut(String key, RoutingDecision? value) {
+    _cache.remove(key);
+    _cache[key] = value;
+    while (_cache.length > _maxCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+  }
 
   /// Validates endpoint safety rules:
   /// - `local` permits ONLY loopback / RFC1918 private LAN addresses.
@@ -301,8 +330,32 @@ class AiDocumentRouter {
         : safeOcr;
     final limitedFolders = folders.take(80).toList();
     final folderLines = [
-      for (final f in limitedFolders) '- id="${f.id}" | path="${f.path}"',
+      for (final f in limitedFolders)
+        f.description.trim().isNotEmpty
+            ? '- id="${f.id}" | path="${f.path}" | desc="${f.description.trim()}"'
+            : '- id="${f.id}" | path="${f.path}"',
     ].join('\n');
+
+    final cacheKey = sha256
+        .convert(
+          utf8.encode(
+            '${config.mode}|${config.baseUrl}|$model|$title|$issuer|$docType|'
+            '$truncatedOcr|$folderLines',
+          ),
+        )
+        .toString();
+    final cached = _cacheGet(cacheKey);
+    if (cached != null) {
+      return RoutingDecision(
+        documentId: documentId,
+        targetFolderId: cached.targetFolderId,
+        resolvedPath: cached.resolvedPath,
+        confidence: cached.confidence,
+        source: cached.source,
+        reason: cached.reason,
+        autoActions: cached.autoActions,
+      );
+    }
 
     final systemPrompt =
         'Ты точный ассистент сортировки документов в локальном архиве DocRadar. '
@@ -402,7 +455,7 @@ class AiDocumentRouter {
         actions['doc_type'] = rawType;
       }
 
-      return RoutingDecision(
+      final decision = RoutingDecision(
         documentId: documentId,
         targetFolderId: targetId,
         resolvedPath: allowed[targetId] ?? '',
@@ -411,6 +464,107 @@ class AiDocumentRouter {
         reason: reason.isEmpty ? 'Классификация ИИ' : reason,
         autoActions: actions,
       );
+      _cachePut(cacheKey, decision);
+      return decision;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Proposes semantic folder groupings for a batch of documents without
+  /// requiring predefined folders. All text is PII-redacted when configured.
+  Future<
+    List<({String folderPath, String reason, List<String> documentIds})>?
+  >
+  proposeSemanticClusters({
+    required AiRoutingConfig config,
+    required List<
+      ({String id, String title, String issuer, String docType, String snippet})
+    >
+    docs,
+    required String granularityLabel,
+  }) async {
+    if (!config.isEnabled || docs.isEmpty) return null;
+    if (validateEndpoint(config) != null) return null;
+    final model = config.model.trim();
+    if (model.isEmpty) return null;
+
+    String maybeRedact(String s) =>
+        config.redactPii ? AiPiiRedactor.redact(s) : s;
+
+    final docLines = [
+      for (final d in docs.take(60))
+        '- id="${d.id}" | title="${maybeRedact(d.title)}" | '
+            'issuer="${maybeRedact(d.issuer)}" | type="${d.docType}" | '
+            'snippet="${maybeRedact(d.snippet).replaceAll('\n', ' ')}"',
+    ].join('\n');
+
+    final systemPrompt =
+        'Ты архитектор файлового архива DocRadar. Сгруппируй документы по смыслу '
+        'в понятную 1–2 уровневую структуру папок на русском языке '
+        '(уровень детализации: $granularityLabel). Используй ТОЛЬКО переданные id. '
+        'Ответь ТОЛЬКО валидным JSON без markdown: '
+        '{"clusters":[{"folder_path":"Тема / Подтема","reason":"почему вместе","document_ids":["id1","id2"]}]}';
+    final userPrompt = 'Документы для группировки:\n$docLines';
+
+    final base = _trimBase(config.baseUrl);
+    final timeout = Duration(seconds: config.timeoutSeconds.clamp(10, 120));
+    try {
+      final Uri uri;
+      final String payload;
+      if (config.isOllama) {
+        uri = Uri.parse('$base/api/chat');
+        payload = jsonEncode({
+          'model': model,
+          'stream': false,
+          'format': 'json',
+          'options': {'temperature': 0.15},
+          'messages': [
+            {'role': 'system', 'content': systemPrompt},
+            {'role': 'user', 'content': userPrompt},
+          ],
+        });
+      } else {
+        uri = Uri.parse(
+          base.endsWith('/v1')
+              ? '$base/chat/completions'
+              : '$base/v1/chat/completions',
+        );
+        payload = jsonEncode({
+          'model': model,
+          'temperature': 0.15,
+          'response_format': {'type': 'json_object'},
+          'messages': [
+            {'role': 'system', 'content': systemPrompt},
+            {'role': 'user', 'content': userPrompt},
+          ],
+        });
+      }
+      final resp = await _post(uri, _headers(config), payload, timeout);
+      if (resp.status < 200 || resp.status >= 300) return null;
+      final parsedOuter = jsonDecode(resp.body);
+      final content = _extractContent(parsedOuter);
+      if (content == null || content.trim().isEmpty) return null;
+      final json = _extractJsonObject(content);
+      if (json == null) return null;
+      final rawClusters = json['clusters'];
+      if (rawClusters is! List) return null;
+      final out =
+          <({String folderPath, String reason, List<String> documentIds})>[];
+      for (final item in rawClusters) {
+        if (item is! Map) continue;
+        final path = (item['folder_path'] ?? '').toString().trim();
+        final reason = (item['reason'] ?? '').toString().trim();
+        final rawIds = item['document_ids'];
+        if (path.isEmpty || rawIds is! List) continue;
+        final ids = [
+          for (final id in rawIds)
+            if (id.toString().trim().isNotEmpty) id.toString().trim(),
+        ];
+        if (ids.isEmpty) continue;
+        out.add((folderPath: path, reason: reason, documentIds: ids));
+      }
+      return out.isEmpty ? null : out;
     } catch (_) {
       return null;
     }

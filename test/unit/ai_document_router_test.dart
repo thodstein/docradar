@@ -187,6 +187,7 @@ void main() {
       expect(ok?.confidence, 0.92);
 
       replyId = 'invented-folder-id';
+      router.clearCache();
       final rejected = await router.classify(
         config: cfg,
         documentId: 'd-2',

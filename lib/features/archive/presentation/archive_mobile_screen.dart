@@ -14,6 +14,7 @@ import '../../../data/models.dart';
 import '../../../ui/widgets/common.dart';
 import '../../../ui/widgets/new_document_dialog.dart';
 import 'dry_run_sort_dialog.dart';
+import 'semantic_grouping_dialog.dart';
 import 'archive_shell_screen.dart' show SnippetHighlight;
 import '../domain/smart_folder_query.dart';
 import 'on_demand_pdf_viewer.dart';
@@ -374,6 +375,12 @@ class _ArchiveMobileScreenState extends State<ArchiveMobileScreen> {
                     visualDensity: VisualDensity.compact,
                     onPressed: () => showDryRunSortDialog(context),
                     icon: const Icon(Icons.auto_awesome_rounded, size: 20),
+                  ),
+                  IconButton(
+                    tooltip: 'Группировка по смыслу',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => showSemanticGroupingDialog(context),
+                    icon: const Icon(Icons.hub_outlined, size: 20),
                   ),
                   IconButton(
                     tooltip: 'Режим показа',

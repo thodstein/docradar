@@ -8,6 +8,8 @@ import '../../../core/archive/auto_router/ai_document_router.dart';
 import '../../../ui/widgets/common.dart';
 import '../domain/routing_decision.dart';
 import 'dry_run_sort_dialog.dart';
+import 'folder_sets_dialog.dart';
+import 'semantic_grouping_dialog.dart';
 import 'widgets/folder_tree_widget.dart';
 
 Future<void> showImportPresetsDialog(BuildContext context) async {
@@ -131,6 +133,36 @@ class RoutingRulesScreen extends StatelessWidget {
               onPressed: () => showDryRunSortDialog(context),
               icon: const Icon(Icons.auto_awesome_rounded, size: 17),
               label: const Text('Предпросмотр (Dry Run)'),
+            ),
+            FilledButton.tonalIcon(
+              key: const Key('routing-folder-sets-btn'),
+              onPressed: () => showFolderSetsDialog(context),
+              icon: const Icon(Icons.create_new_folder_outlined, size: 17),
+              label: Text(
+                controller.folderSets.isEmpty
+                    ? 'Сеты папок'
+                    : 'Сеты папок (${controller.folderSets.length})',
+              ),
+            ),
+            FilledButton.tonalIcon(
+              key: const Key('routing-semantic-group-btn'),
+              onPressed: () => showSemanticGroupingDialog(context),
+              icon: const Icon(Icons.hub_outlined, size: 17),
+              label: const Text('По смыслу'),
+            ),
+            OutlinedButton.icon(
+              key: const Key('routing-rebuild-classifier-btn'),
+              onPressed: () async {
+                final stats = await controller.rebuildRoutingClassifier();
+                if (context.mounted) {
+                  showSnack(
+                    context,
+                    'Классификатор переобучен: ${stats.documents} док., ${stats.folders} папок, ${stats.terms} терминов.',
+                  );
+                }
+              },
+              icon: const Icon(Icons.model_training_rounded, size: 17),
+              label: const Text('Переобучить по архиву'),
             ),
             OutlinedButton.icon(
               onPressed: () => showImportPresetsDialog(context),

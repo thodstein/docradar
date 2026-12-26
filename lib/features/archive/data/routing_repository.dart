@@ -9,6 +9,7 @@ import '../../../core/archive/auto_router/rules_evaluator.dart';
 import '../../../core/archive/auto_router/text_tokenizer.dart';
 import '../../../core/database/app_database.dart';
 import '../../../data/document_repository.dart';
+import '../domain/folder_set.dart';
 import '../domain/routing_decision.dart';
 import 'archive_repository.dart';
 
@@ -456,6 +457,189 @@ class RoutingRepository {
         .whereType<Map>()
         .map((p) => '${p['id']}|${p['name']}')
         .toList();
+  }
+
+  static const folderSetPresetType = 'folder_set';
+
+  Future<List<FolderSet>> folderSets() async {
+    final rows = await repo.savedPresets(folderSetPresetType);
+    final out = <FolderSet>[];
+    for (final row in rows) {
+      try {
+        final decoded = jsonDecode(row.configJson);
+        if (decoded is Map) {
+          out.add(
+            FolderSet.fromPreset(
+              id: row.id,
+              name: row.name,
+              config: decoded.cast<String, dynamic>(),
+              updatedAt: row.updatedAt,
+            ),
+          );
+        }
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  Future<FolderSet> saveFolderSet({
+    String? id,
+    required String name,
+    String description = '',
+    required List<FolderSetEntry> entries,
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      throw const ArchiveException('Укажите название сета папок.');
+    }
+    final cleanEntries = entries
+        .where((e) => e.segments.isNotEmpty)
+        .map(
+          (e) => FolderSetEntry(
+            path: e.normalizedPath,
+            description: e.description.trim(),
+            keywords: e.keywords,
+            icon: e.icon,
+            colorHex: e.colorHex,
+            actions: e.actions,
+          ),
+        )
+        .toList();
+    if (cleanEntries.isEmpty) {
+      throw const ArchiveException('Добавьте хотя бы одну папку в сет.');
+    }
+    final payload = {
+      'description': description.trim(),
+      'entries': [for (final e in cleanEntries) e.toJson()],
+    };
+    if (id != null && id.isNotEmpty) {
+      await repo.updatePreset(id, cleanName, payload);
+      return FolderSet(
+        id: id,
+        name: cleanName,
+        description: description.trim(),
+        entries: cleanEntries,
+        updatedAt: _nowMs(),
+      );
+    }
+    final saved = await repo.savePreset(folderSetPresetType, cleanName, payload);
+    return FolderSet(
+      id: saved.id,
+      name: saved.name,
+      description: description.trim(),
+      entries: cleanEntries,
+      updatedAt: saved.updatedAt,
+    );
+  }
+
+  Future<void> deleteFolderSet(String id) => repo.deletePreset(id);
+
+  /// Snapshots the existing Archive folder tree as a reusable [FolderSet].
+  Future<FolderSet> createFolderSetFromArchive({
+    required String name,
+    String? workspaceId,
+  }) async {
+    final tree = await archive.tree();
+    final all = (await archive.allFolders()).where((f) {
+      if (f.isDeleted != 0) return false;
+      if (workspaceId != null &&
+          workspaceId.isNotEmpty &&
+          f.workspaceId != workspaceId) {
+        return false;
+      }
+      return true;
+    }).toList();
+    if (all.isEmpty) {
+      throw const ArchiveException('В архиве ещё нет папок для сохранения в сет.');
+    }
+    final byPath = <String, FolderSetEntry>{};
+    for (final f in all) {
+      final path = tree.pathOf(f.id);
+      if (path == null || path.isEmpty) continue;
+      final key = path.toLowerCase();
+      byPath.putIfAbsent(
+        key,
+        () => FolderSetEntry(
+          path: path,
+          description: (f.description ?? '').trim(),
+          icon: f.icon,
+          colorHex: f.colorHex,
+        ),
+      );
+    }
+    final entries = byPath.values.toList()
+      ..sort((a, b) => a.normalizedPath.compareTo(b.normalizedPath));
+    return saveFolderSet(
+      name: name,
+      description: 'Снимок текущих папок архива',
+      entries: entries,
+    );
+  }
+
+  /// Recomputes `learned_count` across the entire archive while preserving
+  /// operator-defined `manual_weight` taxonomy entries.
+  Future<({int documents, int folders, int terms})>
+  rebuildClassifierFromArchive({
+    String? workspaceId,
+    bool Function(String workspaceId)? isWorkspaceAccessible,
+  }) async {
+    final allFolders = await archive.allFolders();
+    final allowedFolderIds = <String>{
+      for (final f in allFolders)
+        if (f.isDeleted == 0 &&
+            (workspaceId == null ||
+                workspaceId.isEmpty ||
+                f.workspaceId == workspaceId) &&
+            (isWorkspaceAccessible == null ||
+                isWorkspaceAccessible(f.workspaceId)))
+          f.id,
+    };
+    if (allowedFolderIds.isEmpty) {
+      return (documents: 0, folders: 0, terms: 0);
+    }
+    // Reset learned_count on target folders, keeping manual_weight untouched.
+    final now = _nowMs();
+    for (final fid in allowedFolderIds) {
+      await (db.update(
+        db.folderClassifierTerms,
+      )..where((t) => t.folderId.equals(fid))).write(
+        FolderClassifierTermsCompanion(
+          learnedCount: const d.Value(0),
+          updatedAt: d.Value(now),
+        ),
+      );
+    }
+    final allViews = await repo.loadAllViews(includeDeleted: false);
+    var docsCount = 0;
+    var termsCount = 0;
+    final touchedFolders = <String>{};
+    for (final v in allViews) {
+      if (v.doc.isDeleted == 1 || v.doc.isLocked == 1) continue;
+      final fid = v.doc.folderId;
+      if (fid == null || !allowedFolderIds.contains(fid)) continue;
+      final ocrParts = <String>[];
+      for (final a in v.attachments) {
+        if (a.isDeleted == 1) continue;
+        final text = await repo.readOcrText(a);
+        if (text != null && text.trim().isNotEmpty) ocrParts.add(text);
+      }
+      final counts = TextTokenizer.documentTermCounts(
+        title: v.doc.title,
+        issuer: v.doc.issuer ?? '',
+        ownerName: v.doc.ownerName ?? '',
+        ocrText: ocrParts.join('\n'),
+      );
+      if (counts.isEmpty) continue;
+      await learnDocumentTerms(fid, counts, sign: 1);
+      docsCount++;
+      termsCount += counts.length;
+      touchedFolders.add(fid);
+    }
+    return (
+      documents: docsCount,
+      folders: touchedFolders.length,
+      terms: termsCount,
+    );
   }
 
   static String? _empty(String? v) {

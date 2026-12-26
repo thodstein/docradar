@@ -8,10 +8,12 @@ import '../../database/app_database.dart';
 import '../../../data/models.dart';
 import '../../../features/archive/data/archive_repository.dart';
 import '../../../features/archive/data/routing_repository.dart';
+import '../../../features/archive/domain/folder_set.dart';
 import '../../../features/archive/domain/routing_decision.dart';
 import '../auto_router/ai_document_router.dart';
 import '../auto_router/local_classifier.dart';
 import '../auto_router/rules_evaluator.dart';
+import '../auto_router/semantic_clustering_engine.dart';
 import '../auto_router/text_tokenizer.dart';
 
 /// Facade for OCR/post-import and batch auto-sorting:
@@ -249,20 +251,249 @@ class AutoRouterEngine {
     return offlineDecision;
   }
 
+  /// Classifies a single document strictly against a user-defined [FolderSet].
+  Future<RoutingDecision?> classifyAgainstFolderSet(
+    String documentId,
+    FolderSet folderSet, {
+    String? ocrText,
+  }) async {
+    if (folderSet.entries.isEmpty) return null;
+    final repo = archive.repo;
+    final view = await repo.loadView(documentId);
+    if (view == null ||
+        view.doc.isDeleted == 1 ||
+        view.doc.isLocked == 1 ||
+        (isWorkspaceAccessible != null &&
+            !isWorkspaceAccessible!(view.doc.workspaceId))) {
+      return null;
+    }
+    final text = ocrText ?? await _ocrTextFor(view);
+    final input = await _inputFor(view, text);
+    final counts = TextTokenizer.documentTermCounts(
+      title: input.title,
+      issuer: input.issuer,
+      ownerName: input.ownerName,
+      ocrText: input.ocrText,
+    );
+    final existingFolders = await archive.allFolders();
+    final tree = await archive.tree();
+    final existingByPath = <String, String>{};
+    for (final f in existingFolders) {
+      if (f.isDeleted != 0 || f.workspaceId != view.doc.workspaceId) continue;
+      final path = tree.pathOf(f.id);
+      if (path != null && path.isNotEmpty) {
+        existingByPath[path.toLowerCase()] = f.id;
+      }
+    }
+
+    final synthTerms = <ClassifierTerm>[];
+    final pathByKey = <String, FolderSetEntry>{};
+    final namesByKey = <String, String>{};
+    for (var i = 0; i < folderSet.entries.length; i++) {
+      final entry = folderSet.entries[i];
+      if (entry.segments.isEmpty) continue;
+      final key = 'set:$i';
+      pathByKey[key] = entry;
+      namesByKey[key] = entry.segments.last;
+      final hints = TextTokenizer.expandFolderHintTerms(
+        entry.normalizedPath,
+        description: entry.description,
+        keywords: entry.keywords,
+      );
+      for (final h in hints.entries) {
+        synthTerms.add(
+          ClassifierTerm(folderId: key, term: h.key, manualWeight: h.value),
+        );
+      }
+    }
+    final ranked = _classifier.rank(
+      docTermCounts: counts,
+      terms: synthTerms,
+      folderIds: pathByKey.keys,
+      folderNamesById: namesByKey,
+      limit: 3,
+    );
+    final bestOffline = ranked.isEmpty ? null : ranked.first;
+
+    // Optional Level 4 AI against the custom folder set (passes descriptions!).
+    final aiRouter = _aiRouter;
+    final aiConfig = _aiConfigProvider?.call();
+    if (aiRouter != null &&
+        aiConfig != null &&
+        aiConfig.isEnabled &&
+        (!aiConfig.onlyFallback ||
+            bestOffline == null ||
+            bestOffline.confidence < highThreshold)) {
+      final options = [
+        for (final e in pathByKey.entries)
+          AiFolderOption(
+            id: e.key,
+            path: e.value.normalizedPath,
+            description: e.value.description,
+          ),
+      ];
+      final aiDecision = await aiRouter.classify(
+        config: aiConfig,
+        documentId: documentId,
+        title: input.title,
+        issuer: input.issuer,
+        docType: input.docType,
+        filename: input.originalFilename,
+        ocrText: input.ocrText,
+        folders: options,
+      );
+      if (aiDecision != null && pathByKey.containsKey(aiDecision.targetFolderId)) {
+        final chosen = pathByKey[aiDecision.targetFolderId]!;
+        final realId = existingByPath[chosen.normalizedPath.toLowerCase()];
+        return RoutingDecision(
+          documentId: documentId,
+          targetFolderId: realId,
+          resolvedPath: chosen.normalizedPath,
+          confidence: aiDecision.confidence,
+          source: aiDecision.source,
+          reason: '${aiDecision.reason} (сет «${folderSet.name}»)',
+          autoActions: {...chosen.actions, ...aiDecision.autoActions},
+          alternatives: [
+            for (final s in ranked)
+              if (pathByKey.containsKey(s.folderId))
+                RoutingAlternative(
+                  folderId:
+                      existingByPath[pathByKey[s.folderId]!
+                          .normalizedPath
+                          .toLowerCase()] ??
+                      s.folderId,
+                  resolvedPath: pathByKey[s.folderId]!.normalizedPath,
+                  confidence: s.confidence,
+                  source: s.source,
+                ),
+          ],
+        );
+      }
+    }
+
+    if (bestOffline == null) return null;
+    final chosen = pathByKey[bestOffline.folderId]!;
+    final realId = existingByPath[chosen.normalizedPath.toLowerCase()];
+    return RoutingDecision(
+      documentId: documentId,
+      targetFolderId: realId,
+      resolvedPath: chosen.normalizedPath,
+      confidence: bestOffline.confidence,
+      source: bestOffline.source,
+      reason: '${bestOffline.reason} (сет «${folderSet.name}»)',
+      autoActions: chosen.actions,
+      alternatives: [
+        for (final s in ranked.skip(1))
+          if (pathByKey.containsKey(s.folderId))
+            RoutingAlternative(
+              folderId:
+                  existingByPath[pathByKey[s.folderId]!
+                      .normalizedPath
+                      .toLowerCase()] ??
+                  s.folderId,
+              resolvedPath: pathByKey[s.folderId]!.normalizedPath,
+              confidence: s.confidence,
+              source: s.source,
+            ),
+      ],
+    );
+  }
+
   Future<List<RoutingDecision>> previewBatchSort(
     List<String> documentIds, {
     bool onlyInbox = false,
+    FolderSet? folderSet,
+    void Function(int done, int total)? onProgress,
+    bool Function()? isCancelled,
   }) async {
-    final out = <RoutingDecision>[];
+    final targets = <String>[];
     for (final id in documentIds) {
       if (onlyInbox) {
         final v = await archive.repo.loadView(id);
         if (v == null || !v.isInbox) continue;
       }
-      final d = await classifyDocument(id);
+      targets.add(id);
+    }
+    final out = <RoutingDecision>[];
+    for (var i = 0; i < targets.length; i++) {
+      if (isCancelled?.call() == true) break;
+      final id = targets[i];
+      final d = folderSet != null
+          ? await classifyAgainstFolderSet(id, folderSet)
+          : await classifyDocument(id);
       if (d != null) out.add(d);
+      onProgress?.call(i + 1, targets.length);
     }
     return out;
+  }
+
+  /// Groups documents semantically without requiring predefined folders.
+  Future<List<SemanticCluster>> previewSemanticGrouping(
+    List<String> documentIds, {
+    bool onlyInbox = false,
+    ClusterGranularity granularity = ClusterGranularity.balanced,
+    bool useAi = true,
+  }) async {
+    final docs = <SemanticClusterDoc>[];
+    final tree = await archive.tree();
+    for (final id in documentIds) {
+      final view = await archive.repo.loadView(id);
+      if (view == null ||
+          view.doc.isDeleted == 1 ||
+          view.doc.isLocked == 1 ||
+          (isWorkspaceAccessible != null &&
+              !isWorkspaceAccessible!(view.doc.workspaceId))) {
+        continue;
+      }
+      if (onlyInbox && !view.isInbox) continue;
+      final ocrText = await _ocrTextFor(view);
+      final currentPath = view.doc.folderId == null
+          ? null
+          : tree.pathOf(view.doc.folderId!);
+      final year = msToDate(view.doc.issueDate)?.year;
+      docs.add(
+        SemanticClusterDoc(
+          documentId: view.id,
+          title: view.doc.title,
+          issuer: view.doc.issuer ?? '',
+          docType: view.doc.docType,
+          category: view.doc.category ?? '',
+          ocrText: ocrText,
+          currentFolderPath: currentPath,
+          year: year,
+        ),
+      );
+    }
+    const engine = SemanticClusteringEngine();
+    return engine.groupDocuments(
+      docs,
+      granularity: granularity,
+      aiRouter: useAi ? _aiRouter : null,
+      aiConfig: useAi ? _aiConfigProvider?.call() : null,
+    );
+  }
+
+  /// Applies approved semantic clusters as a single Undo-capable batch.
+  Future<String?> applySemanticGrouping(List<SemanticCluster> clusters) async {
+    final decisions = <RoutingDecision>[];
+    for (final c in clusters) {
+      final path = c.folderPath.trim();
+      if (path.isEmpty || c.documentIds.isEmpty) continue;
+      for (final docId in c.documentIds) {
+        decisions.add(
+          RoutingDecision(
+            documentId: docId,
+            targetFolderId: null,
+            resolvedPath: path,
+            confidence: c.cohesion > 0 ? c.cohesion : 0.7,
+            source: c.source,
+            reason: c.reason,
+          ),
+        );
+      }
+    }
+    if (decisions.isEmpty) return null;
+    return applyBatchSort(decisions, confirmed: true, learn: true, auto: false);
   }
 
   /// Applies approved decisions as one journaled batch. With `confirmed=false`

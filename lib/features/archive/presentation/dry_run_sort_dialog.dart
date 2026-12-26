@@ -1,19 +1,25 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/scope.dart';
+import '../domain/folder_set.dart';
 import '../domain/routing_decision.dart';
+import 'semantic_grouping_dialog.dart';
 import 'widgets/folder_tree_widget.dart';
 
 Future<String?> showDryRunSortDialog(
   BuildContext context, {
   List<String>? documentIds,
   bool onlyInbox = false,
+  FolderSet? initialFolderSet,
 }) async {
   final batchId = await showDialog<String>(
     context: context,
     barrierDismissible: false,
-    builder: (_) =>
-        DryRunSortDialog(documentIds: documentIds, onlyInbox: onlyInbox),
+    builder: (_) => DryRunSortDialog(
+      documentIds: documentIds,
+      onlyInbox: onlyInbox,
+      initialFolderSet: initialFolderSet,
+    ),
   );
   if (batchId != null && context.mounted) {
     final controller = AppScope.read(context);
@@ -49,9 +55,15 @@ class _DryRow {
 /// Batch sort Dry Run table: document | current folder | proposed folder |
 /// reason/source | confidence %, with per-row checkboxes and manual override.
 class DryRunSortDialog extends StatefulWidget {
-  const DryRunSortDialog({super.key, this.documentIds, this.onlyInbox = false});
+  const DryRunSortDialog({
+    super.key,
+    this.documentIds,
+    this.onlyInbox = false,
+    this.initialFolderSet,
+  });
   final List<String>? documentIds;
   final bool onlyInbox;
+  final FolderSet? initialFolderSet;
 
   @override
   State<DryRunSortDialog> createState() => _DryRunSortDialogState();
@@ -61,10 +73,15 @@ class _DryRunSortDialogState extends State<DryRunSortDialog> {
   List<_DryRow>? _rows;
   String? _error;
   bool _busy = false;
+  bool _cancelRequested = false;
+  int _progressDone = 0;
+  int _progressTotal = 0;
+  FolderSet? _activeSet;
 
   @override
   void initState() {
     super.initState();
+    _activeSet = widget.initialFolderSet;
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
@@ -72,12 +89,24 @@ class _DryRunSortDialogState extends State<DryRunSortDialog> {
     final controller = AppScope.read(context);
     setState(() {
       _busy = true;
+      _cancelRequested = false;
+      _progressDone = 0;
+      _progressTotal = 0;
       _error = null;
     });
     try {
       final decisions = await controller.previewBatchSort(
         documentIds: widget.documentIds,
         onlyInbox: widget.onlyInbox,
+        folderSet: _activeSet,
+        onProgress: (done, total) {
+          if (!mounted) return;
+          setState(() {
+            _progressDone = done;
+            _progressTotal = total;
+          });
+        },
+        isCancelled: () => _cancelRequested || !mounted,
       );
       final rows = <_DryRow>[];
       for (final d in decisions) {
@@ -209,6 +238,8 @@ class _DryRunSortDialogState extends State<DryRunSortDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final controller = AppScope.of(context);
+    final folderSets = controller.folderSets;
     final rows = _rows;
     final selectedCount = rows?.where((r) => r.selected).length ?? 0;
     return AlertDialog(
@@ -223,10 +254,88 @@ class _DryRunSortDialogState extends State<DryRunSortDialog> {
       ),
       content: SizedBox(
         width: 860,
-        height: 480,
-        child: _busy && rows == null
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null && rows == null
+        height: 500,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ChoiceChip(
+                  label: const Text('Папки архива'),
+                  selected: _activeSet == null,
+                  onSelected: _busy
+                      ? null
+                      : (_) {
+                          setState(() => _activeSet = null);
+                          _load();
+                        },
+                ),
+                for (final fs in folderSets)
+                  ChoiceChip(
+                    label: Text('Сет: ${fs.name}'),
+                    selected: _activeSet?.id == fs.id,
+                    onSelected: _busy
+                        ? null
+                        : (_) {
+                            setState(() => _activeSet = fs);
+                            _load();
+                          },
+                  ),
+                ActionChip(
+                  avatar: const Icon(Icons.hub_outlined, size: 15),
+                  label: const Text('По смыслу…'),
+                  onPressed: _busy
+                      ? null
+                      : () {
+                          Navigator.pop(context);
+                          showSemanticGroupingDialog(
+                            context,
+                            documentIds: widget.documentIds,
+                            onlyInbox: widget.onlyInbox,
+                          );
+                        },
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: _busy && (rows == null || _progressTotal > 0)
+                  ? Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 360),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            LinearProgressIndicator(
+                              value: _progressTotal > 0
+                                  ? (_progressDone / _progressTotal).clamp(
+                                      0.0,
+                                      1.0,
+                                    )
+                                  : null,
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              _progressTotal > 0
+                                  ? 'Обработано $_progressDone из $_progressTotal…'
+                                  : 'Классификация документов…',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 8),
+                            TextButton.icon(
+                              onPressed: () =>
+                                  setState(() => _cancelRequested = true),
+                              icon: const Icon(Icons.stop_rounded, size: 16),
+                              label: const Text('Отмена'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : _error != null && rows == null
             ? Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -359,6 +468,9 @@ class _DryRunSortDialogState extends State<DryRunSortDialog> {
                   ],
                 ],
               ),
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton(

@@ -17,6 +17,8 @@ import 'package:uuid/uuid.dart';
 import '../core/app_version.dart';
 import '../core/archive/auto_router/ai_document_router.dart';
 import '../core/archive/auto_router/auto_router_engine.dart';
+import '../core/archive/auto_router/semantic_clustering_engine.dart';
+import '../features/archive/domain/folder_set.dart';
 import '../core/webauth/totp_service.dart';
 import '../ui/widgets/duplicate_resolution_dialog.dart';
 import '../core/archive/bulk_import_service.dart';
@@ -262,6 +264,7 @@ class AppController extends ChangeNotifier {
   List<ArchiveFolder> archiveFolders = const [];
   List<SmartFolder> smartFolders = const [];
   List<RoutingRuleSpec> routingRules = const [];
+  List<FolderSet> folderSets = const [];
   ResolvedEndpoint pcEndpoint = const ResolvedEndpoint(
     transport: EndpointTransport.offline,
   );
@@ -1958,6 +1961,7 @@ class AppController extends ChangeNotifier {
         _archiveRepo?.allFolders() ?? Future.value(const <ArchiveFolder>[]),
         _archiveRepo?.smartFolders() ?? Future.value(const <SmartFolder>[]),
         _routingRepo?.rules() ?? Future.value(const <RoutingRuleSpec>[]),
+        _routingRepo?.folderSets() ?? Future.value(const <FolderSet>[]),
       ]);
       // A lock closed the vault while this refresh was awaiting the DB.
       if (!identical(_repo, repository)) return;
@@ -1988,6 +1992,7 @@ class AppController extends ChangeNotifier {
       routingRules = (results[9] as List<RoutingRuleSpec>)
           .where((r) => isWorkspaceAccessible(r.workspaceId))
           .toList();
+      folderSets = results[10] as List<FolderSet>;
       if (_routingRepo != null) {
         lastRoutingBatchId = await _routingRepo!.latestBatchId();
       }
@@ -5823,6 +5828,9 @@ class AppController extends ChangeNotifier {
   Future<List<RoutingDecision>> previewBatchSort({
     List<String>? documentIds,
     bool onlyInbox = false,
+    FolderSet? folderSet,
+    void Function(int done, int total)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     if (!isUnlocked) return const [];
     final ids =
@@ -5832,7 +5840,102 @@ class AppController extends ChangeNotifier {
             .where((v) => !onlyInbox || v.isInbox)
             .map((v) => v.id)
             .toList();
-    return autoRouter.previewBatchSort(ids, onlyInbox: onlyInbox);
+    return autoRouter.previewBatchSort(
+      ids,
+      onlyInbox: onlyInbox,
+      folderSet: folderSet,
+      onProgress: onProgress,
+      isCancelled: isCancelled,
+    );
+  }
+
+  /// Creates or updates a user-defined folder set and refreshes state.
+  Future<FolderSet> saveFolderSet({
+    String? id,
+    required String name,
+    String description = '',
+    required List<FolderSetEntry> entries,
+  }) async {
+    final saved = await routingRepo.saveFolderSet(
+      id: id,
+      name: name,
+      description: description,
+      entries: entries,
+    );
+    await refresh();
+    return saved;
+  }
+
+  Future<void> deleteFolderSet(String id) async {
+    if (!isUnlocked) return;
+    await routingRepo.deleteFolderSet(id);
+    await refresh();
+  }
+
+  Future<FolderSet> saveCurrentArchiveAsFolderSet({
+    required String name,
+    String? workspaceId,
+  }) async {
+    final saved = await routingRepo.createFolderSetFromArchive(
+      name: name,
+      workspaceId: workspaceId,
+    );
+    await refresh();
+    return saved;
+  }
+
+  /// Recomputes offline classifier weights across all currently filed docs.
+  Future<({int documents, int folders, int terms})>
+  rebuildRoutingClassifier({String? workspaceId}) async {
+    if (!isUnlocked) return (documents: 0, folders: 0, terms: 0);
+    final result = await routingRepo.rebuildClassifierFromArchive(
+      workspaceId: workspaceId,
+      isWorkspaceAccessible: isWorkspaceAccessible,
+    );
+    await refresh();
+    return result;
+  }
+
+  /// Semantic auto-grouping without requiring predefined folders.
+  Future<List<SemanticCluster>> previewSemanticGrouping({
+    List<String>? documentIds,
+    bool onlyInbox = false,
+    ClusterGranularity granularity = ClusterGranularity.balanced,
+    bool useAi = true,
+  }) async {
+    if (!isUnlocked) return const [];
+    final ids =
+        documentIds ??
+        visibleViews
+            .where((v) => v.doc.isDeleted == 0 && !v.isArchived)
+            .where((v) => !onlyInbox || v.isInbox)
+            .map((v) => v.id)
+            .toList();
+    return autoRouter.previewSemanticGrouping(
+      ids,
+      onlyInbox: onlyInbox,
+      granularity: granularity,
+      useAi: useAi,
+    );
+  }
+
+  /// Applies approved semantic clusters as a single Undo-capable batch.
+  Future<String?> applySemanticGrouping(List<SemanticCluster> clusters) async {
+    if (!isUnlocked || clusters.isEmpty) return null;
+    final visible = [
+      for (final c in clusters)
+        c.copyWith(
+          documentIds: [
+            for (final id in c.documentIds)
+              if (viewById(id) != null) id,
+          ],
+        ),
+    ].where((c) => c.documentIds.isNotEmpty).toList();
+    if (visible.isEmpty) return null;
+    final batchId = await autoRouter.applySemanticGrouping(visible);
+    lastRoutingBatchId = batchId;
+    await refresh();
+    return batchId;
   }
 
   /// Applies approved Dry Run decisions and remembers the batch for Undo.

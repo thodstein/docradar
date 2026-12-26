@@ -16,8 +16,10 @@ import '../../../ui/widgets/new_document_dialog.dart';
 import '../domain/smart_folder_query.dart';
 import 'archive_mobile_screen.dart';
 import 'dry_run_sort_dialog.dart';
+import 'folder_sets_dialog.dart';
 import 'on_demand_pdf_viewer.dart';
 import 'routing_rules_screen.dart' show showImportPresetsDialog;
+import 'semantic_grouping_dialog.dart';
 import 'widgets/bulk_import_dialog.dart';
 import 'widgets/folder_tree_widget.dart';
 import 'widgets/pc_connection_badge.dart';
@@ -459,6 +461,19 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                       onPressed: () => showDryRunSortDialog(context),
                       icon: const Icon(Icons.auto_awesome_rounded, size: 17),
                       label: const Text('Автосортировка'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => showFolderSetsDialog(context),
+                      icon: const Icon(
+                        Icons.create_new_folder_outlined,
+                        size: 16,
+                      ),
+                      label: const Text('Сеты'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => showSemanticGroupingDialog(context),
+                      icon: const Icon(Icons.hub_outlined, size: 16),
+                      label: const Text('По смыслу'),
                     ),
                     OutlinedButton.icon(
                       onPressed: () => context.go('/archive/routing'),
