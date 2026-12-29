@@ -10,6 +10,7 @@ import '../../data/models.dart';
 import '../screens/inbox_screen.dart';
 import '../../services/update_service.dart';
 import 'common.dart';
+import 'ai_vault_qa_dialog.dart';
 import 'document_files.dart';
 import 'new_document_dialog.dart';
 
@@ -114,6 +115,20 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
         'Веб-доступ (удалённый вход)',
         Icons.public_rounded,
         () => host.go('/web-access'),
+      ),
+      _PaletteCommand(
+        'Питание ПК, Telegram E2EE-мост и OmniCore',
+        Icons.power_settings_new_rounded,
+        () => host.go('/power'),
+      ),
+      _PaletteCommand(
+        'Чат с ИИ по архиву (RAG)',
+        Icons.psychology_outlined,
+        () => showAiVaultQaDialog(
+          host,
+          heading: 'RAG-чат по архиву',
+          contexts: const [],
+        ),
       ),
       _PaletteCommand(
         'Заполнить готовый комплект (папки и примеры)',

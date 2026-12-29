@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/scope.dart';
 import '../../core/database/app_database.dart';
 import '../../core/power/power_models.dart';
+import '../../core/power/power_scheduler_service.dart';
 import '../../core/telegram/tg_bridge_models.dart';
 import '../../core/utils/dr_date.dart';
 import '../widgets/common.dart';
@@ -22,6 +23,10 @@ class PowerAndBridgeScreen extends StatefulWidget {
 }
 
 class _PowerAndBridgeScreenState extends State<PowerAndBridgeScreen> {
+  final _tgChatCtrl = TextEditingController();
+  final Map<TgTopicType, TextEditingController> _topicCtrls = {
+    for (final t in TgTopicType.values) t: TextEditingController(),
+  };
   List<PowerScheduleRow> _schedules = const [];
   List<PowerEventRow> _events = const [];
   TgQueueStats _tgStats = const TgQueueStats(pending: 0, sent: 0, failed: 0);
@@ -29,30 +34,50 @@ class _PowerAndBridgeScreenState extends State<PowerAndBridgeScreen> {
   OneClickSetupResult? _lastSetup;
   bool _busy = false;
   bool _loaded = false;
+  bool _capsRequested = false;
+
+  @override
+  void dispose() {
+    _tgChatCtrl.dispose();
+    for (final ctrl in _topicCtrls.values) {
+      ctrl.dispose();
+    }
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!_loaded) {
       _loaded = true;
+      final s = AppScope.read(context).settings;
+      _tgChatCtrl.text = s.tgBridgeChatId;
+      for (final t in TgTopicType.values) {
+        final id = s.tgBridgeTopicIds[t.dbValue];
+        if (id != null && id > 0) _topicCtrls[t]!.text = '$id';
+      }
       _reload();
     }
   }
 
-  Future<void> _reload() async {
+  Future<void> _reload({bool refreshCaps = false}) async {
     final c = AppScope.read(context);
     if (!c.isUnlocked) return;
     final scheds = await c.listPowerSchedules();
     final events = await c.listPowerEvents();
     final stats = await c.tgBridgeStats();
-    final caps = await c.diagnosePowerCapabilities();
     if (!mounted) return;
     setState(() {
       _schedules = scheds;
       _events = events;
       _tgStats = stats;
-      _caps = caps;
     });
+    if (refreshCaps || !_capsRequested) {
+      _capsRequested = true;
+      final caps = await c.diagnosePowerCapabilities();
+      if (!mounted) return;
+      setState(() => _caps = caps);
+    }
   }
 
   Future<void> _runSetup() async {
@@ -242,6 +267,16 @@ class _PowerAndBridgeScreenState extends State<PowerAndBridgeScreen> {
                       : 'OmniCore SDK: автономный fallback-режим',
                   subtitle: omni.message,
                   icon: Icons.hub_outlined,
+                  trailing: OutlinedButton.icon(
+                    onPressed: () async {
+                      await c.refreshOmniCoreStatus();
+                      if (mounted) {
+                        showSnack(context, c.omniCoreStatus.message);
+                      }
+                    },
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('Обновить'),
+                  ),
                   child: Wrap(
                     spacing: 8,
                     runSpacing: 6,
@@ -349,6 +384,40 @@ class _PowerAndBridgeScreenState extends State<PowerAndBridgeScreen> {
                             subtitle: Text(step.message),
                           ),
                       ],
+                      if (c.lastPowerDecision?.action ==
+                          PowerTickAction.countdownWarning) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          key: const Key('power-countdown-banner'),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.errorContainer,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                'Переход в гибернацию через ${c.lastPowerDecision!.countdownSeconds ?? 60} сек',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: theme.colorScheme.onErrorContainer,
+                                ),
+                              ),
+                              OutlinedButton(
+                                onPressed: () => c.extendPowerWindow(30),
+                                child: const Text('Продлить +30 мин'),
+                              ),
+                              FilledButton.tonal(
+                                onPressed: () => c.cancelPowerSleep(),
+                                child: const Text('Отменить'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       if (win.active) ...[
                         const SizedBox(height: 10),
                         Container(
@@ -406,13 +475,32 @@ class _PowerAndBridgeScreenState extends State<PowerAndBridgeScreen> {
                               '${PowerCompletionPolicy.fromDb(s.completionPolicy).labelRu} → '
                               '${TargetPowerState.fromDb(s.targetPowerState).labelRu}',
                             ),
-                            trailing: IconButton(
-                              tooltip: 'Удалить расписание',
-                              icon: const Icon(Icons.delete_outline_rounded),
-                              onPressed: () async {
-                                await c.deletePowerSchedule(s.id);
-                                await _reload();
-                              },
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Запустить окно сейчас',
+                                  icon: const Icon(Icons.play_arrow_rounded),
+                                  onPressed: () async {
+                                    await c.startPowerWindowNow(s);
+                                    await _reload();
+                                    if (mounted) {
+                                      showSnack(
+                                        context,
+                                        'Окно активности запущено на ${s.activeDurationMinutes} мин.',
+                                      );
+                                    }
+                                  },
+                                ),
+                                IconButton(
+                                  tooltip: 'Удалить расписание',
+                                  icon: const Icon(Icons.delete_outline_rounded),
+                                  onPressed: () async {
+                                    await c.deletePowerSchedule(s.id);
+                                    await _reload();
+                                  },
+                                ),
+                              ],
                             ),
                           ),
                       if (_events.isNotEmpty) ...[
@@ -451,34 +539,115 @@ class _PowerAndBridgeScreenState extends State<PowerAndBridgeScreen> {
                         ],
                       ),
                       const SizedBox(height: 10),
+                      TextField(
+                        controller: _tgChatCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Chat ID супергруппы Telegram',
+                          hintText: '-1001234567890 (Bot Token задаётся в «Настройки → Telegram»)',
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
                       for (final t in TgTopicType.values)
-                        ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.tag_rounded, size: 17),
-                          title: Text(t.hashtag),
-                          subtitle: Text(t.labelRu),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                flex: 3,
+                                child: ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: const Icon(Icons.tag_rounded, size: 17),
+                                  title: Text(t.hashtag),
+                                  subtitle: Text(t.labelRu),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              SizedBox(
+                                width: 120,
+                                child: TextField(
+                                  controller: _topicCtrls[t],
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Thread ID',
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       const SizedBox(height: 8),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: OutlinedButton.icon(
-                          key: const Key('tg-enqueue-status-btn'),
-                          onPressed: () async {
-                            await c.enqueueSignedControlCommand(
-                              TgRemoteCommand.status,
-                            );
-                            await _reload();
-                            if (mounted) {
-                              showSnack(
-                                context,
-                                'Подписанная команда STATUS добавлена в #dr_control.',
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: () async {
+                              final map = <String, int>{};
+                              for (final entry in _topicCtrls.entries) {
+                                final parsed = int.tryParse(
+                                  entry.value.text.trim(),
+                                );
+                                if (parsed != null && parsed > 0) {
+                                  map[entry.key.dbValue] = parsed;
+                                }
+                              }
+                              await c.updateSettings((s) {
+                                s.tgBridgeChatId = _tgChatCtrl.text.trim();
+                                s.tgBridgeTopicIds = map;
+                              });
+                              if (mounted) {
+                                showSnack(
+                                  context,
+                                  'Настройки Telegram E2EE-моста сохранены.',
+                                );
+                              }
+                            },
+                            icon: const Icon(Icons.save_outlined, size: 16),
+                            label: const Text('Сохранить настройки моста'),
+                          ),
+                          OutlinedButton.icon(
+                            key: const Key('tg-enqueue-status-btn'),
+                            onPressed: () async {
+                              await c.enqueueSignedControlCommand(
+                                TgRemoteCommand.status,
                               );
-                            }
-                          },
-                          icon: const Icon(Icons.verified_user_outlined, size: 16),
-                          label: const Text('Поставить тест-команду STATUS (Ed25519)'),
-                        ),
+                              await _reload();
+                              if (mounted) {
+                                showSnack(
+                                  context,
+                                  'Подписанная команда STATUS добавлена в #dr_control.',
+                                );
+                              }
+                            },
+                            icon: const Icon(
+                              Icons.verified_user_outlined,
+                              size: 16,
+                            ),
+                            label: const Text(
+                              'Поставить тест-команду STATUS (Ed25519)',
+                            ),
+                          ),
+                          FilledButton.icon(
+                            key: const Key('tg-flush-queue-btn'),
+                            onPressed: () async {
+                              final res = await c.flushTgBridgeQueue();
+                              await _reload();
+                              if (mounted) {
+                                showSnack(
+                                  context,
+                                  res.error ??
+                                      'Отправлено: ${res.sent}, отложено: ${res.deferred}, ошибок: ${res.failed}.',
+                                  error: res.error != null || res.failed > 0,
+                                );
+                              }
+                            },
+                            icon: const Icon(Icons.send_rounded, size: 16),
+                            label: const Text('Отправить очередь сейчас'),
+                          ),
+                        ],
                       ),
                     ],
                   ),

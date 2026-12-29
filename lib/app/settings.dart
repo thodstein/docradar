@@ -30,6 +30,8 @@ class AppSettings {
     this.telegramChatId = '',
     this.telegramLastDigestDate = '',
     this.telegramLastUrgentKey = '',
+    this.tgBridgeChatId = '',
+    this.tgBridgeTopicIds = const {},
     this.webAccessEnabled = false,
     this.webAccessPort = 47821,
     this.webAccessPin = '',
@@ -137,6 +139,11 @@ class AppSettings {
   String telegramChatId;
   String telegramLastDigestDate;
   String telegramLastUrgentKey;
+
+  /// Non-secret Telegram E2EE Bridge supergroup & topic thread IDs.
+  /// Bot token lives strictly in OS secure storage (`docradar.telegram.bot_token`).
+  String tgBridgeChatId;
+  Map<String, int> tgBridgeTopicIds;
 
   /// Embedded Web access (W2/W3): local shelf server + tunnel publishing.
   bool webAccessEnabled;
@@ -292,6 +299,8 @@ class AppSettings {
     'telegram_chat_id': telegramChatId,
     'telegram_last_digest_date': telegramLastDigestDate,
     'telegram_last_urgent_key': telegramLastUrgentKey,
+    'tg_bridge_chat_id': tgBridgeChatId,
+    'tg_bridge_topic_ids': tgBridgeTopicIds,
     'web_access_enabled': webAccessEnabled,
     'web_access_port': webAccessPort,
     // Legacy only: new builds keep the PIN in the OS/portable secure store;
@@ -389,6 +398,17 @@ class AppSettings {
           .toString(),
       telegramLastUrgentKey: (json['telegram_last_urgent_key'] ?? '')
           .toString(),
+      tgBridgeChatId: (json['tg_bridge_chat_id'] ?? '').toString(),
+      tgBridgeTopicIds: () {
+        final raw = json['tg_bridge_topic_ids'];
+        if (raw is! Map) return <String, int>{};
+        final out = <String, int>{};
+        raw.forEach((k, v) {
+          final parsed = (v is num) ? v.toInt() : int.tryParse(v.toString());
+          if (parsed != null && parsed > 0) out[k.toString()] = parsed;
+        });
+        return out;
+      }(),
       webAccessEnabled: json['web_access_enabled'] == true,
       webAccessPort: (json['web_access_port'] as num?)?.toInt() ?? 47821,
       webAccessPin: (json['web_access_pin'] ?? '').toString(),

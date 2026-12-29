@@ -7,6 +7,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/app_controller.dart';
 import '../../../app/scope.dart';
+import '../../../core/ai/ai_privacy_gate.dart';
+import '../../../core/archive/asn_service.dart';
 import '../../../core/archive/on_demand/page_preview_service.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/utils/dr_date.dart';
@@ -154,6 +156,7 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
           v.doc.ownerName ?? '',
           v.doc.category ?? '',
           v.doc.inventoryCode ?? '',
+          if (v.doc.asnNumber != null) AsnService.formatAsn(v.doc.asnNumber!),
           v.doc.physicalLocation ?? '',
           ...v.tags.map((t) => t.name),
         ].join(' ').toLowerCase();
@@ -564,6 +567,85 @@ class _ArchiveShellScreenState extends State<ArchiveShellScreen> {
                             ),
                       icon: const Icon(Icons.visibility_outlined, size: 17),
                       label: const Text('Режим показа'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('archive-folder-privacy-btn'),
+                      onPressed: _selectedFolderId == null
+                          ? null
+                          : () async {
+                              final fid = _selectedFolderId!;
+                              var tier = AiPrivacyTier.airgappedLocalOnly;
+                              final termsCtrl = TextEditingController();
+                              final chosen = await showDialog<AiPrivacyTier>(
+                                context: context,
+                                builder: (ctx) => StatefulBuilder(
+                                  builder: (ctx, setLocal) => AlertDialog(
+                                    title: const Text(
+                                      'Приватность папки для ИИ',
+                                    ),
+                                    content: SizedBox(
+                                      width: 440,
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          for (final t in AiPrivacyTier.values)
+                                            RadioListTile<AiPrivacyTier>(
+                                              value: t,
+                                              groupValue: tier,
+                                              title: Text(t.labelRu),
+                                              subtitle: Text(t.dbValue),
+                                              onChanged: (v) {
+                                                if (v != null) {
+                                                  setLocal(() => tier = v);
+                                                }
+                                              },
+                                            ),
+                                          TextField(
+                                            controller: termsCtrl,
+                                            decoration: const InputDecoration(
+                                              labelText:
+                                                  'Доп. стоп-слова через запятую',
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(ctx),
+                                        child: const Text('Отмена'),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () =>
+                                            Navigator.pop(ctx, tier),
+                                        child: const Text('Сохранить'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                              final terms = termsCtrl.text
+                                  .split(',')
+                                  .map((e) => e.trim())
+                                  .where((e) => e.isNotEmpty)
+                                  .toList();
+                              termsCtrl.dispose();
+                              if (chosen == null || !context.mounted) return;
+                              await controller.setPrivacyRule(
+                                scopeType: 'FOLDER',
+                                scopeId: fid,
+                                tier: chosen,
+                                customRedactionTerms: terms,
+                              );
+                              if (context.mounted) {
+                                showSnack(
+                                  context,
+                                  'Политика папки обновлена: ${chosen.labelRu}',
+                                );
+                              }
+                            },
+                      icon: const Icon(Icons.security_rounded, size: 17),
+                      label: const Text('Приватность ИИ'),
                     ),
                     OutlinedButton.icon(
                       onPressed: () => showImportPresetsDialog(context),

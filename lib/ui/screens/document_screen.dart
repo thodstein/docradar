@@ -60,6 +60,8 @@ class _DocumentScreenState extends State<DocumentScreen> {
   int _tab = 0;
   Map<String, Map<int, List<NormalizedRect>>> _redactions = {};
   List<AuditEntry> _audit = const [];
+  AiPrivacyTier _privacyTier = AiPrivacyTier.airgappedLocalOnly;
+  AiDocumentInsightRow? _insight;
   String? _loadedRedactionsFor;
   bool _busy = false;
 
@@ -82,7 +84,19 @@ class _DocumentScreenState extends State<DocumentScreen> {
       _loadedRedactionsFor = view.id;
       _redactions = _parseRedactions(view.doc.customFieldsJson);
       _reloadAudit();
+      _reloadAiMeta(view);
     }
+  }
+
+  Future<void> _reloadAiMeta(DocumentView view) async {
+    final c = AppScope.read(context);
+    final tier = await c.resolveDocumentPrivacyTier(view);
+    final ins = await c.loadDocumentInsight(view.id);
+    if (!mounted || _loadedRedactionsFor != view.id) return;
+    setState(() {
+      _privacyTier = tier;
+      _insight = ins;
+    });
   }
 
   Future<void> _showSmartInspectorDialog(AiDocumentInsightRow insight) async {
@@ -208,6 +222,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
       customRedactionTerms: terms,
     );
     if (mounted) {
+      setState(() => _privacyTier = chosen);
       showSnack(context, 'Политика ИИ обновлена: ${chosen.labelRu}');
     }
   }
@@ -1103,6 +1118,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
                                     final insight = await controller
                                         .runSmartInspector(view);
                                     if (!mounted) return;
+                                    setState(() => _insight = insight);
                                     await _showSmartInspectorDialog(insight);
                                   } catch (e) {
                                     if (mounted) {
@@ -1544,6 +1560,161 @@ class _DocumentScreenState extends State<DocumentScreen> {
                           ? () => setState(() => _tab = 1)
                           : null,
                     ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      key: const Key('doc-v2-meta-strip'),
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        ActionChip(
+                          avatar: const Icon(Icons.qr_code_2_rounded, size: 15),
+                          label: Text(
+                            view.doc.asnNumber == null
+                                ? '+ ASN'
+                                : AsnService.formatAsn(view.doc.asnNumber!),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _busy || view.doc.asnNumber != null
+                              ? null
+                              : () async {
+                                  final asn = await controller
+                                      .assignDocumentAsn(view.id);
+                                  if (mounted) {
+                                    showSnack(
+                                      context,
+                                      'Присвоен номер ${AsnService.formatAsn(asn)}.',
+                                    );
+                                  }
+                                },
+                        ),
+                        ActionChip(
+                          avatar: Icon(
+                            switch (_privacyTier) {
+                              AiPrivacyTier.airgappedLocalOnly =>
+                                Icons.lock_outline_rounded,
+                              AiPrivacyTier.piiRedactedCloud =>
+                                Icons.shield_outlined,
+                              AiPrivacyTier.openCloudAllowed =>
+                                Icons.cloud_outlined,
+                            },
+                            size: 15,
+                          ),
+                          label: Text(
+                            switch (_privacyTier) {
+                              AiPrivacyTier.airgappedLocalOnly => 'Локально (Air-Gap)',
+                              AiPrivacyTier.piiRedactedCloud => 'Обезличено ПДн',
+                              AiPrivacyTier.openCloudAllowed => 'Открытое облако',
+                            },
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _showPrivacyTierDialog(view),
+                        ),
+                        ActionChip(
+                          avatar: Icon(
+                            _insight == null
+                                ? Icons.fact_check_outlined
+                                : Icons.verified_rounded,
+                            size: 15,
+                          ),
+                          label: Text(
+                            _insight == null
+                                ? 'Умный инспектор'
+                                : 'Инспектор ✓',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _busy
+                              ? null
+                              : () async {
+                                  final existing = _insight;
+                                  if (existing != null) {
+                                    await _showSmartInspectorDialog(existing);
+                                    return;
+                                  }
+                                  setState(() => _busy = true);
+                                  try {
+                                    final ins = await controller
+                                        .runSmartInspector(view);
+                                    if (!mounted) return;
+                                    setState(() => _insight = ins);
+                                    await _showSmartInspectorDialog(ins);
+                                  } catch (e) {
+                                    if (mounted) {
+                                      showSnack(context, '$e', error: true);
+                                    }
+                                  } finally {
+                                    if (mounted) setState(() => _busy = false);
+                                  }
+                                },
+                        ),
+                      ],
+                    ),
+                    if (_insight != null) ...[
+                      const SizedBox(height: 10),
+                      () {
+                        final ins = _insight!;
+                        int dlCount = 0;
+                        int riskCount = 0;
+                        try {
+                          dlCount =
+                              (jsonDecode(ins.extractedDeadlinesJson) as List)
+                                  .length;
+                        } catch (_) {}
+                        try {
+                          riskCount =
+                              (jsonDecode(ins.extractedRisksJson) as List)
+                                  .length;
+                        } catch (_) {}
+                        return Container(
+                          key: const Key('doc-insight-card'),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: theme.colorScheme.outlineVariant
+                                  .withValues(alpha: 0.5),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.fact_check_outlined,
+                                    size: 16,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      'Умный инспектор · сроков: $dlCount · рисков: $riskCount',
+                                      style: theme.textTheme.labelMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: () =>
+                                        _showSmartInspectorDialog(ins),
+                                    child: const Text('Подробнее'),
+                                  ),
+                                ],
+                              ),
+                              Text(
+                                ins.summaryRu,
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        );
+                      }(),
+                    ],
                     const SizedBox(height: 14),
                     Wrap(
                       spacing: 8,

@@ -23,6 +23,7 @@ import '../core/archive/auto_router/ai_document_router.dart';
 import '../core/omnicore/omnicore_sdk.dart';
 import '../core/power/power_models.dart';
 import '../core/power/power_scheduler_service.dart';
+import '../core/search/fuzzy_bm25_index.dart';
 import '../core/telegram/tg_bridge_models.dart';
 import '../core/telegram/tg_bridge_service.dart';
 import '../core/archive/auto_router/auto_router_engine.dart';
@@ -294,6 +295,8 @@ class AppController extends ChangeNotifier {
   PcStatusMonitor? _pcMonitor;
   final OmniCoreClient omniCore = OmniCoreClient();
   PowerSchedulerService? _powerService;
+  Timer? _powerTickTimer;
+  PowerTickDecision? lastPowerDecision;
   TgBridgeService? _tgBridge;
   AiPrivacyGate? _aiPrivacyGate;
   AiOrchestrator? _aiOrchestrator;
@@ -1367,6 +1370,8 @@ class AppController extends ChangeNotifier {
     _updateTimer = null;
     _updateKickTimer?.cancel();
     _updateKickTimer = null;
+    _powerTickTimer?.cancel();
+    _powerTickTimer = null;
     if (!settings.autoUpdateEnabled) return;
     _updateTimer = Timer.periodic(const Duration(hours: 6), (_) {
       if (isUnlocked && settings.autoUpdateEnabled)
@@ -1819,6 +1824,8 @@ class AppController extends ChangeNotifier {
     _updateTimer = null;
     _updateKickTimer?.cancel();
     _updateKickTimer = null;
+    _powerTickTimer?.cancel();
+    _powerTickTimer = null;
     updateCheck = null;
     availableUpdate = null;
     updateChecking = false;
@@ -1867,6 +1874,9 @@ class AppController extends ChangeNotifier {
     _routingRepo = null;
     _autoRouterEngine = null;
     _blobCacheManager = null;
+    _powerTickTimer?.cancel();
+    _powerTickTimer = null;
+    lastPowerDecision = null;
     _powerService = null;
     _tgBridge = null;
     _aiPrivacyGate = null;
@@ -2523,11 +2533,54 @@ class AppController extends ChangeNotifier {
   Future<List<DocumentView>> runSearch(String query, {int limit = 30}) async {
     final repository = _repo;
     if (repository == null) return const [];
+    final pool = visibleViews.where((v) => v.isInbox == false).toList();
     final filtered = await repository.filterViews(
-      visibleViews.where((v) => v.isInbox == false).toList(),
+      pool,
       DocumentFilter(query: query, includeDone: true, includeArchived: true),
     );
-    return filtered.where((v) => v.doc.isDeleted == 0).take(limit).toList();
+    final exact = filtered.where((v) => v.doc.isDeleted == 0).toList();
+    if (exact.length >= 3 || query.contains(':') || query.trim().length < 3) {
+      return exact.take(limit).toList();
+    }
+    final seen = exact.map((v) => v.id).toSet();
+    final byId = {for (final v in pool) v.id: v};
+    final fuzzy = await searchFuzzyDocuments(query, limit: limit);
+    for (final hit in fuzzy) {
+      if (seen.add(hit.documentId)) {
+        final v = byId[hit.documentId];
+        if (v != null && v.doc.isDeleted == 0) exact.add(v);
+      }
+    }
+    return exact.take(limit).toList();
+  }
+
+  /// Fuzzy BM25 + Russian stemmer + Levenshtein search over visible documents
+  /// (compensates for OCR typos and matches `ASN-xxxx`).
+  Future<List<FuzzySearchHit>> searchFuzzyDocuments(
+    String query, {
+    int limit = 15,
+  }) async {
+    if (!isUnlocked || query.trim().isEmpty) return const [];
+    final docs = <FuzzySearchDocument>[];
+    for (final v in visibleViews.take(120)) {
+      if (v.doc.isDeleted != 0) continue;
+      final parts = <String>[];
+      for (final a in v.attachments.take(4)) {
+        final t = (await repo.readOcrText(a) ?? '').trim();
+        if (t.isNotEmpty) parts.add(t);
+      }
+      docs.add(
+        FuzzySearchDocument(
+          id: v.id,
+          title: v.doc.title,
+          asnNumber: v.doc.asnNumber,
+          metadata:
+              '${v.doc.docNumber ?? ''} ${v.doc.issuer ?? ''} ${v.doc.category ?? ''} ${v.doc.inventoryCode ?? ''}',
+          pages: parts.isEmpty ? const [] : parts.join('\f').split('\f'),
+        ),
+      );
+    }
+    return FuzzyBm25Index.build(docs).search(query.trim(), limit: limit);
   }
 
   // ---------------------------------------------------------------------------
@@ -6730,8 +6783,24 @@ class AppController extends ChangeNotifier {
   Future<List<FtsSnippetHit>> searchSnippets(String query) async {
     if (!isUnlocked || query.trim().isEmpty) return const [];
     final visibleIds = visibleViews.map((v) => v.id).toSet();
-    final hits = await repo.db.ftsSearchSnippets(query.trim());
-    return hits.where((h) => visibleIds.contains(h.documentId)).toList();
+    final hits = (await repo.db.ftsSearchSnippets(query.trim()))
+        .where((h) => visibleIds.contains(h.documentId))
+        .toList();
+    if (hits.length >= 3 || query.trim().length < 3) return hits;
+    final seen = hits.map((h) => h.documentId).toSet();
+    final fuzzy = await searchFuzzyDocuments(query.trim(), limit: 15);
+    for (final fh in fuzzy) {
+      if (seen.add(fh.documentId)) {
+        hits.add(
+          FtsSnippetHit(
+            documentId: fh.documentId,
+            snippet: '≈ ${fh.snippet}',
+            rank: -fh.score,
+          ),
+        );
+      }
+    }
+    return hits;
   }
 
   void toggleBundleTray(String documentId) {
@@ -7210,14 +7279,102 @@ class AppController extends ChangeNotifier {
     return res;
   }
 
+  Future<OmniCoreStatus> refreshOmniCoreStatus() async {
+    final st = await omniCore.probeAndRegister();
+    notifyListeners();
+    return st;
+  }
+
+  Future<void> startPowerWindowNow(PowerScheduleRow schedule) async {
+    final s = _powerService;
+    if (s == null) return;
+    await s.startWindow(schedule);
+    lastPowerDecision = null;
+    _powerTickTimer?.cancel();
+    _powerTickTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => unawaited(_onPowerTick()),
+    );
+    notifyListeners();
+  }
+
+  Future<void> _onPowerTick() async {
+    final s = _powerService;
+    if (s == null || !isUnlocked) {
+      _powerTickTimer?.cancel();
+      _powerTickTimer = null;
+      return;
+    }
+    final decision = await s.evaluateTick(
+      hasBackgroundTasks:
+          busy || importing || syncing || ocrRunningIds.isNotEmpty,
+      hasActiveRemoteSessions: webAccessActive,
+    );
+    lastPowerDecision = decision;
+    if (decision.action == PowerTickAction.enterPowerState ||
+        decision.action == PowerTickAction.batteryEmergencyHibernate) {
+      _powerTickTimer?.cancel();
+      _powerTickTimer = null;
+      await s.bridge.enterPowerState(
+        decision.targetState ?? TargetPowerState.hibernate,
+      );
+    }
+    notifyListeners();
+  }
+
   Future<void> extendPowerWindow(int minutes) async {
     await _powerService?.extendWindow(minutes: minutes);
+    lastPowerDecision = null;
     notifyListeners();
   }
 
   Future<void> cancelPowerSleep() async {
+    _powerTickTimer?.cancel();
+    _powerTickTimer = null;
+    lastPowerDecision = null;
     await _powerService?.cancelPendingSleep();
     notifyListeners();
+  }
+
+  Future<({int sent, int failed, int deferred, String? error})>
+  flushTgBridgeQueue() async {
+    final bridge = _tgBridge;
+    if (bridge == null || !isUnlocked) {
+      return (sent: 0, failed: 0, deferred: 0, error: 'Хранилище заблокировано.');
+    }
+    final token = await telegramToken();
+    final chatId = settings.tgBridgeChatId.trim().isNotEmpty
+        ? settings.tgBridgeChatId.trim()
+        : settings.telegramChatId.trim();
+    if (token.isEmpty || chatId.isEmpty) {
+      return (
+        sent: 0,
+        failed: 0,
+        deferred: 0,
+        error:
+            'Укажите Bot Token (в «Настройки → Telegram») и Chat ID супергруппы.',
+      );
+    }
+    final threadIds = <TgTopicType, int>{};
+    for (final entry in settings.tgBridgeTopicIds.entries) {
+      threadIds[TgTopicType.fromDb(entry.key)] = entry.value;
+    }
+    final transport = TelegramBotTopicTransport(
+      botToken: token,
+      supergroupChatId: chatId,
+      topicThreadIds: threadIds,
+    );
+    final res = await bridge.flushQueue(
+      transport: transport,
+      fileNameSalt: Uint8List.fromList(utf8.encode(vault.vaultId)),
+    );
+    notifyListeners();
+    return (
+      sent: res.sent,
+      failed: res.failed,
+      deferred: res.deferred,
+      error: null,
+    );
   }
 
   Future<TgQueueStats> tgBridgeStats() async =>
@@ -8406,6 +8563,8 @@ class AppController extends ChangeNotifier {
     _updateTimer = null;
     _updateKickTimer?.cancel();
     _updateKickTimer = null;
+    _powerTickTimer?.cancel();
+    _powerTickTimer = null;
     unawaited(_syncDiscovery.dispose());
     _webAccessDesired = false;
     _stopWebSupervisor();

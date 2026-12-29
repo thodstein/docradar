@@ -77,6 +77,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
   ScanFilterMode _filter = ScanFilterMode.bw;
   ScanPdfPreset _pdfPreset = ScanPdfPreset.standard;
   bool _batchCapture = false;
+  bool _autoAssignAsn = false;
   bool _autoCrop = true;
   bool _autoStraighten = true;
   bool _toInbox = true;
@@ -1293,6 +1294,10 @@ class _ScannerScreenState extends State<ScannerScreen> {
                     : 'Скан сохранён в реестр и отправлен на OCR.'),
         );
         final newDocId = first.documentId;
+        if (_autoAssignAsn && newDocId != null && newDocId.isNotEmpty) {
+          await controller.assignDocumentAsn(newDocId);
+        }
+        if (!mounted) return;
         context.go(
           newDocId != null
               ? '/doc/$newDocId?tab=files'
@@ -1426,6 +1431,34 @@ class _ScannerScreenState extends State<ScannerScreen> {
         onPressed: _working ? null : _importFromPdf,
         icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
         label: const Text('Из PDF'),
+      ),
+      OutlinedButton.icon(
+        key: const ValueKey('scanner-qr-sep-btn'),
+        onPressed: _working
+            ? null
+            : () async {
+                final c = AppScope.read(context);
+                final pdfBytes = await c.buildAsnSeparatorPdf(count: 2);
+                final ok = await saveBytesInteractive(
+                  fileName: 'docradar_qr_separators.pdf',
+                  bytes: pdfBytes,
+                  mimeType: 'application/pdf',
+                  dialogTitle: 'Сохранить QR-разделители (PDF)',
+                );
+                if (ok && mounted) {
+                  _say('Листы-разделители QR (PDF) сохранены.');
+                }
+              },
+        icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+        label: const Text('QR-разделители'),
+      ),
+      FilterChip(
+        selected: _autoAssignAsn,
+        onSelected: _working
+            ? null
+            : (v) => setState(() => _autoAssignAsn = v),
+        avatar: const Icon(Icons.tag_rounded, size: 16),
+        label: const Text('Присвоить ASN'),
       ),
       if (_cameraSupported)
         FilterChip(
