@@ -48,6 +48,14 @@ class FtsSnippetHit {
     FolderClassifierTerms,
     RoutingBatches,
     WebSessions,
+    PowerSchedules,
+    PowerEventsLogs,
+    TgBridgeQueues,
+    AiProviders,
+    AiPrivacyRules,
+    AiDocumentInsights,
+    AiRagSessions,
+    AiRagMessages,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -76,7 +84,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -152,24 +160,24 @@ class AppDatabase extends _$AppDatabase {
           "WHERE device_role = 'primary_vault'",
         );
       }
+      Future<bool> hasTable(String name) async {
+        final rows = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
+          variables: [Variable.withString(name)],
+        ).get();
+        return rows.isNotEmpty;
+      }
+
+      Future<bool> hasColumn(String table, String column) async {
+        final rows = await customSelect('PRAGMA table_info($table)').get();
+        return rows.any((r) => r.data['name'] == column);
+      }
+
       if (from < 5) {
         // v5: Enhancements E2/E4/E5 + Web access. Strictly additive: paired
         // signature attachments, WoL MAC, financial calendar fields and the
         // web session journal. Existence checks keep the migration idempotent
         // for partially upgraded/legacy test databases.
-        Future<bool> hasTable(String name) async {
-          final rows = await customSelect(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
-            variables: [Variable.withString(name)],
-          ).get();
-          return rows.isNotEmpty;
-        }
-
-        Future<bool> hasColumn(String table, String column) async {
-          final rows = await customSelect('PRAGMA table_info($table)').get();
-          return rows.any((r) => r.data['name'] == column);
-        }
-
         if (!await hasTable('web_sessions')) {
           await m.createTable(webSessions);
         }
@@ -193,6 +201,38 @@ class AppDatabase extends _$AppDatabase {
           "UPDATE documents SET cost_currency = currency "
           "WHERE cost_currency = 'RUB' AND currency IS NOT NULL AND currency != ''",
         );
+      }
+      if (from < 6) {
+        // v6: TZ v2.0 expansion — Power scheduling, Telegram E2EE bridge queue,
+        // Hybrid AI orchestrator & Privacy Gate, Smart Inspector insights,
+        // persistent RAG sessions, and physical Archive Serial Number (ASN).
+        if (!await hasColumn('documents', 'asn_number')) {
+          await m.addColumn(documents, documents.asnNumber);
+        }
+        if (!await hasTable('power_schedules')) {
+          await m.createTable(powerSchedules);
+        }
+        if (!await hasTable('power_events_log')) {
+          await m.createTable(powerEventsLogs);
+        }
+        if (!await hasTable('tg_bridge_queue')) {
+          await m.createTable(tgBridgeQueues);
+        }
+        if (!await hasTable('ai_providers')) {
+          await m.createTable(aiProviders);
+        }
+        if (!await hasTable('ai_privacy_rules')) {
+          await m.createTable(aiPrivacyRules);
+        }
+        if (!await hasTable('ai_document_insights')) {
+          await m.createTable(aiDocumentInsights);
+        }
+        if (!await hasTable('ai_rag_sessions')) {
+          await m.createTable(aiRagSessions);
+        }
+        if (!await hasTable('ai_rag_messages')) {
+          await m.createTable(aiRagMessages);
+        }
       }
     },
     beforeOpen: (details) async {
@@ -223,6 +263,12 @@ class AppDatabase extends _$AppDatabase {
       'CREATE INDEX IF NOT EXISTS idx_docs_cost_due ON documents(cost_amount, due_date, is_deleted)',
       'CREATE INDEX IF NOT EXISTS idx_att_parent ON attachments(parent_attachment_id)',
       'CREATE INDEX IF NOT EXISTS idx_web_sessions_seen ON web_sessions(last_seen_at)',
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_docs_asn ON documents(asn_number) WHERE asn_number IS NOT NULL',
+      'CREATE INDEX IF NOT EXISTS idx_power_events_ts ON power_events_log(timestamp_utc)',
+      'CREATE INDEX IF NOT EXISTS idx_tg_queue_status ON tg_bridge_queue(status, created_at_utc)',
+      'CREATE INDEX IF NOT EXISTS idx_ai_providers_priority ON ai_providers(is_enabled, priority_order)',
+      'CREATE INDEX IF NOT EXISTS idx_ai_privacy_scope ON ai_privacy_rules(scope_type, scope_id)',
+      'CREATE INDEX IF NOT EXISTS idx_ai_rag_messages_session ON ai_rag_messages(session_id, created_at_utc)',
     ];
     for (final sql in statements) {
       await customStatement(sql);

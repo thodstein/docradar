@@ -177,6 +177,7 @@ class Documents extends Table {
   TextColumn get physicalStatus =>
       text().withDefault(const Constant('unknown'))();
   TextColumn get inventoryCode => text().nullable()();
+  IntColumn get asnNumber => integer().nullable()();
   IntColumn get retentionUntil => integer().nullable()();
   IntColumn get isLocked => integer().withDefault(const Constant(0))();
   IntColumn get isPinnedOffline => integer().withDefault(const Constant(0))();
@@ -472,6 +473,156 @@ class WebSessions extends Table {
   TextColumn get clientIp => text().withDefault(const Constant(''))();
   TextColumn get userAgent => text().withDefault(const Constant(''))();
   IntColumn get isRevoked => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Autonomous PC power scheduling configuration (TZ v2.0 §7.1).
+@DataClassName('PowerScheduleRow')
+class PowerSchedules extends Table {
+  @override
+  String get tableName => 'power_schedules';
+  TextColumn get id => text()();
+  TextColumn get triggerMode => text()();
+  TextColumn get cronOrTimeExpression => text()();
+  IntColumn get activeDurationMinutes =>
+      integer().withDefault(const Constant(60))();
+  TextColumn get completionPolicy =>
+      text().withDefault(const Constant('WAIT_TASKS_WITH_CAP'))();
+  TextColumn get targetPowerState =>
+      text().withDefault(const Constant('hibernate'))();
+  IntColumn get startWebTunnel => integer().withDefault(const Constant(1))();
+  IntColumn get startTgBridge => integer().withDefault(const Constant(1))();
+  IntColumn get isEnabled => integer().withDefault(const Constant(1))();
+  IntColumn get createdAtUtc => integer()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Audit log of autonomous power wake/sleep/guard events (TZ v2.0 §7.1).
+@DataClassName('PowerEventRow')
+class PowerEventsLogs extends Table {
+  @override
+  String get tableName => 'power_events_log';
+  TextColumn get id => text()();
+  TextColumn get scheduleId => text().nullable().references(
+    PowerSchedules,
+    #id,
+    onDelete: KeyAction.setNull,
+  )();
+  TextColumn get eventType => text()();
+  TextColumn get detailsJson => text().nullable()();
+  IntColumn get timestampUtc => integer()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Asynchronous encrypted queue for Telegram E2EE bridge (TZ v2.0 §7.1).
+@DataClassName('TgBridgeQueueRow')
+class TgBridgeQueues extends Table {
+  @override
+  String get tableName => 'tg_bridge_queue';
+  TextColumn get id => text()();
+  TextColumn get topicType => text()();
+  BlobColumn get payloadCipherBlob => blob()();
+  TextColumn get payloadBlake3Hash => text()();
+  IntColumn get retryCount => integer().withDefault(const Constant(0))();
+  TextColumn get status => text().withDefault(const Constant('PENDING'))();
+  IntColumn get createdAtUtc => integer()();
+  IntColumn get updatedAtUtc => integer()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Registry of cloud/local/Telegram AI inference providers (TZ v2.0 §7.1).
+@DataClassName('AiProviderRow')
+class AiProviders extends Table {
+  @override
+  String get tableName => 'ai_providers';
+  TextColumn get id => text()();
+  TextColumn get name => text()();
+  TextColumn get providerType => text()();
+  TextColumn get endpointOrBotUsername => text()();
+  TextColumn get modelId => text()();
+  BlobColumn get encryptedApiKeyBlob => blob().nullable()();
+  IntColumn get supportsVision => integer().withDefault(const Constant(0))();
+  IntColumn get allowRedactedCloud =>
+      integer().withDefault(const Constant(0))();
+  IntColumn get priorityOrder => integer().withDefault(const Constant(100))();
+  IntColumn get isEnabled => integer().withDefault(const Constant(1))();
+  IntColumn get createdAtUtc => integer()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Per-folder / per-document AI Privacy Gate rules (TZ v2.0 §7.1).
+@DataClassName('AiPrivacyRuleRow')
+class AiPrivacyRules extends Table {
+  @override
+  String get tableName => 'ai_privacy_rules';
+  TextColumn get id => text()();
+  TextColumn get scopeType => text()();
+  TextColumn get scopeId => text()();
+  TextColumn get aiPrivacyTier =>
+      text().withDefault(const Constant('AIRGAPPED_LOCAL_ONLY'))();
+  TextColumn get customRedactionTermsJson => text().nullable()();
+  IntColumn get updatedAtUtc => integer()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Structured AI insights extracted by Smart Inspector (TZ v2.0 §7.1).
+@DataClassName('AiDocumentInsightRow')
+class AiDocumentInsights extends Table {
+  @override
+  String get tableName => 'ai_document_insights';
+  TextColumn get documentId =>
+      text().references(Documents, #id, onDelete: KeyAction.cascade)();
+  TextColumn get summaryRu => text()();
+  TextColumn get extractedDeadlinesJson => text()();
+  TextColumn get extractedRisksJson => text()();
+  TextColumn get suggestedFolderId => text().nullable()();
+  TextColumn get providerId =>
+      text().references(AiProviders, #id, onDelete: KeyAction.restrict)();
+  IntColumn get createdAtUtc => integer()();
+
+  @override
+  Set<Column> get primaryKey => {documentId};
+}
+
+/// Persistent local RAG chat sessions (TZ v2.0 §7.1).
+@DataClassName('AiRagSessionRow')
+class AiRagSessions extends Table {
+  @override
+  String get tableName => 'ai_rag_sessions';
+  TextColumn get id => text()();
+  TextColumn get title => text()();
+  IntColumn get createdAtUtc => integer()();
+  IntColumn get updatedAtUtc => integer()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Messages belonging to persistent RAG chat sessions (TZ v2.0 §7.1).
+@DataClassName('AiRagMessageRow')
+class AiRagMessages extends Table {
+  @override
+  String get tableName => 'ai_rag_messages';
+  TextColumn get id => text()();
+  TextColumn get sessionId =>
+      text().references(AiRagSessions, #id, onDelete: KeyAction.cascade)();
+  TextColumn get senderRole => text()();
+  TextColumn get contentText => text()();
+  TextColumn get citedDocPagesJson => text().nullable()();
+  IntColumn get tokensUsed => integer().withDefault(const Constant(0))();
+  IntColumn get createdAtUtc => integer()();
 
   @override
   Set<Column> get primaryKey => {id};

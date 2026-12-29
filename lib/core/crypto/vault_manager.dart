@@ -472,6 +472,13 @@ class VaultManager {
   Uint8List get deltaKey => subkey('deltas');
   Uint8List get backupKey => subkey('backup');
 
+  // TZ v2.0 §3.1 HKDF-SHA256 subkey hierarchy.
+  Uint8List get vaultBlobsKeyV2 => subkey('docradar-vault-blobs-v2');
+  Uint8List get tgPayloadKeyV2 => subkey('docradar-telegram-payload-v2');
+  Uint8List get controlAuthSeedV2 => subkey('docradar-control-auth-v2');
+  Uint8List get devicePairingSeedV2 => subkey('docradar-device-pairing-v2');
+  Uint8List get aiSecretsKeyV2 => subkey('docradar-ai-secrets-storage-v2');
+
   static void _wipe(Uint8List bytes) {
     for (var i = 0; i < bytes.length; i++) {
       bytes[i] = 0;

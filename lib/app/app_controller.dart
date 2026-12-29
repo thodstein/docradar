@@ -14,8 +14,17 @@ import 'package:path_provider/path_provider.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/ai/ai_document_workflows.dart';
+import '../core/ai/ai_orchestrator.dart';
+import '../core/ai/ai_privacy_gate.dart';
 import '../core/app_version.dart';
+import '../core/archive/asn_service.dart';
 import '../core/archive/auto_router/ai_document_router.dart';
+import '../core/omnicore/omnicore_sdk.dart';
+import '../core/power/power_models.dart';
+import '../core/power/power_scheduler_service.dart';
+import '../core/telegram/tg_bridge_models.dart';
+import '../core/telegram/tg_bridge_service.dart';
 import '../core/archive/auto_router/auto_router_engine.dart';
 import '../core/archive/auto_router/semantic_clustering_engine.dart';
 import '../features/archive/domain/folder_set.dart';
@@ -283,6 +292,15 @@ class AppController extends ChangeNotifier {
   AutoRouterEngine? _autoRouterEngine;
   BlobCacheManager? _blobCacheManager;
   PcStatusMonitor? _pcMonitor;
+  final OmniCoreClient omniCore = OmniCoreClient();
+  PowerSchedulerService? _powerService;
+  TgBridgeService? _tgBridge;
+  AiPrivacyGate? _aiPrivacyGate;
+  AiOrchestrator? _aiOrchestrator;
+  AiDocumentWorkflows? _aiWorkflows;
+  OmniCoreStatus get omniCoreStatus => omniCore.status;
+  PowerWindowState get powerWindow =>
+      _powerService?.window ?? const PowerWindowState(active: false);
   int _onDemandPriorityDepth = 0;
   bool get onDemandTransferActive => _onDemandPriorityDepth > 0;
   bool _disposed = false;
@@ -1112,6 +1130,22 @@ class AppController extends ChangeNotifier {
       mediumThreshold: settings.routingMediumThreshold,
       isWorkspaceAccessible: isWorkspaceAccessible,
     );
+    _powerService = PowerSchedulerService(db: database);
+    _tgBridge = TgBridgeService(db: database);
+    final gate = AiPrivacyGate(db: database);
+    final orch = AiOrchestrator(
+      db: database,
+      aiSecretsKeyProvider: () => vault.aiSecretsKeyV2,
+    );
+    _aiPrivacyGate = gate;
+    _aiOrchestrator = orch;
+    _aiWorkflows = AiDocumentWorkflows(
+      db: database,
+      orchestrator: orch,
+      privacyGate: gate,
+      calendar: calendar,
+    );
+    unawaited(omniCore.probeAndRegister());
     _blobCacheManager = BlobCacheManager(
       repo: repository,
       isHotDocument: _isHotDocumentForAutoPin,
@@ -1833,6 +1867,11 @@ class AppController extends ChangeNotifier {
     _routingRepo = null;
     _autoRouterEngine = null;
     _blobCacheManager = null;
+    _powerService = null;
+    _tgBridge = null;
+    _aiPrivacyGate = null;
+    _aiOrchestrator = null;
+    _aiWorkflows = null;
     bundleTrayIds.clear();
     pcEndpoint = const ResolvedEndpoint(transport: EndpointTransport.offline);
     notificationPlan = null;
@@ -7084,6 +7123,330 @@ class AppController extends ChangeNotifier {
   Future<List<String>> fetchAiRoutingModels({
     AiRoutingConfig? configOverride,
   }) => aiRouter.listModels(configOverride ?? currentAiRoutingConfig);
+
+  // ---------------------------------------------------------------------------
+  // TZ v2.0: Power, Telegram E2EE Bridge, Hybrid AI Orchestrator, Privacy Gate,
+  // Smart Inspector, Persistent RAG Chat, Semantic Version Audit & ASN
+  // ---------------------------------------------------------------------------
+
+  Future<List<PowerScheduleRow>> listPowerSchedules() async =>
+      _powerService?.listSchedules() ?? const [];
+
+  Future<PowerScheduleRow?> savePowerSchedule({
+    String? id,
+    required PowerTriggerMode triggerMode,
+    required String cronOrTimeExpression,
+    int activeDurationMinutes = 60,
+    PowerCompletionPolicy completionPolicy =
+        PowerCompletionPolicy.waitTasksWithCap,
+    TargetPowerState targetPowerState = TargetPowerState.hibernate,
+    bool startWebTunnel = true,
+    bool startTgBridge = true,
+    bool isEnabled = true,
+  }) async {
+    final s = _powerService;
+    if (s == null) return null;
+    final row = await s.saveSchedule(
+      id: id,
+      triggerMode: triggerMode,
+      cronOrTimeExpression: cronOrTimeExpression,
+      activeDurationMinutes: activeDurationMinutes,
+      completionPolicy: completionPolicy,
+      targetPowerState: targetPowerState,
+      startWebTunnel: startWebTunnel,
+      startTgBridge: startTgBridge,
+      isEnabled: isEnabled,
+    );
+    notifyListeners();
+    return row;
+  }
+
+  Future<void> deletePowerSchedule(String id) async {
+    await _powerService?.deleteSchedule(id);
+    notifyListeners();
+  }
+
+  Future<List<PowerEventRow>> listPowerEvents({int limit = 40}) async =>
+      _powerService?.recentEvents(limit: limit) ?? const [];
+
+  Future<PowerCapabilitiesReport> diagnosePowerCapabilities() async =>
+      _powerService?.bridge.diagnoseCapabilities() ??
+      const PowerCapabilitiesReport(
+        supported: false,
+        supportsS0ModernStandby: false,
+        supportsS3Sleep: false,
+        supportsS4Hibernate: false,
+        wakeTimersEnabled: false,
+        rawOutput: 'Хранилище заблокировано.',
+      );
+
+  Future<OneClickSetupResult> runOneClickPowerSetup() async {
+    final s = _powerService;
+    if (s == null) {
+      return OneClickSetupResult(
+        ok: false,
+        steps: const [
+          (name: 'Хранилище', ok: false, message: 'Хранилище заблокировано.'),
+        ],
+        capabilities: await diagnosePowerCapabilities(),
+      );
+    }
+    final scheds = await s.listSchedules();
+    final now = DateTime.now().toUtc();
+    DateTime? nextWake;
+    for (final row in scheds) {
+      final candidate = PowerSchedulerService.computeNextWakeUtc(row, now);
+      if (candidate != null &&
+          (nextWake == null || candidate.isBefore(nextWake))) {
+        nextWake = candidate;
+      }
+    }
+    final res = await s.bridge.runOneClickPowerSetup(nextWakeUtc: nextWake);
+    await s.logEvent(
+      eventType: 'ONE_CLICK_SETUP',
+      details: {'ok': res.ok, 'steps': res.steps.length},
+    );
+    notifyListeners();
+    return res;
+  }
+
+  Future<void> extendPowerWindow(int minutes) async {
+    await _powerService?.extendWindow(minutes: minutes);
+    notifyListeners();
+  }
+
+  Future<void> cancelPowerSleep() async {
+    await _powerService?.cancelPendingSleep();
+    notifyListeners();
+  }
+
+  Future<TgQueueStats> tgBridgeStats() async =>
+      _tgBridge?.stats() ??
+      const TgQueueStats(pending: 0, sent: 0, failed: 0);
+
+  Future<void> enqueueSignedControlCommand(TgRemoteCommand command) async {
+    final bridge = _tgBridge;
+    if (bridge == null || !isUnlocked) return;
+    final seq = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final packet = await bridge.createSignedCommand(
+      command: command,
+      seqNo: seq,
+      controlSeed32: vault.controlAuthSeedV2,
+    );
+    final salt = utf8.encode(vault.vaultId);
+    await bridge.enqueueControlCommand(
+      packet: packet,
+      tgPayloadKey32: vault.tgPayloadKeyV2,
+      fileNameSalt: Uint8List.fromList(salt),
+    );
+    notifyListeners();
+  }
+
+  Future<List<AiProviderRow>> listAiProviders() async =>
+      _aiOrchestrator?.listProviders() ?? const [];
+
+  Future<AiProviderRow?> saveAiProvider({
+    String? id,
+    required String name,
+    required String providerType,
+    required String endpointOrBotUsername,
+    required String modelId,
+    String? apiKeyPlaintext,
+    bool supportsVision = false,
+    bool allowRedactedCloud = false,
+    int priorityOrder = 100,
+    bool isEnabled = true,
+  }) async {
+    final orch = _aiOrchestrator;
+    if (orch == null) return null;
+    final row = await orch.saveProvider(
+      id: id,
+      name: name,
+      providerType: providerType,
+      endpointOrBotUsername: endpointOrBotUsername,
+      modelId: modelId,
+      apiKeyPlaintext: apiKeyPlaintext,
+      supportsVision: supportsVision,
+      allowRedactedCloud: allowRedactedCloud,
+      priorityOrder: priorityOrder,
+      isEnabled: isEnabled,
+    );
+    notifyListeners();
+    return row;
+  }
+
+  Future<void> setAiProviderEnabled(String id, bool enabled) async {
+    await _aiOrchestrator?.setProviderEnabled(id, enabled);
+    notifyListeners();
+  }
+
+  Future<void> deleteAiProvider(String id) async {
+    await _aiOrchestrator?.deleteProvider(id);
+    notifyListeners();
+  }
+
+  Future<AiPrivacyTier> resolveDocumentPrivacyTier(DocumentView view) async {
+    final gate = _aiPrivacyGate;
+    if (gate == null) return AiPrivacyTier.airgappedLocalOnly;
+    final ancestors = <String>[];
+    var fid = view.doc.folderId;
+    var guard = 0;
+    final byId = {for (final f in archiveFolders) f.id: f};
+    while (fid != null && guard++ < 64) {
+      ancestors.add(fid);
+      fid = byId[fid]?.parentId;
+    }
+    return gate.resolveTier(
+      documentId: view.id,
+      ancestorFolderIds: ancestors,
+    );
+  }
+
+  Future<void> setPrivacyRule({
+    required String scopeType,
+    required String scopeId,
+    required AiPrivacyTier tier,
+    List<String> customRedactionTerms = const [],
+  }) async {
+    await _aiPrivacyGate?.setRule(
+      scopeType: scopeType,
+      scopeId: scopeId,
+      tier: tier,
+      customRedactionTerms: customRedactionTerms,
+    );
+    notifyListeners();
+  }
+
+  Future<AiDocumentInsightRow?> loadDocumentInsight(String documentId) async =>
+      _aiWorkflows?.loadInsight(documentId);
+
+  Future<AiDocumentInsightRow> runSmartInspector(DocumentView view) async {
+    final wf = _aiWorkflows;
+    if (wf == null) throw StateError('Хранилище заблокировано.');
+    final parts = <String>[];
+    for (final a in view.attachments) {
+      final t = (await repo.readOcrText(a) ?? '').trim();
+      if (t.isNotEmpty) parts.add(t);
+    }
+    final ancestors = <String>[];
+    var fid = view.doc.folderId;
+    var guard = 0;
+    final byId = {for (final f in archiveFolders) f.id: f};
+    while (fid != null && guard++ < 64) {
+      ancestors.add(fid);
+      fid = byId[fid]?.parentId;
+    }
+    final row = await wf.inspectDocument(
+      view: view,
+      ocrText: parts.join('\n\n'),
+      ancestorFolderIds: ancestors,
+    );
+    notifyListeners();
+    return row;
+  }
+
+  Future<String> draftAiMotivatedResponse(DocumentView view) async {
+    final wf = _aiWorkflows;
+    if (wf == null) throw StateError('Хранилище заблокировано.');
+    final parts = <String>[];
+    for (final a in view.attachments) {
+      final t = (await repo.readOcrText(a) ?? '').trim();
+      if (t.isNotEmpty) parts.add(t);
+    }
+    return wf.draftMotivatedResponse(target: view, targetOcr: parts.join('\n\n'));
+  }
+
+  Future<List<VersionRiskItem>> auditDocumentVersionRisks(
+    DocumentView currentView,
+  ) async {
+    final wf = _aiWorkflows;
+    if (wf == null) throw StateError('Хранилище заблокировано.');
+    final parentId = currentView.doc.parentVersionId;
+    if (parentId == null) return const [];
+    final parentView = viewById(parentId);
+    if (parentView == null) return const [];
+    Future<String> ocrOf(DocumentView v) async {
+      final out = <String>[];
+      for (final a in v.attachments) {
+        final t = (await repo.readOcrText(a) ?? '').trim();
+        if (t.isNotEmpty) out.add(t);
+      }
+      return out.join('\n\n');
+    }
+
+    final t1 = await resolveDocumentPrivacyTier(parentView);
+    final t2 = await resolveDocumentPrivacyTier(currentView);
+    return wf.auditVersionRisks(
+      oldTitle: parentView.doc.title,
+      oldOcr: await ocrOf(parentView),
+      newTitle: currentView.doc.title,
+      newOcr: await ocrOf(currentView),
+      tier: AiPrivacyTier.strictest(t1, t2),
+    );
+  }
+
+  Future<List<AiRagSessionRow>> listRagSessions() async =>
+      _aiWorkflows?.listRagSessions() ?? const [];
+
+  Future<List<AiRagMessageRow>> loadRagMessages(String sessionId) async =>
+      _aiWorkflows?.loadRagMessages(sessionId) ?? const [];
+
+  Future<void> deleteRagSession(String sessionId) async {
+    await _aiWorkflows?.deleteRagSession(sessionId);
+    notifyListeners();
+  }
+
+  Future<
+    ({
+      String sessionId,
+      AiRagMessageRow assistantMessage,
+      List<RagCitation> citations,
+    })
+  >
+  sendRagMessage({
+    String? sessionId,
+    required String question,
+    List<DocumentView>? scopeDocs,
+  }) async {
+    final wf = _aiWorkflows;
+    if (wf == null) throw StateError('Хранилище заблокировано.');
+    return wf.askRagChat(
+      sessionId: sessionId,
+      question: question,
+      docs: scopeDocs ?? visibleViews,
+      readOcr: (v) async {
+        final parts = <String>[];
+        for (final a in v.attachments) {
+          final t = (await repo.readOcrText(a) ?? '').trim();
+          if (t.isNotEmpty) parts.add(t);
+        }
+        return parts.join('\n\n');
+      },
+    );
+  }
+
+  Future<int> assignDocumentAsn(String documentId) async {
+    final database = db;
+    if (database == null) throw StateError('Хранилище заблокировано.');
+    final asn = await AsnService.assignNextAsn(database, documentId);
+    await refresh();
+    return asn;
+  }
+
+  Future<Uint8List> buildAsnSeparatorPdf({int count = 1}) async {
+    Uint8List? fontBytes;
+    try {
+      final data = await rootBundle.load('assets/fonts/Roboto-Regular.ttf');
+      fontBytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } catch (_) {}
+    final database = db;
+    final startAsn = database == null ? null : await AsnService.nextAsn(database);
+    return AsnService.buildQrSeparatorPdf(
+      ttfFontBytes: fontBytes,
+      startAsn: startAsn,
+      count: count,
+    );
+  }
 
   Future<({bool ok, String message})> pullAiOllamaModel(
     String model, {

@@ -66,7 +66,7 @@ void main() {
 
       db = AppDatabase(NativeDatabase(file));
       addTearDown(db.close);
-      expect(db.schemaVersion, 5);
+      expect(db.schemaVersion, 6);
       final doc = await (db.select(
         db.documents,
       )..where((t) => t.id.equals('d1'))).getSingle();

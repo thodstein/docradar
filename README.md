@@ -37,6 +37,29 @@
     редактирование карточек через зашифрованный `POST /api/v1/documents` в
     веб-клиенте, а также опциональная Ed25519-подпись манифеста обновлений
     `docradar_update.json`.
+  - **Расширение ТЗ v2.0 (v2.1.0+23)**:
+    - **OmniCore SDK**: декларативный манифест `module_id="docradar"` и
+      Named Pipe клиент с автоматическим переходом в автономный fallback-режим.
+    - **Автономное питание ПК (`/power`)**: схема `power_schedules` /
+      `power_events_log`, `OneClickPowerSetup` (`RTCWAKE`, `powercfg /hibernate on`,
+      Task Scheduler `WakeToRun`), `UserActivityGuard` (60-сек. предупреждение)
+      и `BatteryGuard` (< 20% → экстренная гибернация S4).
+    - **Усиленное E2EE v2 и Telegram E2EE-мост**: 5 субключей HKDF-SHA256
+      (`K_VAULT_BLOBS`, `K_TG_PAYLOAD`, `K_CONTROL_AUTH`, `K_DEVICE_PAIRING`,
+      `K_AI_SECRETS`), XChaCha20-Poly1305 с выравниванием до 64 КиБ,
+      псевдонимизация имён `dr_<hash>.bin`, Ed25519 Anti-Replay команды,
+      чанкинг 19.5 МиБ и очередь `tg_bridge_queue` на 5 топиков супергруппы.
+    - **Гибридный AI-оркестратор и Privacy Gate**: жёсткая политика по
+      умолчанию `AIRGAPPED_LOCAL_ONLY` (блокировка облака с
+      `SecurityBreachException`), обратимый `ReversiblePiiRedactor` (`[ФИО_1]`,
+      `[ОРГ_1]`, `[ИНН_1]` … с `zeroize`), каскад failover
+      (Gemini Free → Groq → Cerebras → OpenRouter → Ollama/llama.cpp),
+      «Умный инспектор» (`ai_document_insights`), персистентный RAG-чат с
+      ссылками на `ASN`/страницу (`FuzzyBm25Index` с расстоянием Левенштейна),
+      генератор мотивированного ответа и семантический аудит рисков версий.
+    - **Физические номера ASN и QR-разделители**: сквозная нумерация
+      `ASN-0001`, печать A4 QR-листов разделителей и автоматическое разбиение
+      пакетных сканов (`paperless-ngx`).
 - **Светофор сроков**: 7 состояний (просрочено, критично, предупреждение,
   в работе, норма, бессрочный, завершён/архив), производственный календарь РФ
   2025–2028, рабочие и календарные дни, повторяющиеся документы.

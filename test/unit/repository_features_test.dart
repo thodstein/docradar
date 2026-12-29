@@ -18,7 +18,7 @@ void main() {
       () async {
         final t = await openTestRepo();
         addTearDown(t.dispose);
-        expect(t.db.schemaVersion, 5);
+        expect(t.db.schemaVersion, 6);
         final rows = await t.db
             .customSelect(
               "SELECT name FROM sqlite_master WHERE type IN ('table','index')",

@@ -3114,6 +3114,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               'Настроить веб-доступ, PIN и сессии',
                             ),
                           ),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            key: const Key('settings-open-power-btn'),
+                            onPressed: () => context.go('/power'),
+                            icon: const Icon(
+                              Icons.power_settings_new_rounded,
+                              size: 18,
+                            ),
+                            label: const Text(
+                              'Питание ПК, Telegram E2EE-мост и OmniCore',
+                            ),
+                          ),
                         ],
                       ),
                     ),

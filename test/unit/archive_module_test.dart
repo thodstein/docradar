@@ -57,7 +57,7 @@ void main() {
       () async {
         final t = await openTestRepo(name: 'archive_schema');
         addTearDown(t.dispose);
-        expect(t.db.schemaVersion, 5);
+        expect(t.db.schemaVersion, 6);
 
         final tables =
             (await t.db

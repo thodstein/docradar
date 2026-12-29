@@ -9,6 +9,7 @@ import '../ui/screens/dossiers_screen.dart';
 import '../ui/screens/duplicates_screen.dart';
 import '../ui/screens/help_screen.dart';
 import '../ui/screens/inbox_screen.dart';
+import '../ui/screens/power_schedule_screen.dart';
 import '../ui/screens/registry_screen.dart';
 import '../ui/screens/releases_screen.dart';
 import '../ui/screens/reports_screen.dart';
@@ -147,6 +148,10 @@ GoRouter createAppRouter(
           GoRoute(
             path: '/web-access',
             builder: (context, state) => const WebAccessSettingsScreen(),
+          ),
+          GoRoute(
+            path: '/power',
+            builder: (context, state) => const PowerAndBridgeScreen(),
           ),
         ],
       ),

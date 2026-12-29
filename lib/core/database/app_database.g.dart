@@ -1897,6 +1897,17 @@ class $DocumentsTable extends Documents
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _asnNumberMeta = const VerificationMeta(
+    'asnNumber',
+  );
+  @override
+  late final GeneratedColumn<int> asnNumber = GeneratedColumn<int>(
+    'asn_number',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _retentionUntilMeta = const VerificationMeta(
     'retentionUntil',
   );
@@ -2084,6 +2095,7 @@ class $DocumentsTable extends Documents
     archivedAt,
     physicalStatus,
     inventoryCode,
+    asnNumber,
     retentionUntil,
     isLocked,
     isPinnedOffline,
@@ -2391,6 +2403,12 @@ class $DocumentsTable extends Documents
         ),
       );
     }
+    if (data.containsKey('asn_number')) {
+      context.handle(
+        _asnNumberMeta,
+        asnNumber.isAcceptableOrUnknown(data['asn_number']!, _asnNumberMeta),
+      );
+    }
     if (data.containsKey('retention_until')) {
       context.handle(
         _retentionUntilMeta,
@@ -2654,6 +2672,10 @@ class $DocumentsTable extends Documents
         DriftSqlType.string,
         data['${effectivePrefix}inventory_code'],
       ),
+      asnNumber: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}asn_number'],
+      ),
       retentionUntil: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}retention_until'],
@@ -2755,6 +2777,7 @@ class Document extends DataClass implements Insertable<Document> {
   final int? archivedAt;
   final String physicalStatus;
   final String? inventoryCode;
+  final int? asnNumber;
   final int? retentionUntil;
   final int isLocked;
   final int isPinnedOffline;
@@ -2805,6 +2828,7 @@ class Document extends DataClass implements Insertable<Document> {
     this.archivedAt,
     required this.physicalStatus,
     this.inventoryCode,
+    this.asnNumber,
     this.retentionUntil,
     required this.isLocked,
     required this.isPinnedOffline,
@@ -2899,6 +2923,9 @@ class Document extends DataClass implements Insertable<Document> {
     map['physical_status'] = Variable<String>(physicalStatus);
     if (!nullToAbsent || inventoryCode != null) {
       map['inventory_code'] = Variable<String>(inventoryCode);
+    }
+    if (!nullToAbsent || asnNumber != null) {
+      map['asn_number'] = Variable<int>(asnNumber);
     }
     if (!nullToAbsent || retentionUntil != null) {
       map['retention_until'] = Variable<int>(retentionUntil);
@@ -3004,6 +3031,9 @@ class Document extends DataClass implements Insertable<Document> {
       inventoryCode: inventoryCode == null && nullToAbsent
           ? const Value.absent()
           : Value(inventoryCode),
+      asnNumber: asnNumber == null && nullToAbsent
+          ? const Value.absent()
+          : Value(asnNumber),
       retentionUntil: retentionUntil == null && nullToAbsent
           ? const Value.absent()
           : Value(retentionUntil),
@@ -3070,6 +3100,7 @@ class Document extends DataClass implements Insertable<Document> {
       archivedAt: serializer.fromJson<int?>(json['archivedAt']),
       physicalStatus: serializer.fromJson<String>(json['physicalStatus']),
       inventoryCode: serializer.fromJson<String?>(json['inventoryCode']),
+      asnNumber: serializer.fromJson<int?>(json['asnNumber']),
       retentionUntil: serializer.fromJson<int?>(json['retentionUntil']),
       isLocked: serializer.fromJson<int>(json['isLocked']),
       isPinnedOffline: serializer.fromJson<int>(json['isPinnedOffline']),
@@ -3127,6 +3158,7 @@ class Document extends DataClass implements Insertable<Document> {
       'archivedAt': serializer.toJson<int?>(archivedAt),
       'physicalStatus': serializer.toJson<String>(physicalStatus),
       'inventoryCode': serializer.toJson<String?>(inventoryCode),
+      'asnNumber': serializer.toJson<int?>(asnNumber),
       'retentionUntil': serializer.toJson<int?>(retentionUntil),
       'isLocked': serializer.toJson<int>(isLocked),
       'isPinnedOffline': serializer.toJson<int>(isPinnedOffline),
@@ -3180,6 +3212,7 @@ class Document extends DataClass implements Insertable<Document> {
     Value<int?> archivedAt = const Value.absent(),
     String? physicalStatus,
     Value<String?> inventoryCode = const Value.absent(),
+    Value<int?> asnNumber = const Value.absent(),
     Value<int?> retentionUntil = const Value.absent(),
     int? isLocked,
     int? isPinnedOffline,
@@ -3252,6 +3285,7 @@ class Document extends DataClass implements Insertable<Document> {
     inventoryCode: inventoryCode.present
         ? inventoryCode.value
         : this.inventoryCode,
+    asnNumber: asnNumber.present ? asnNumber.value : this.asnNumber,
     retentionUntil: retentionUntil.present
         ? retentionUntil.value
         : this.retentionUntil,
@@ -3356,6 +3390,7 @@ class Document extends DataClass implements Insertable<Document> {
       inventoryCode: data.inventoryCode.present
           ? data.inventoryCode.value
           : this.inventoryCode,
+      asnNumber: data.asnNumber.present ? data.asnNumber.value : this.asnNumber,
       retentionUntil: data.retentionUntil.present
           ? data.retentionUntil.value
           : this.retentionUntil,
@@ -3427,6 +3462,7 @@ class Document extends DataClass implements Insertable<Document> {
           ..write('archivedAt: $archivedAt, ')
           ..write('physicalStatus: $physicalStatus, ')
           ..write('inventoryCode: $inventoryCode, ')
+          ..write('asnNumber: $asnNumber, ')
           ..write('retentionUntil: $retentionUntil, ')
           ..write('isLocked: $isLocked, ')
           ..write('isPinnedOffline: $isPinnedOffline, ')
@@ -3482,6 +3518,7 @@ class Document extends DataClass implements Insertable<Document> {
     archivedAt,
     physicalStatus,
     inventoryCode,
+    asnNumber,
     retentionUntil,
     isLocked,
     isPinnedOffline,
@@ -3536,6 +3573,7 @@ class Document extends DataClass implements Insertable<Document> {
           other.archivedAt == this.archivedAt &&
           other.physicalStatus == this.physicalStatus &&
           other.inventoryCode == this.inventoryCode &&
+          other.asnNumber == this.asnNumber &&
           other.retentionUntil == this.retentionUntil &&
           other.isLocked == this.isLocked &&
           other.isPinnedOffline == this.isPinnedOffline &&
@@ -3588,6 +3626,7 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
   final Value<int?> archivedAt;
   final Value<String> physicalStatus;
   final Value<String?> inventoryCode;
+  final Value<int?> asnNumber;
   final Value<int?> retentionUntil;
   final Value<int> isLocked;
   final Value<int> isPinnedOffline;
@@ -3639,6 +3678,7 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     this.archivedAt = const Value.absent(),
     this.physicalStatus = const Value.absent(),
     this.inventoryCode = const Value.absent(),
+    this.asnNumber = const Value.absent(),
     this.retentionUntil = const Value.absent(),
     this.isLocked = const Value.absent(),
     this.isPinnedOffline = const Value.absent(),
@@ -3691,6 +3731,7 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     this.archivedAt = const Value.absent(),
     this.physicalStatus = const Value.absent(),
     this.inventoryCode = const Value.absent(),
+    this.asnNumber = const Value.absent(),
     this.retentionUntil = const Value.absent(),
     this.isLocked = const Value.absent(),
     this.isPinnedOffline = const Value.absent(),
@@ -3750,6 +3791,7 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     Expression<int>? archivedAt,
     Expression<String>? physicalStatus,
     Expression<String>? inventoryCode,
+    Expression<int>? asnNumber,
     Expression<int>? retentionUntil,
     Expression<int>? isLocked,
     Expression<int>? isPinnedOffline,
@@ -3802,6 +3844,7 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
       if (archivedAt != null) 'archived_at': archivedAt,
       if (physicalStatus != null) 'physical_status': physicalStatus,
       if (inventoryCode != null) 'inventory_code': inventoryCode,
+      if (asnNumber != null) 'asn_number': asnNumber,
       if (retentionUntil != null) 'retention_until': retentionUntil,
       if (isLocked != null) 'is_locked': isLocked,
       if (isPinnedOffline != null) 'is_pinned_offline': isPinnedOffline,
@@ -3856,6 +3899,7 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     Value<int?>? archivedAt,
     Value<String>? physicalStatus,
     Value<String?>? inventoryCode,
+    Value<int?>? asnNumber,
     Value<int?>? retentionUntil,
     Value<int>? isLocked,
     Value<int>? isPinnedOffline,
@@ -3908,6 +3952,7 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
       archivedAt: archivedAt ?? this.archivedAt,
       physicalStatus: physicalStatus ?? this.physicalStatus,
       inventoryCode: inventoryCode ?? this.inventoryCode,
+      asnNumber: asnNumber ?? this.asnNumber,
       retentionUntil: retentionUntil ?? this.retentionUntil,
       isLocked: isLocked ?? this.isLocked,
       isPinnedOffline: isPinnedOffline ?? this.isPinnedOffline,
@@ -4036,6 +4081,9 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
     if (inventoryCode.present) {
       map['inventory_code'] = Variable<String>(inventoryCode.value);
     }
+    if (asnNumber.present) {
+      map['asn_number'] = Variable<int>(asnNumber.value);
+    }
     if (retentionUntil.present) {
       map['retention_until'] = Variable<int>(retentionUntil.value);
     }
@@ -4120,6 +4168,7 @@ class DocumentsCompanion extends UpdateCompanion<Document> {
           ..write('archivedAt: $archivedAt, ')
           ..write('physicalStatus: $physicalStatus, ')
           ..write('inventoryCode: $inventoryCode, ')
+          ..write('asnNumber: $asnNumber, ')
           ..write('retentionUntil: $retentionUntil, ')
           ..write('isLocked: $isLocked, ')
           ..write('isPinnedOffline: $isPinnedOffline, ')
@@ -15937,6 +15986,4037 @@ class WebSessionsCompanion extends UpdateCompanion<WebSession> {
   }
 }
 
+class $PowerSchedulesTable extends PowerSchedules
+    with TableInfo<$PowerSchedulesTable, PowerScheduleRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PowerSchedulesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _triggerModeMeta = const VerificationMeta(
+    'triggerMode',
+  );
+  @override
+  late final GeneratedColumn<String> triggerMode = GeneratedColumn<String>(
+    'trigger_mode',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _cronOrTimeExpressionMeta =
+      const VerificationMeta('cronOrTimeExpression');
+  @override
+  late final GeneratedColumn<String> cronOrTimeExpression =
+      GeneratedColumn<String>(
+        'cron_or_time_expression',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      );
+  static const VerificationMeta _activeDurationMinutesMeta =
+      const VerificationMeta('activeDurationMinutes');
+  @override
+  late final GeneratedColumn<int> activeDurationMinutes = GeneratedColumn<int>(
+    'active_duration_minutes',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(60),
+  );
+  static const VerificationMeta _completionPolicyMeta = const VerificationMeta(
+    'completionPolicy',
+  );
+  @override
+  late final GeneratedColumn<String> completionPolicy = GeneratedColumn<String>(
+    'completion_policy',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('WAIT_TASKS_WITH_CAP'),
+  );
+  static const VerificationMeta _targetPowerStateMeta = const VerificationMeta(
+    'targetPowerState',
+  );
+  @override
+  late final GeneratedColumn<String> targetPowerState = GeneratedColumn<String>(
+    'target_power_state',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('hibernate'),
+  );
+  static const VerificationMeta _startWebTunnelMeta = const VerificationMeta(
+    'startWebTunnel',
+  );
+  @override
+  late final GeneratedColumn<int> startWebTunnel = GeneratedColumn<int>(
+    'start_web_tunnel',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _startTgBridgeMeta = const VerificationMeta(
+    'startTgBridge',
+  );
+  @override
+  late final GeneratedColumn<int> startTgBridge = GeneratedColumn<int>(
+    'start_tg_bridge',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _isEnabledMeta = const VerificationMeta(
+    'isEnabled',
+  );
+  @override
+  late final GeneratedColumn<int> isEnabled = GeneratedColumn<int>(
+    'is_enabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _createdAtUtcMeta = const VerificationMeta(
+    'createdAtUtc',
+  );
+  @override
+  late final GeneratedColumn<int> createdAtUtc = GeneratedColumn<int>(
+    'created_at_utc',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    triggerMode,
+    cronOrTimeExpression,
+    activeDurationMinutes,
+    completionPolicy,
+    targetPowerState,
+    startWebTunnel,
+    startTgBridge,
+    isEnabled,
+    createdAtUtc,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'power_schedules';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PowerScheduleRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('trigger_mode')) {
+      context.handle(
+        _triggerModeMeta,
+        triggerMode.isAcceptableOrUnknown(
+          data['trigger_mode']!,
+          _triggerModeMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_triggerModeMeta);
+    }
+    if (data.containsKey('cron_or_time_expression')) {
+      context.handle(
+        _cronOrTimeExpressionMeta,
+        cronOrTimeExpression.isAcceptableOrUnknown(
+          data['cron_or_time_expression']!,
+          _cronOrTimeExpressionMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_cronOrTimeExpressionMeta);
+    }
+    if (data.containsKey('active_duration_minutes')) {
+      context.handle(
+        _activeDurationMinutesMeta,
+        activeDurationMinutes.isAcceptableOrUnknown(
+          data['active_duration_minutes']!,
+          _activeDurationMinutesMeta,
+        ),
+      );
+    }
+    if (data.containsKey('completion_policy')) {
+      context.handle(
+        _completionPolicyMeta,
+        completionPolicy.isAcceptableOrUnknown(
+          data['completion_policy']!,
+          _completionPolicyMeta,
+        ),
+      );
+    }
+    if (data.containsKey('target_power_state')) {
+      context.handle(
+        _targetPowerStateMeta,
+        targetPowerState.isAcceptableOrUnknown(
+          data['target_power_state']!,
+          _targetPowerStateMeta,
+        ),
+      );
+    }
+    if (data.containsKey('start_web_tunnel')) {
+      context.handle(
+        _startWebTunnelMeta,
+        startWebTunnel.isAcceptableOrUnknown(
+          data['start_web_tunnel']!,
+          _startWebTunnelMeta,
+        ),
+      );
+    }
+    if (data.containsKey('start_tg_bridge')) {
+      context.handle(
+        _startTgBridgeMeta,
+        startTgBridge.isAcceptableOrUnknown(
+          data['start_tg_bridge']!,
+          _startTgBridgeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('is_enabled')) {
+      context.handle(
+        _isEnabledMeta,
+        isEnabled.isAcceptableOrUnknown(data['is_enabled']!, _isEnabledMeta),
+      );
+    }
+    if (data.containsKey('created_at_utc')) {
+      context.handle(
+        _createdAtUtcMeta,
+        createdAtUtc.isAcceptableOrUnknown(
+          data['created_at_utc']!,
+          _createdAtUtcMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtUtcMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  PowerScheduleRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PowerScheduleRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      triggerMode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}trigger_mode'],
+      )!,
+      cronOrTimeExpression: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cron_or_time_expression'],
+      )!,
+      activeDurationMinutes: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}active_duration_minutes'],
+      )!,
+      completionPolicy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}completion_policy'],
+      )!,
+      targetPowerState: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_power_state'],
+      )!,
+      startWebTunnel: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}start_web_tunnel'],
+      )!,
+      startTgBridge: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}start_tg_bridge'],
+      )!,
+      isEnabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_enabled'],
+      )!,
+      createdAtUtc: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at_utc'],
+      )!,
+    );
+  }
+
+  @override
+  $PowerSchedulesTable createAlias(String alias) {
+    return $PowerSchedulesTable(attachedDatabase, alias);
+  }
+}
+
+class PowerScheduleRow extends DataClass
+    implements Insertable<PowerScheduleRow> {
+  final String id;
+  final String triggerMode;
+  final String cronOrTimeExpression;
+  final int activeDurationMinutes;
+  final String completionPolicy;
+  final String targetPowerState;
+  final int startWebTunnel;
+  final int startTgBridge;
+  final int isEnabled;
+  final int createdAtUtc;
+  const PowerScheduleRow({
+    required this.id,
+    required this.triggerMode,
+    required this.cronOrTimeExpression,
+    required this.activeDurationMinutes,
+    required this.completionPolicy,
+    required this.targetPowerState,
+    required this.startWebTunnel,
+    required this.startTgBridge,
+    required this.isEnabled,
+    required this.createdAtUtc,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['trigger_mode'] = Variable<String>(triggerMode);
+    map['cron_or_time_expression'] = Variable<String>(cronOrTimeExpression);
+    map['active_duration_minutes'] = Variable<int>(activeDurationMinutes);
+    map['completion_policy'] = Variable<String>(completionPolicy);
+    map['target_power_state'] = Variable<String>(targetPowerState);
+    map['start_web_tunnel'] = Variable<int>(startWebTunnel);
+    map['start_tg_bridge'] = Variable<int>(startTgBridge);
+    map['is_enabled'] = Variable<int>(isEnabled);
+    map['created_at_utc'] = Variable<int>(createdAtUtc);
+    return map;
+  }
+
+  PowerSchedulesCompanion toCompanion(bool nullToAbsent) {
+    return PowerSchedulesCompanion(
+      id: Value(id),
+      triggerMode: Value(triggerMode),
+      cronOrTimeExpression: Value(cronOrTimeExpression),
+      activeDurationMinutes: Value(activeDurationMinutes),
+      completionPolicy: Value(completionPolicy),
+      targetPowerState: Value(targetPowerState),
+      startWebTunnel: Value(startWebTunnel),
+      startTgBridge: Value(startTgBridge),
+      isEnabled: Value(isEnabled),
+      createdAtUtc: Value(createdAtUtc),
+    );
+  }
+
+  factory PowerScheduleRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PowerScheduleRow(
+      id: serializer.fromJson<String>(json['id']),
+      triggerMode: serializer.fromJson<String>(json['triggerMode']),
+      cronOrTimeExpression: serializer.fromJson<String>(
+        json['cronOrTimeExpression'],
+      ),
+      activeDurationMinutes: serializer.fromJson<int>(
+        json['activeDurationMinutes'],
+      ),
+      completionPolicy: serializer.fromJson<String>(json['completionPolicy']),
+      targetPowerState: serializer.fromJson<String>(json['targetPowerState']),
+      startWebTunnel: serializer.fromJson<int>(json['startWebTunnel']),
+      startTgBridge: serializer.fromJson<int>(json['startTgBridge']),
+      isEnabled: serializer.fromJson<int>(json['isEnabled']),
+      createdAtUtc: serializer.fromJson<int>(json['createdAtUtc']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'triggerMode': serializer.toJson<String>(triggerMode),
+      'cronOrTimeExpression': serializer.toJson<String>(cronOrTimeExpression),
+      'activeDurationMinutes': serializer.toJson<int>(activeDurationMinutes),
+      'completionPolicy': serializer.toJson<String>(completionPolicy),
+      'targetPowerState': serializer.toJson<String>(targetPowerState),
+      'startWebTunnel': serializer.toJson<int>(startWebTunnel),
+      'startTgBridge': serializer.toJson<int>(startTgBridge),
+      'isEnabled': serializer.toJson<int>(isEnabled),
+      'createdAtUtc': serializer.toJson<int>(createdAtUtc),
+    };
+  }
+
+  PowerScheduleRow copyWith({
+    String? id,
+    String? triggerMode,
+    String? cronOrTimeExpression,
+    int? activeDurationMinutes,
+    String? completionPolicy,
+    String? targetPowerState,
+    int? startWebTunnel,
+    int? startTgBridge,
+    int? isEnabled,
+    int? createdAtUtc,
+  }) => PowerScheduleRow(
+    id: id ?? this.id,
+    triggerMode: triggerMode ?? this.triggerMode,
+    cronOrTimeExpression: cronOrTimeExpression ?? this.cronOrTimeExpression,
+    activeDurationMinutes: activeDurationMinutes ?? this.activeDurationMinutes,
+    completionPolicy: completionPolicy ?? this.completionPolicy,
+    targetPowerState: targetPowerState ?? this.targetPowerState,
+    startWebTunnel: startWebTunnel ?? this.startWebTunnel,
+    startTgBridge: startTgBridge ?? this.startTgBridge,
+    isEnabled: isEnabled ?? this.isEnabled,
+    createdAtUtc: createdAtUtc ?? this.createdAtUtc,
+  );
+  PowerScheduleRow copyWithCompanion(PowerSchedulesCompanion data) {
+    return PowerScheduleRow(
+      id: data.id.present ? data.id.value : this.id,
+      triggerMode: data.triggerMode.present
+          ? data.triggerMode.value
+          : this.triggerMode,
+      cronOrTimeExpression: data.cronOrTimeExpression.present
+          ? data.cronOrTimeExpression.value
+          : this.cronOrTimeExpression,
+      activeDurationMinutes: data.activeDurationMinutes.present
+          ? data.activeDurationMinutes.value
+          : this.activeDurationMinutes,
+      completionPolicy: data.completionPolicy.present
+          ? data.completionPolicy.value
+          : this.completionPolicy,
+      targetPowerState: data.targetPowerState.present
+          ? data.targetPowerState.value
+          : this.targetPowerState,
+      startWebTunnel: data.startWebTunnel.present
+          ? data.startWebTunnel.value
+          : this.startWebTunnel,
+      startTgBridge: data.startTgBridge.present
+          ? data.startTgBridge.value
+          : this.startTgBridge,
+      isEnabled: data.isEnabled.present ? data.isEnabled.value : this.isEnabled,
+      createdAtUtc: data.createdAtUtc.present
+          ? data.createdAtUtc.value
+          : this.createdAtUtc,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PowerScheduleRow(')
+          ..write('id: $id, ')
+          ..write('triggerMode: $triggerMode, ')
+          ..write('cronOrTimeExpression: $cronOrTimeExpression, ')
+          ..write('activeDurationMinutes: $activeDurationMinutes, ')
+          ..write('completionPolicy: $completionPolicy, ')
+          ..write('targetPowerState: $targetPowerState, ')
+          ..write('startWebTunnel: $startWebTunnel, ')
+          ..write('startTgBridge: $startTgBridge, ')
+          ..write('isEnabled: $isEnabled, ')
+          ..write('createdAtUtc: $createdAtUtc')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    triggerMode,
+    cronOrTimeExpression,
+    activeDurationMinutes,
+    completionPolicy,
+    targetPowerState,
+    startWebTunnel,
+    startTgBridge,
+    isEnabled,
+    createdAtUtc,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PowerScheduleRow &&
+          other.id == this.id &&
+          other.triggerMode == this.triggerMode &&
+          other.cronOrTimeExpression == this.cronOrTimeExpression &&
+          other.activeDurationMinutes == this.activeDurationMinutes &&
+          other.completionPolicy == this.completionPolicy &&
+          other.targetPowerState == this.targetPowerState &&
+          other.startWebTunnel == this.startWebTunnel &&
+          other.startTgBridge == this.startTgBridge &&
+          other.isEnabled == this.isEnabled &&
+          other.createdAtUtc == this.createdAtUtc);
+}
+
+class PowerSchedulesCompanion extends UpdateCompanion<PowerScheduleRow> {
+  final Value<String> id;
+  final Value<String> triggerMode;
+  final Value<String> cronOrTimeExpression;
+  final Value<int> activeDurationMinutes;
+  final Value<String> completionPolicy;
+  final Value<String> targetPowerState;
+  final Value<int> startWebTunnel;
+  final Value<int> startTgBridge;
+  final Value<int> isEnabled;
+  final Value<int> createdAtUtc;
+  final Value<int> rowid;
+  const PowerSchedulesCompanion({
+    this.id = const Value.absent(),
+    this.triggerMode = const Value.absent(),
+    this.cronOrTimeExpression = const Value.absent(),
+    this.activeDurationMinutes = const Value.absent(),
+    this.completionPolicy = const Value.absent(),
+    this.targetPowerState = const Value.absent(),
+    this.startWebTunnel = const Value.absent(),
+    this.startTgBridge = const Value.absent(),
+    this.isEnabled = const Value.absent(),
+    this.createdAtUtc = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PowerSchedulesCompanion.insert({
+    required String id,
+    required String triggerMode,
+    required String cronOrTimeExpression,
+    this.activeDurationMinutes = const Value.absent(),
+    this.completionPolicy = const Value.absent(),
+    this.targetPowerState = const Value.absent(),
+    this.startWebTunnel = const Value.absent(),
+    this.startTgBridge = const Value.absent(),
+    this.isEnabled = const Value.absent(),
+    required int createdAtUtc,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       triggerMode = Value(triggerMode),
+       cronOrTimeExpression = Value(cronOrTimeExpression),
+       createdAtUtc = Value(createdAtUtc);
+  static Insertable<PowerScheduleRow> custom({
+    Expression<String>? id,
+    Expression<String>? triggerMode,
+    Expression<String>? cronOrTimeExpression,
+    Expression<int>? activeDurationMinutes,
+    Expression<String>? completionPolicy,
+    Expression<String>? targetPowerState,
+    Expression<int>? startWebTunnel,
+    Expression<int>? startTgBridge,
+    Expression<int>? isEnabled,
+    Expression<int>? createdAtUtc,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (triggerMode != null) 'trigger_mode': triggerMode,
+      if (cronOrTimeExpression != null)
+        'cron_or_time_expression': cronOrTimeExpression,
+      if (activeDurationMinutes != null)
+        'active_duration_minutes': activeDurationMinutes,
+      if (completionPolicy != null) 'completion_policy': completionPolicy,
+      if (targetPowerState != null) 'target_power_state': targetPowerState,
+      if (startWebTunnel != null) 'start_web_tunnel': startWebTunnel,
+      if (startTgBridge != null) 'start_tg_bridge': startTgBridge,
+      if (isEnabled != null) 'is_enabled': isEnabled,
+      if (createdAtUtc != null) 'created_at_utc': createdAtUtc,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PowerSchedulesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? triggerMode,
+    Value<String>? cronOrTimeExpression,
+    Value<int>? activeDurationMinutes,
+    Value<String>? completionPolicy,
+    Value<String>? targetPowerState,
+    Value<int>? startWebTunnel,
+    Value<int>? startTgBridge,
+    Value<int>? isEnabled,
+    Value<int>? createdAtUtc,
+    Value<int>? rowid,
+  }) {
+    return PowerSchedulesCompanion(
+      id: id ?? this.id,
+      triggerMode: triggerMode ?? this.triggerMode,
+      cronOrTimeExpression: cronOrTimeExpression ?? this.cronOrTimeExpression,
+      activeDurationMinutes:
+          activeDurationMinutes ?? this.activeDurationMinutes,
+      completionPolicy: completionPolicy ?? this.completionPolicy,
+      targetPowerState: targetPowerState ?? this.targetPowerState,
+      startWebTunnel: startWebTunnel ?? this.startWebTunnel,
+      startTgBridge: startTgBridge ?? this.startTgBridge,
+      isEnabled: isEnabled ?? this.isEnabled,
+      createdAtUtc: createdAtUtc ?? this.createdAtUtc,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (triggerMode.present) {
+      map['trigger_mode'] = Variable<String>(triggerMode.value);
+    }
+    if (cronOrTimeExpression.present) {
+      map['cron_or_time_expression'] = Variable<String>(
+        cronOrTimeExpression.value,
+      );
+    }
+    if (activeDurationMinutes.present) {
+      map['active_duration_minutes'] = Variable<int>(
+        activeDurationMinutes.value,
+      );
+    }
+    if (completionPolicy.present) {
+      map['completion_policy'] = Variable<String>(completionPolicy.value);
+    }
+    if (targetPowerState.present) {
+      map['target_power_state'] = Variable<String>(targetPowerState.value);
+    }
+    if (startWebTunnel.present) {
+      map['start_web_tunnel'] = Variable<int>(startWebTunnel.value);
+    }
+    if (startTgBridge.present) {
+      map['start_tg_bridge'] = Variable<int>(startTgBridge.value);
+    }
+    if (isEnabled.present) {
+      map['is_enabled'] = Variable<int>(isEnabled.value);
+    }
+    if (createdAtUtc.present) {
+      map['created_at_utc'] = Variable<int>(createdAtUtc.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PowerSchedulesCompanion(')
+          ..write('id: $id, ')
+          ..write('triggerMode: $triggerMode, ')
+          ..write('cronOrTimeExpression: $cronOrTimeExpression, ')
+          ..write('activeDurationMinutes: $activeDurationMinutes, ')
+          ..write('completionPolicy: $completionPolicy, ')
+          ..write('targetPowerState: $targetPowerState, ')
+          ..write('startWebTunnel: $startWebTunnel, ')
+          ..write('startTgBridge: $startTgBridge, ')
+          ..write('isEnabled: $isEnabled, ')
+          ..write('createdAtUtc: $createdAtUtc, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PowerEventsLogsTable extends PowerEventsLogs
+    with TableInfo<$PowerEventsLogsTable, PowerEventRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PowerEventsLogsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _scheduleIdMeta = const VerificationMeta(
+    'scheduleId',
+  );
+  @override
+  late final GeneratedColumn<String> scheduleId = GeneratedColumn<String>(
+    'schedule_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES power_schedules (id) ON DELETE SET NULL',
+    ),
+  );
+  static const VerificationMeta _eventTypeMeta = const VerificationMeta(
+    'eventType',
+  );
+  @override
+  late final GeneratedColumn<String> eventType = GeneratedColumn<String>(
+    'event_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _detailsJsonMeta = const VerificationMeta(
+    'detailsJson',
+  );
+  @override
+  late final GeneratedColumn<String> detailsJson = GeneratedColumn<String>(
+    'details_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _timestampUtcMeta = const VerificationMeta(
+    'timestampUtc',
+  );
+  @override
+  late final GeneratedColumn<int> timestampUtc = GeneratedColumn<int>(
+    'timestamp_utc',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    scheduleId,
+    eventType,
+    detailsJson,
+    timestampUtc,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'power_events_log';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PowerEventRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('schedule_id')) {
+      context.handle(
+        _scheduleIdMeta,
+        scheduleId.isAcceptableOrUnknown(data['schedule_id']!, _scheduleIdMeta),
+      );
+    }
+    if (data.containsKey('event_type')) {
+      context.handle(
+        _eventTypeMeta,
+        eventType.isAcceptableOrUnknown(data['event_type']!, _eventTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_eventTypeMeta);
+    }
+    if (data.containsKey('details_json')) {
+      context.handle(
+        _detailsJsonMeta,
+        detailsJson.isAcceptableOrUnknown(
+          data['details_json']!,
+          _detailsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('timestamp_utc')) {
+      context.handle(
+        _timestampUtcMeta,
+        timestampUtc.isAcceptableOrUnknown(
+          data['timestamp_utc']!,
+          _timestampUtcMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_timestampUtcMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  PowerEventRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PowerEventRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      scheduleId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}schedule_id'],
+      ),
+      eventType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}event_type'],
+      )!,
+      detailsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}details_json'],
+      ),
+      timestampUtc: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}timestamp_utc'],
+      )!,
+    );
+  }
+
+  @override
+  $PowerEventsLogsTable createAlias(String alias) {
+    return $PowerEventsLogsTable(attachedDatabase, alias);
+  }
+}
+
+class PowerEventRow extends DataClass implements Insertable<PowerEventRow> {
+  final String id;
+  final String? scheduleId;
+  final String eventType;
+  final String? detailsJson;
+  final int timestampUtc;
+  const PowerEventRow({
+    required this.id,
+    this.scheduleId,
+    required this.eventType,
+    this.detailsJson,
+    required this.timestampUtc,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    if (!nullToAbsent || scheduleId != null) {
+      map['schedule_id'] = Variable<String>(scheduleId);
+    }
+    map['event_type'] = Variable<String>(eventType);
+    if (!nullToAbsent || detailsJson != null) {
+      map['details_json'] = Variable<String>(detailsJson);
+    }
+    map['timestamp_utc'] = Variable<int>(timestampUtc);
+    return map;
+  }
+
+  PowerEventsLogsCompanion toCompanion(bool nullToAbsent) {
+    return PowerEventsLogsCompanion(
+      id: Value(id),
+      scheduleId: scheduleId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(scheduleId),
+      eventType: Value(eventType),
+      detailsJson: detailsJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(detailsJson),
+      timestampUtc: Value(timestampUtc),
+    );
+  }
+
+  factory PowerEventRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PowerEventRow(
+      id: serializer.fromJson<String>(json['id']),
+      scheduleId: serializer.fromJson<String?>(json['scheduleId']),
+      eventType: serializer.fromJson<String>(json['eventType']),
+      detailsJson: serializer.fromJson<String?>(json['detailsJson']),
+      timestampUtc: serializer.fromJson<int>(json['timestampUtc']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'scheduleId': serializer.toJson<String?>(scheduleId),
+      'eventType': serializer.toJson<String>(eventType),
+      'detailsJson': serializer.toJson<String?>(detailsJson),
+      'timestampUtc': serializer.toJson<int>(timestampUtc),
+    };
+  }
+
+  PowerEventRow copyWith({
+    String? id,
+    Value<String?> scheduleId = const Value.absent(),
+    String? eventType,
+    Value<String?> detailsJson = const Value.absent(),
+    int? timestampUtc,
+  }) => PowerEventRow(
+    id: id ?? this.id,
+    scheduleId: scheduleId.present ? scheduleId.value : this.scheduleId,
+    eventType: eventType ?? this.eventType,
+    detailsJson: detailsJson.present ? detailsJson.value : this.detailsJson,
+    timestampUtc: timestampUtc ?? this.timestampUtc,
+  );
+  PowerEventRow copyWithCompanion(PowerEventsLogsCompanion data) {
+    return PowerEventRow(
+      id: data.id.present ? data.id.value : this.id,
+      scheduleId: data.scheduleId.present
+          ? data.scheduleId.value
+          : this.scheduleId,
+      eventType: data.eventType.present ? data.eventType.value : this.eventType,
+      detailsJson: data.detailsJson.present
+          ? data.detailsJson.value
+          : this.detailsJson,
+      timestampUtc: data.timestampUtc.present
+          ? data.timestampUtc.value
+          : this.timestampUtc,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PowerEventRow(')
+          ..write('id: $id, ')
+          ..write('scheduleId: $scheduleId, ')
+          ..write('eventType: $eventType, ')
+          ..write('detailsJson: $detailsJson, ')
+          ..write('timestampUtc: $timestampUtc')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, scheduleId, eventType, detailsJson, timestampUtc);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PowerEventRow &&
+          other.id == this.id &&
+          other.scheduleId == this.scheduleId &&
+          other.eventType == this.eventType &&
+          other.detailsJson == this.detailsJson &&
+          other.timestampUtc == this.timestampUtc);
+}
+
+class PowerEventsLogsCompanion extends UpdateCompanion<PowerEventRow> {
+  final Value<String> id;
+  final Value<String?> scheduleId;
+  final Value<String> eventType;
+  final Value<String?> detailsJson;
+  final Value<int> timestampUtc;
+  final Value<int> rowid;
+  const PowerEventsLogsCompanion({
+    this.id = const Value.absent(),
+    this.scheduleId = const Value.absent(),
+    this.eventType = const Value.absent(),
+    this.detailsJson = const Value.absent(),
+    this.timestampUtc = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PowerEventsLogsCompanion.insert({
+    required String id,
+    this.scheduleId = const Value.absent(),
+    required String eventType,
+    this.detailsJson = const Value.absent(),
+    required int timestampUtc,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       eventType = Value(eventType),
+       timestampUtc = Value(timestampUtc);
+  static Insertable<PowerEventRow> custom({
+    Expression<String>? id,
+    Expression<String>? scheduleId,
+    Expression<String>? eventType,
+    Expression<String>? detailsJson,
+    Expression<int>? timestampUtc,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (scheduleId != null) 'schedule_id': scheduleId,
+      if (eventType != null) 'event_type': eventType,
+      if (detailsJson != null) 'details_json': detailsJson,
+      if (timestampUtc != null) 'timestamp_utc': timestampUtc,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PowerEventsLogsCompanion copyWith({
+    Value<String>? id,
+    Value<String?>? scheduleId,
+    Value<String>? eventType,
+    Value<String?>? detailsJson,
+    Value<int>? timestampUtc,
+    Value<int>? rowid,
+  }) {
+    return PowerEventsLogsCompanion(
+      id: id ?? this.id,
+      scheduleId: scheduleId ?? this.scheduleId,
+      eventType: eventType ?? this.eventType,
+      detailsJson: detailsJson ?? this.detailsJson,
+      timestampUtc: timestampUtc ?? this.timestampUtc,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (scheduleId.present) {
+      map['schedule_id'] = Variable<String>(scheduleId.value);
+    }
+    if (eventType.present) {
+      map['event_type'] = Variable<String>(eventType.value);
+    }
+    if (detailsJson.present) {
+      map['details_json'] = Variable<String>(detailsJson.value);
+    }
+    if (timestampUtc.present) {
+      map['timestamp_utc'] = Variable<int>(timestampUtc.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PowerEventsLogsCompanion(')
+          ..write('id: $id, ')
+          ..write('scheduleId: $scheduleId, ')
+          ..write('eventType: $eventType, ')
+          ..write('detailsJson: $detailsJson, ')
+          ..write('timestampUtc: $timestampUtc, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $TgBridgeQueuesTable extends TgBridgeQueues
+    with TableInfo<$TgBridgeQueuesTable, TgBridgeQueueRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $TgBridgeQueuesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _topicTypeMeta = const VerificationMeta(
+    'topicType',
+  );
+  @override
+  late final GeneratedColumn<String> topicType = GeneratedColumn<String>(
+    'topic_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payloadCipherBlobMeta = const VerificationMeta(
+    'payloadCipherBlob',
+  );
+  @override
+  late final GeneratedColumn<Uint8List> payloadCipherBlob =
+      GeneratedColumn<Uint8List>(
+        'payload_cipher_blob',
+        aliasedName,
+        false,
+        type: DriftSqlType.blob,
+        requiredDuringInsert: true,
+      );
+  static const VerificationMeta _payloadBlake3HashMeta = const VerificationMeta(
+    'payloadBlake3Hash',
+  );
+  @override
+  late final GeneratedColumn<String> payloadBlake3Hash =
+      GeneratedColumn<String>(
+        'payload_blake3_hash',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      );
+  static const VerificationMeta _retryCountMeta = const VerificationMeta(
+    'retryCount',
+  );
+  @override
+  late final GeneratedColumn<int> retryCount = GeneratedColumn<int>(
+    'retry_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('PENDING'),
+  );
+  static const VerificationMeta _createdAtUtcMeta = const VerificationMeta(
+    'createdAtUtc',
+  );
+  @override
+  late final GeneratedColumn<int> createdAtUtc = GeneratedColumn<int>(
+    'created_at_utc',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtUtcMeta = const VerificationMeta(
+    'updatedAtUtc',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtUtc = GeneratedColumn<int>(
+    'updated_at_utc',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    topicType,
+    payloadCipherBlob,
+    payloadBlake3Hash,
+    retryCount,
+    status,
+    createdAtUtc,
+    updatedAtUtc,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'tg_bridge_queue';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<TgBridgeQueueRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('topic_type')) {
+      context.handle(
+        _topicTypeMeta,
+        topicType.isAcceptableOrUnknown(data['topic_type']!, _topicTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_topicTypeMeta);
+    }
+    if (data.containsKey('payload_cipher_blob')) {
+      context.handle(
+        _payloadCipherBlobMeta,
+        payloadCipherBlob.isAcceptableOrUnknown(
+          data['payload_cipher_blob']!,
+          _payloadCipherBlobMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadCipherBlobMeta);
+    }
+    if (data.containsKey('payload_blake3_hash')) {
+      context.handle(
+        _payloadBlake3HashMeta,
+        payloadBlake3Hash.isAcceptableOrUnknown(
+          data['payload_blake3_hash']!,
+          _payloadBlake3HashMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadBlake3HashMeta);
+    }
+    if (data.containsKey('retry_count')) {
+      context.handle(
+        _retryCountMeta,
+        retryCount.isAcceptableOrUnknown(data['retry_count']!, _retryCountMeta),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('created_at_utc')) {
+      context.handle(
+        _createdAtUtcMeta,
+        createdAtUtc.isAcceptableOrUnknown(
+          data['created_at_utc']!,
+          _createdAtUtcMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtUtcMeta);
+    }
+    if (data.containsKey('updated_at_utc')) {
+      context.handle(
+        _updatedAtUtcMeta,
+        updatedAtUtc.isAcceptableOrUnknown(
+          data['updated_at_utc']!,
+          _updatedAtUtcMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtUtcMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  TgBridgeQueueRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return TgBridgeQueueRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      topicType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}topic_type'],
+      )!,
+      payloadCipherBlob: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}payload_cipher_blob'],
+      )!,
+      payloadBlake3Hash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload_blake3_hash'],
+      )!,
+      retryCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}retry_count'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      createdAtUtc: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at_utc'],
+      )!,
+      updatedAtUtc: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_utc'],
+      )!,
+    );
+  }
+
+  @override
+  $TgBridgeQueuesTable createAlias(String alias) {
+    return $TgBridgeQueuesTable(attachedDatabase, alias);
+  }
+}
+
+class TgBridgeQueueRow extends DataClass
+    implements Insertable<TgBridgeQueueRow> {
+  final String id;
+  final String topicType;
+  final Uint8List payloadCipherBlob;
+  final String payloadBlake3Hash;
+  final int retryCount;
+  final String status;
+  final int createdAtUtc;
+  final int updatedAtUtc;
+  const TgBridgeQueueRow({
+    required this.id,
+    required this.topicType,
+    required this.payloadCipherBlob,
+    required this.payloadBlake3Hash,
+    required this.retryCount,
+    required this.status,
+    required this.createdAtUtc,
+    required this.updatedAtUtc,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['topic_type'] = Variable<String>(topicType);
+    map['payload_cipher_blob'] = Variable<Uint8List>(payloadCipherBlob);
+    map['payload_blake3_hash'] = Variable<String>(payloadBlake3Hash);
+    map['retry_count'] = Variable<int>(retryCount);
+    map['status'] = Variable<String>(status);
+    map['created_at_utc'] = Variable<int>(createdAtUtc);
+    map['updated_at_utc'] = Variable<int>(updatedAtUtc);
+    return map;
+  }
+
+  TgBridgeQueuesCompanion toCompanion(bool nullToAbsent) {
+    return TgBridgeQueuesCompanion(
+      id: Value(id),
+      topicType: Value(topicType),
+      payloadCipherBlob: Value(payloadCipherBlob),
+      payloadBlake3Hash: Value(payloadBlake3Hash),
+      retryCount: Value(retryCount),
+      status: Value(status),
+      createdAtUtc: Value(createdAtUtc),
+      updatedAtUtc: Value(updatedAtUtc),
+    );
+  }
+
+  factory TgBridgeQueueRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return TgBridgeQueueRow(
+      id: serializer.fromJson<String>(json['id']),
+      topicType: serializer.fromJson<String>(json['topicType']),
+      payloadCipherBlob: serializer.fromJson<Uint8List>(
+        json['payloadCipherBlob'],
+      ),
+      payloadBlake3Hash: serializer.fromJson<String>(json['payloadBlake3Hash']),
+      retryCount: serializer.fromJson<int>(json['retryCount']),
+      status: serializer.fromJson<String>(json['status']),
+      createdAtUtc: serializer.fromJson<int>(json['createdAtUtc']),
+      updatedAtUtc: serializer.fromJson<int>(json['updatedAtUtc']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'topicType': serializer.toJson<String>(topicType),
+      'payloadCipherBlob': serializer.toJson<Uint8List>(payloadCipherBlob),
+      'payloadBlake3Hash': serializer.toJson<String>(payloadBlake3Hash),
+      'retryCount': serializer.toJson<int>(retryCount),
+      'status': serializer.toJson<String>(status),
+      'createdAtUtc': serializer.toJson<int>(createdAtUtc),
+      'updatedAtUtc': serializer.toJson<int>(updatedAtUtc),
+    };
+  }
+
+  TgBridgeQueueRow copyWith({
+    String? id,
+    String? topicType,
+    Uint8List? payloadCipherBlob,
+    String? payloadBlake3Hash,
+    int? retryCount,
+    String? status,
+    int? createdAtUtc,
+    int? updatedAtUtc,
+  }) => TgBridgeQueueRow(
+    id: id ?? this.id,
+    topicType: topicType ?? this.topicType,
+    payloadCipherBlob: payloadCipherBlob ?? this.payloadCipherBlob,
+    payloadBlake3Hash: payloadBlake3Hash ?? this.payloadBlake3Hash,
+    retryCount: retryCount ?? this.retryCount,
+    status: status ?? this.status,
+    createdAtUtc: createdAtUtc ?? this.createdAtUtc,
+    updatedAtUtc: updatedAtUtc ?? this.updatedAtUtc,
+  );
+  TgBridgeQueueRow copyWithCompanion(TgBridgeQueuesCompanion data) {
+    return TgBridgeQueueRow(
+      id: data.id.present ? data.id.value : this.id,
+      topicType: data.topicType.present ? data.topicType.value : this.topicType,
+      payloadCipherBlob: data.payloadCipherBlob.present
+          ? data.payloadCipherBlob.value
+          : this.payloadCipherBlob,
+      payloadBlake3Hash: data.payloadBlake3Hash.present
+          ? data.payloadBlake3Hash.value
+          : this.payloadBlake3Hash,
+      retryCount: data.retryCount.present
+          ? data.retryCount.value
+          : this.retryCount,
+      status: data.status.present ? data.status.value : this.status,
+      createdAtUtc: data.createdAtUtc.present
+          ? data.createdAtUtc.value
+          : this.createdAtUtc,
+      updatedAtUtc: data.updatedAtUtc.present
+          ? data.updatedAtUtc.value
+          : this.updatedAtUtc,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TgBridgeQueueRow(')
+          ..write('id: $id, ')
+          ..write('topicType: $topicType, ')
+          ..write('payloadCipherBlob: $payloadCipherBlob, ')
+          ..write('payloadBlake3Hash: $payloadBlake3Hash, ')
+          ..write('retryCount: $retryCount, ')
+          ..write('status: $status, ')
+          ..write('createdAtUtc: $createdAtUtc, ')
+          ..write('updatedAtUtc: $updatedAtUtc')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    topicType,
+    $driftBlobEquality.hash(payloadCipherBlob),
+    payloadBlake3Hash,
+    retryCount,
+    status,
+    createdAtUtc,
+    updatedAtUtc,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TgBridgeQueueRow &&
+          other.id == this.id &&
+          other.topicType == this.topicType &&
+          $driftBlobEquality.equals(
+            other.payloadCipherBlob,
+            this.payloadCipherBlob,
+          ) &&
+          other.payloadBlake3Hash == this.payloadBlake3Hash &&
+          other.retryCount == this.retryCount &&
+          other.status == this.status &&
+          other.createdAtUtc == this.createdAtUtc &&
+          other.updatedAtUtc == this.updatedAtUtc);
+}
+
+class TgBridgeQueuesCompanion extends UpdateCompanion<TgBridgeQueueRow> {
+  final Value<String> id;
+  final Value<String> topicType;
+  final Value<Uint8List> payloadCipherBlob;
+  final Value<String> payloadBlake3Hash;
+  final Value<int> retryCount;
+  final Value<String> status;
+  final Value<int> createdAtUtc;
+  final Value<int> updatedAtUtc;
+  final Value<int> rowid;
+  const TgBridgeQueuesCompanion({
+    this.id = const Value.absent(),
+    this.topicType = const Value.absent(),
+    this.payloadCipherBlob = const Value.absent(),
+    this.payloadBlake3Hash = const Value.absent(),
+    this.retryCount = const Value.absent(),
+    this.status = const Value.absent(),
+    this.createdAtUtc = const Value.absent(),
+    this.updatedAtUtc = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  TgBridgeQueuesCompanion.insert({
+    required String id,
+    required String topicType,
+    required Uint8List payloadCipherBlob,
+    required String payloadBlake3Hash,
+    this.retryCount = const Value.absent(),
+    this.status = const Value.absent(),
+    required int createdAtUtc,
+    required int updatedAtUtc,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       topicType = Value(topicType),
+       payloadCipherBlob = Value(payloadCipherBlob),
+       payloadBlake3Hash = Value(payloadBlake3Hash),
+       createdAtUtc = Value(createdAtUtc),
+       updatedAtUtc = Value(updatedAtUtc);
+  static Insertable<TgBridgeQueueRow> custom({
+    Expression<String>? id,
+    Expression<String>? topicType,
+    Expression<Uint8List>? payloadCipherBlob,
+    Expression<String>? payloadBlake3Hash,
+    Expression<int>? retryCount,
+    Expression<String>? status,
+    Expression<int>? createdAtUtc,
+    Expression<int>? updatedAtUtc,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (topicType != null) 'topic_type': topicType,
+      if (payloadCipherBlob != null) 'payload_cipher_blob': payloadCipherBlob,
+      if (payloadBlake3Hash != null) 'payload_blake3_hash': payloadBlake3Hash,
+      if (retryCount != null) 'retry_count': retryCount,
+      if (status != null) 'status': status,
+      if (createdAtUtc != null) 'created_at_utc': createdAtUtc,
+      if (updatedAtUtc != null) 'updated_at_utc': updatedAtUtc,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  TgBridgeQueuesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? topicType,
+    Value<Uint8List>? payloadCipherBlob,
+    Value<String>? payloadBlake3Hash,
+    Value<int>? retryCount,
+    Value<String>? status,
+    Value<int>? createdAtUtc,
+    Value<int>? updatedAtUtc,
+    Value<int>? rowid,
+  }) {
+    return TgBridgeQueuesCompanion(
+      id: id ?? this.id,
+      topicType: topicType ?? this.topicType,
+      payloadCipherBlob: payloadCipherBlob ?? this.payloadCipherBlob,
+      payloadBlake3Hash: payloadBlake3Hash ?? this.payloadBlake3Hash,
+      retryCount: retryCount ?? this.retryCount,
+      status: status ?? this.status,
+      createdAtUtc: createdAtUtc ?? this.createdAtUtc,
+      updatedAtUtc: updatedAtUtc ?? this.updatedAtUtc,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (topicType.present) {
+      map['topic_type'] = Variable<String>(topicType.value);
+    }
+    if (payloadCipherBlob.present) {
+      map['payload_cipher_blob'] = Variable<Uint8List>(payloadCipherBlob.value);
+    }
+    if (payloadBlake3Hash.present) {
+      map['payload_blake3_hash'] = Variable<String>(payloadBlake3Hash.value);
+    }
+    if (retryCount.present) {
+      map['retry_count'] = Variable<int>(retryCount.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (createdAtUtc.present) {
+      map['created_at_utc'] = Variable<int>(createdAtUtc.value);
+    }
+    if (updatedAtUtc.present) {
+      map['updated_at_utc'] = Variable<int>(updatedAtUtc.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TgBridgeQueuesCompanion(')
+          ..write('id: $id, ')
+          ..write('topicType: $topicType, ')
+          ..write('payloadCipherBlob: $payloadCipherBlob, ')
+          ..write('payloadBlake3Hash: $payloadBlake3Hash, ')
+          ..write('retryCount: $retryCount, ')
+          ..write('status: $status, ')
+          ..write('createdAtUtc: $createdAtUtc, ')
+          ..write('updatedAtUtc: $updatedAtUtc, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AiProvidersTable extends AiProviders
+    with TableInfo<$AiProvidersTable, AiProviderRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiProvidersTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _providerTypeMeta = const VerificationMeta(
+    'providerType',
+  );
+  @override
+  late final GeneratedColumn<String> providerType = GeneratedColumn<String>(
+    'provider_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _endpointOrBotUsernameMeta =
+      const VerificationMeta('endpointOrBotUsername');
+  @override
+  late final GeneratedColumn<String> endpointOrBotUsername =
+      GeneratedColumn<String>(
+        'endpoint_or_bot_username',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      );
+  static const VerificationMeta _modelIdMeta = const VerificationMeta(
+    'modelId',
+  );
+  @override
+  late final GeneratedColumn<String> modelId = GeneratedColumn<String>(
+    'model_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _encryptedApiKeyBlobMeta =
+      const VerificationMeta('encryptedApiKeyBlob');
+  @override
+  late final GeneratedColumn<Uint8List> encryptedApiKeyBlob =
+      GeneratedColumn<Uint8List>(
+        'encrypted_api_key_blob',
+        aliasedName,
+        true,
+        type: DriftSqlType.blob,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _supportsVisionMeta = const VerificationMeta(
+    'supportsVision',
+  );
+  @override
+  late final GeneratedColumn<int> supportsVision = GeneratedColumn<int>(
+    'supports_vision',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _allowRedactedCloudMeta =
+      const VerificationMeta('allowRedactedCloud');
+  @override
+  late final GeneratedColumn<int> allowRedactedCloud = GeneratedColumn<int>(
+    'allow_redacted_cloud',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _priorityOrderMeta = const VerificationMeta(
+    'priorityOrder',
+  );
+  @override
+  late final GeneratedColumn<int> priorityOrder = GeneratedColumn<int>(
+    'priority_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(100),
+  );
+  static const VerificationMeta _isEnabledMeta = const VerificationMeta(
+    'isEnabled',
+  );
+  @override
+  late final GeneratedColumn<int> isEnabled = GeneratedColumn<int>(
+    'is_enabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _createdAtUtcMeta = const VerificationMeta(
+    'createdAtUtc',
+  );
+  @override
+  late final GeneratedColumn<int> createdAtUtc = GeneratedColumn<int>(
+    'created_at_utc',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    name,
+    providerType,
+    endpointOrBotUsername,
+    modelId,
+    encryptedApiKeyBlob,
+    supportsVision,
+    allowRedactedCloud,
+    priorityOrder,
+    isEnabled,
+    createdAtUtc,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_providers';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AiProviderRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('provider_type')) {
+      context.handle(
+        _providerTypeMeta,
+        providerType.isAcceptableOrUnknown(
+          data['provider_type']!,
+          _providerTypeMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_providerTypeMeta);
+    }
+    if (data.containsKey('endpoint_or_bot_username')) {
+      context.handle(
+        _endpointOrBotUsernameMeta,
+        endpointOrBotUsername.isAcceptableOrUnknown(
+          data['endpoint_or_bot_username']!,
+          _endpointOrBotUsernameMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_endpointOrBotUsernameMeta);
+    }
+    if (data.containsKey('model_id')) {
+      context.handle(
+        _modelIdMeta,
+        modelId.isAcceptableOrUnknown(data['model_id']!, _modelIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_modelIdMeta);
+    }
+    if (data.containsKey('encrypted_api_key_blob')) {
+      context.handle(
+        _encryptedApiKeyBlobMeta,
+        encryptedApiKeyBlob.isAcceptableOrUnknown(
+          data['encrypted_api_key_blob']!,
+          _encryptedApiKeyBlobMeta,
+        ),
+      );
+    }
+    if (data.containsKey('supports_vision')) {
+      context.handle(
+        _supportsVisionMeta,
+        supportsVision.isAcceptableOrUnknown(
+          data['supports_vision']!,
+          _supportsVisionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('allow_redacted_cloud')) {
+      context.handle(
+        _allowRedactedCloudMeta,
+        allowRedactedCloud.isAcceptableOrUnknown(
+          data['allow_redacted_cloud']!,
+          _allowRedactedCloudMeta,
+        ),
+      );
+    }
+    if (data.containsKey('priority_order')) {
+      context.handle(
+        _priorityOrderMeta,
+        priorityOrder.isAcceptableOrUnknown(
+          data['priority_order']!,
+          _priorityOrderMeta,
+        ),
+      );
+    }
+    if (data.containsKey('is_enabled')) {
+      context.handle(
+        _isEnabledMeta,
+        isEnabled.isAcceptableOrUnknown(data['is_enabled']!, _isEnabledMeta),
+      );
+    }
+    if (data.containsKey('created_at_utc')) {
+      context.handle(
+        _createdAtUtcMeta,
+        createdAtUtc.isAcceptableOrUnknown(
+          data['created_at_utc']!,
+          _createdAtUtcMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtUtcMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  AiProviderRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiProviderRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      providerType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}provider_type'],
+      )!,
+      endpointOrBotUsername: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}endpoint_or_bot_username'],
+      )!,
+      modelId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}model_id'],
+      )!,
+      encryptedApiKeyBlob: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}encrypted_api_key_blob'],
+      ),
+      supportsVision: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}supports_vision'],
+      )!,
+      allowRedactedCloud: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}allow_redacted_cloud'],
+      )!,
+      priorityOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}priority_order'],
+      )!,
+      isEnabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}is_enabled'],
+      )!,
+      createdAtUtc: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at_utc'],
+      )!,
+    );
+  }
+
+  @override
+  $AiProvidersTable createAlias(String alias) {
+    return $AiProvidersTable(attachedDatabase, alias);
+  }
+}
+
+class AiProviderRow extends DataClass implements Insertable<AiProviderRow> {
+  final String id;
+  final String name;
+  final String providerType;
+  final String endpointOrBotUsername;
+  final String modelId;
+  final Uint8List? encryptedApiKeyBlob;
+  final int supportsVision;
+  final int allowRedactedCloud;
+  final int priorityOrder;
+  final int isEnabled;
+  final int createdAtUtc;
+  const AiProviderRow({
+    required this.id,
+    required this.name,
+    required this.providerType,
+    required this.endpointOrBotUsername,
+    required this.modelId,
+    this.encryptedApiKeyBlob,
+    required this.supportsVision,
+    required this.allowRedactedCloud,
+    required this.priorityOrder,
+    required this.isEnabled,
+    required this.createdAtUtc,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['name'] = Variable<String>(name);
+    map['provider_type'] = Variable<String>(providerType);
+    map['endpoint_or_bot_username'] = Variable<String>(endpointOrBotUsername);
+    map['model_id'] = Variable<String>(modelId);
+    if (!nullToAbsent || encryptedApiKeyBlob != null) {
+      map['encrypted_api_key_blob'] = Variable<Uint8List>(encryptedApiKeyBlob);
+    }
+    map['supports_vision'] = Variable<int>(supportsVision);
+    map['allow_redacted_cloud'] = Variable<int>(allowRedactedCloud);
+    map['priority_order'] = Variable<int>(priorityOrder);
+    map['is_enabled'] = Variable<int>(isEnabled);
+    map['created_at_utc'] = Variable<int>(createdAtUtc);
+    return map;
+  }
+
+  AiProvidersCompanion toCompanion(bool nullToAbsent) {
+    return AiProvidersCompanion(
+      id: Value(id),
+      name: Value(name),
+      providerType: Value(providerType),
+      endpointOrBotUsername: Value(endpointOrBotUsername),
+      modelId: Value(modelId),
+      encryptedApiKeyBlob: encryptedApiKeyBlob == null && nullToAbsent
+          ? const Value.absent()
+          : Value(encryptedApiKeyBlob),
+      supportsVision: Value(supportsVision),
+      allowRedactedCloud: Value(allowRedactedCloud),
+      priorityOrder: Value(priorityOrder),
+      isEnabled: Value(isEnabled),
+      createdAtUtc: Value(createdAtUtc),
+    );
+  }
+
+  factory AiProviderRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiProviderRow(
+      id: serializer.fromJson<String>(json['id']),
+      name: serializer.fromJson<String>(json['name']),
+      providerType: serializer.fromJson<String>(json['providerType']),
+      endpointOrBotUsername: serializer.fromJson<String>(
+        json['endpointOrBotUsername'],
+      ),
+      modelId: serializer.fromJson<String>(json['modelId']),
+      encryptedApiKeyBlob: serializer.fromJson<Uint8List?>(
+        json['encryptedApiKeyBlob'],
+      ),
+      supportsVision: serializer.fromJson<int>(json['supportsVision']),
+      allowRedactedCloud: serializer.fromJson<int>(json['allowRedactedCloud']),
+      priorityOrder: serializer.fromJson<int>(json['priorityOrder']),
+      isEnabled: serializer.fromJson<int>(json['isEnabled']),
+      createdAtUtc: serializer.fromJson<int>(json['createdAtUtc']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'name': serializer.toJson<String>(name),
+      'providerType': serializer.toJson<String>(providerType),
+      'endpointOrBotUsername': serializer.toJson<String>(endpointOrBotUsername),
+      'modelId': serializer.toJson<String>(modelId),
+      'encryptedApiKeyBlob': serializer.toJson<Uint8List?>(encryptedApiKeyBlob),
+      'supportsVision': serializer.toJson<int>(supportsVision),
+      'allowRedactedCloud': serializer.toJson<int>(allowRedactedCloud),
+      'priorityOrder': serializer.toJson<int>(priorityOrder),
+      'isEnabled': serializer.toJson<int>(isEnabled),
+      'createdAtUtc': serializer.toJson<int>(createdAtUtc),
+    };
+  }
+
+  AiProviderRow copyWith({
+    String? id,
+    String? name,
+    String? providerType,
+    String? endpointOrBotUsername,
+    String? modelId,
+    Value<Uint8List?> encryptedApiKeyBlob = const Value.absent(),
+    int? supportsVision,
+    int? allowRedactedCloud,
+    int? priorityOrder,
+    int? isEnabled,
+    int? createdAtUtc,
+  }) => AiProviderRow(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    providerType: providerType ?? this.providerType,
+    endpointOrBotUsername: endpointOrBotUsername ?? this.endpointOrBotUsername,
+    modelId: modelId ?? this.modelId,
+    encryptedApiKeyBlob: encryptedApiKeyBlob.present
+        ? encryptedApiKeyBlob.value
+        : this.encryptedApiKeyBlob,
+    supportsVision: supportsVision ?? this.supportsVision,
+    allowRedactedCloud: allowRedactedCloud ?? this.allowRedactedCloud,
+    priorityOrder: priorityOrder ?? this.priorityOrder,
+    isEnabled: isEnabled ?? this.isEnabled,
+    createdAtUtc: createdAtUtc ?? this.createdAtUtc,
+  );
+  AiProviderRow copyWithCompanion(AiProvidersCompanion data) {
+    return AiProviderRow(
+      id: data.id.present ? data.id.value : this.id,
+      name: data.name.present ? data.name.value : this.name,
+      providerType: data.providerType.present
+          ? data.providerType.value
+          : this.providerType,
+      endpointOrBotUsername: data.endpointOrBotUsername.present
+          ? data.endpointOrBotUsername.value
+          : this.endpointOrBotUsername,
+      modelId: data.modelId.present ? data.modelId.value : this.modelId,
+      encryptedApiKeyBlob: data.encryptedApiKeyBlob.present
+          ? data.encryptedApiKeyBlob.value
+          : this.encryptedApiKeyBlob,
+      supportsVision: data.supportsVision.present
+          ? data.supportsVision.value
+          : this.supportsVision,
+      allowRedactedCloud: data.allowRedactedCloud.present
+          ? data.allowRedactedCloud.value
+          : this.allowRedactedCloud,
+      priorityOrder: data.priorityOrder.present
+          ? data.priorityOrder.value
+          : this.priorityOrder,
+      isEnabled: data.isEnabled.present ? data.isEnabled.value : this.isEnabled,
+      createdAtUtc: data.createdAtUtc.present
+          ? data.createdAtUtc.value
+          : this.createdAtUtc,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiProviderRow(')
+          ..write('id: $id, ')
+          ..write('name: $name, ')
+          ..write('providerType: $providerType, ')
+          ..write('endpointOrBotUsername: $endpointOrBotUsername, ')
+          ..write('modelId: $modelId, ')
+          ..write('encryptedApiKeyBlob: $encryptedApiKeyBlob, ')
+          ..write('supportsVision: $supportsVision, ')
+          ..write('allowRedactedCloud: $allowRedactedCloud, ')
+          ..write('priorityOrder: $priorityOrder, ')
+          ..write('isEnabled: $isEnabled, ')
+          ..write('createdAtUtc: $createdAtUtc')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    providerType,
+    endpointOrBotUsername,
+    modelId,
+    $driftBlobEquality.hash(encryptedApiKeyBlob),
+    supportsVision,
+    allowRedactedCloud,
+    priorityOrder,
+    isEnabled,
+    createdAtUtc,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiProviderRow &&
+          other.id == this.id &&
+          other.name == this.name &&
+          other.providerType == this.providerType &&
+          other.endpointOrBotUsername == this.endpointOrBotUsername &&
+          other.modelId == this.modelId &&
+          $driftBlobEquality.equals(
+            other.encryptedApiKeyBlob,
+            this.encryptedApiKeyBlob,
+          ) &&
+          other.supportsVision == this.supportsVision &&
+          other.allowRedactedCloud == this.allowRedactedCloud &&
+          other.priorityOrder == this.priorityOrder &&
+          other.isEnabled == this.isEnabled &&
+          other.createdAtUtc == this.createdAtUtc);
+}
+
+class AiProvidersCompanion extends UpdateCompanion<AiProviderRow> {
+  final Value<String> id;
+  final Value<String> name;
+  final Value<String> providerType;
+  final Value<String> endpointOrBotUsername;
+  final Value<String> modelId;
+  final Value<Uint8List?> encryptedApiKeyBlob;
+  final Value<int> supportsVision;
+  final Value<int> allowRedactedCloud;
+  final Value<int> priorityOrder;
+  final Value<int> isEnabled;
+  final Value<int> createdAtUtc;
+  final Value<int> rowid;
+  const AiProvidersCompanion({
+    this.id = const Value.absent(),
+    this.name = const Value.absent(),
+    this.providerType = const Value.absent(),
+    this.endpointOrBotUsername = const Value.absent(),
+    this.modelId = const Value.absent(),
+    this.encryptedApiKeyBlob = const Value.absent(),
+    this.supportsVision = const Value.absent(),
+    this.allowRedactedCloud = const Value.absent(),
+    this.priorityOrder = const Value.absent(),
+    this.isEnabled = const Value.absent(),
+    this.createdAtUtc = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AiProvidersCompanion.insert({
+    required String id,
+    required String name,
+    required String providerType,
+    required String endpointOrBotUsername,
+    required String modelId,
+    this.encryptedApiKeyBlob = const Value.absent(),
+    this.supportsVision = const Value.absent(),
+    this.allowRedactedCloud = const Value.absent(),
+    this.priorityOrder = const Value.absent(),
+    this.isEnabled = const Value.absent(),
+    required int createdAtUtc,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       name = Value(name),
+       providerType = Value(providerType),
+       endpointOrBotUsername = Value(endpointOrBotUsername),
+       modelId = Value(modelId),
+       createdAtUtc = Value(createdAtUtc);
+  static Insertable<AiProviderRow> custom({
+    Expression<String>? id,
+    Expression<String>? name,
+    Expression<String>? providerType,
+    Expression<String>? endpointOrBotUsername,
+    Expression<String>? modelId,
+    Expression<Uint8List>? encryptedApiKeyBlob,
+    Expression<int>? supportsVision,
+    Expression<int>? allowRedactedCloud,
+    Expression<int>? priorityOrder,
+    Expression<int>? isEnabled,
+    Expression<int>? createdAtUtc,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (name != null) 'name': name,
+      if (providerType != null) 'provider_type': providerType,
+      if (endpointOrBotUsername != null)
+        'endpoint_or_bot_username': endpointOrBotUsername,
+      if (modelId != null) 'model_id': modelId,
+      if (encryptedApiKeyBlob != null)
+        'encrypted_api_key_blob': encryptedApiKeyBlob,
+      if (supportsVision != null) 'supports_vision': supportsVision,
+      if (allowRedactedCloud != null)
+        'allow_redacted_cloud': allowRedactedCloud,
+      if (priorityOrder != null) 'priority_order': priorityOrder,
+      if (isEnabled != null) 'is_enabled': isEnabled,
+      if (createdAtUtc != null) 'created_at_utc': createdAtUtc,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AiProvidersCompanion copyWith({
+    Value<String>? id,
+    Value<String>? name,
+    Value<String>? providerType,
+    Value<String>? endpointOrBotUsername,
+    Value<String>? modelId,
+    Value<Uint8List?>? encryptedApiKeyBlob,
+    Value<int>? supportsVision,
+    Value<int>? allowRedactedCloud,
+    Value<int>? priorityOrder,
+    Value<int>? isEnabled,
+    Value<int>? createdAtUtc,
+    Value<int>? rowid,
+  }) {
+    return AiProvidersCompanion(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      providerType: providerType ?? this.providerType,
+      endpointOrBotUsername:
+          endpointOrBotUsername ?? this.endpointOrBotUsername,
+      modelId: modelId ?? this.modelId,
+      encryptedApiKeyBlob: encryptedApiKeyBlob ?? this.encryptedApiKeyBlob,
+      supportsVision: supportsVision ?? this.supportsVision,
+      allowRedactedCloud: allowRedactedCloud ?? this.allowRedactedCloud,
+      priorityOrder: priorityOrder ?? this.priorityOrder,
+      isEnabled: isEnabled ?? this.isEnabled,
+      createdAtUtc: createdAtUtc ?? this.createdAtUtc,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (providerType.present) {
+      map['provider_type'] = Variable<String>(providerType.value);
+    }
+    if (endpointOrBotUsername.present) {
+      map['endpoint_or_bot_username'] = Variable<String>(
+        endpointOrBotUsername.value,
+      );
+    }
+    if (modelId.present) {
+      map['model_id'] = Variable<String>(modelId.value);
+    }
+    if (encryptedApiKeyBlob.present) {
+      map['encrypted_api_key_blob'] = Variable<Uint8List>(
+        encryptedApiKeyBlob.value,
+      );
+    }
+    if (supportsVision.present) {
+      map['supports_vision'] = Variable<int>(supportsVision.value);
+    }
+    if (allowRedactedCloud.present) {
+      map['allow_redacted_cloud'] = Variable<int>(allowRedactedCloud.value);
+    }
+    if (priorityOrder.present) {
+      map['priority_order'] = Variable<int>(priorityOrder.value);
+    }
+    if (isEnabled.present) {
+      map['is_enabled'] = Variable<int>(isEnabled.value);
+    }
+    if (createdAtUtc.present) {
+      map['created_at_utc'] = Variable<int>(createdAtUtc.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiProvidersCompanion(')
+          ..write('id: $id, ')
+          ..write('name: $name, ')
+          ..write('providerType: $providerType, ')
+          ..write('endpointOrBotUsername: $endpointOrBotUsername, ')
+          ..write('modelId: $modelId, ')
+          ..write('encryptedApiKeyBlob: $encryptedApiKeyBlob, ')
+          ..write('supportsVision: $supportsVision, ')
+          ..write('allowRedactedCloud: $allowRedactedCloud, ')
+          ..write('priorityOrder: $priorityOrder, ')
+          ..write('isEnabled: $isEnabled, ')
+          ..write('createdAtUtc: $createdAtUtc, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AiPrivacyRulesTable extends AiPrivacyRules
+    with TableInfo<$AiPrivacyRulesTable, AiPrivacyRuleRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiPrivacyRulesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _scopeTypeMeta = const VerificationMeta(
+    'scopeType',
+  );
+  @override
+  late final GeneratedColumn<String> scopeType = GeneratedColumn<String>(
+    'scope_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _scopeIdMeta = const VerificationMeta(
+    'scopeId',
+  );
+  @override
+  late final GeneratedColumn<String> scopeId = GeneratedColumn<String>(
+    'scope_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _aiPrivacyTierMeta = const VerificationMeta(
+    'aiPrivacyTier',
+  );
+  @override
+  late final GeneratedColumn<String> aiPrivacyTier = GeneratedColumn<String>(
+    'ai_privacy_tier',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('AIRGAPPED_LOCAL_ONLY'),
+  );
+  static const VerificationMeta _customRedactionTermsJsonMeta =
+      const VerificationMeta('customRedactionTermsJson');
+  @override
+  late final GeneratedColumn<String> customRedactionTermsJson =
+      GeneratedColumn<String>(
+        'custom_redaction_terms_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _updatedAtUtcMeta = const VerificationMeta(
+    'updatedAtUtc',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtUtc = GeneratedColumn<int>(
+    'updated_at_utc',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    scopeType,
+    scopeId,
+    aiPrivacyTier,
+    customRedactionTermsJson,
+    updatedAtUtc,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_privacy_rules';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AiPrivacyRuleRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('scope_type')) {
+      context.handle(
+        _scopeTypeMeta,
+        scopeType.isAcceptableOrUnknown(data['scope_type']!, _scopeTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scopeTypeMeta);
+    }
+    if (data.containsKey('scope_id')) {
+      context.handle(
+        _scopeIdMeta,
+        scopeId.isAcceptableOrUnknown(data['scope_id']!, _scopeIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scopeIdMeta);
+    }
+    if (data.containsKey('ai_privacy_tier')) {
+      context.handle(
+        _aiPrivacyTierMeta,
+        aiPrivacyTier.isAcceptableOrUnknown(
+          data['ai_privacy_tier']!,
+          _aiPrivacyTierMeta,
+        ),
+      );
+    }
+    if (data.containsKey('custom_redaction_terms_json')) {
+      context.handle(
+        _customRedactionTermsJsonMeta,
+        customRedactionTermsJson.isAcceptableOrUnknown(
+          data['custom_redaction_terms_json']!,
+          _customRedactionTermsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at_utc')) {
+      context.handle(
+        _updatedAtUtcMeta,
+        updatedAtUtc.isAcceptableOrUnknown(
+          data['updated_at_utc']!,
+          _updatedAtUtcMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtUtcMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  AiPrivacyRuleRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiPrivacyRuleRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      scopeType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope_type'],
+      )!,
+      scopeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope_id'],
+      )!,
+      aiPrivacyTier: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}ai_privacy_tier'],
+      )!,
+      customRedactionTermsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}custom_redaction_terms_json'],
+      ),
+      updatedAtUtc: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_utc'],
+      )!,
+    );
+  }
+
+  @override
+  $AiPrivacyRulesTable createAlias(String alias) {
+    return $AiPrivacyRulesTable(attachedDatabase, alias);
+  }
+}
+
+class AiPrivacyRuleRow extends DataClass
+    implements Insertable<AiPrivacyRuleRow> {
+  final String id;
+  final String scopeType;
+  final String scopeId;
+  final String aiPrivacyTier;
+  final String? customRedactionTermsJson;
+  final int updatedAtUtc;
+  const AiPrivacyRuleRow({
+    required this.id,
+    required this.scopeType,
+    required this.scopeId,
+    required this.aiPrivacyTier,
+    this.customRedactionTermsJson,
+    required this.updatedAtUtc,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['scope_type'] = Variable<String>(scopeType);
+    map['scope_id'] = Variable<String>(scopeId);
+    map['ai_privacy_tier'] = Variable<String>(aiPrivacyTier);
+    if (!nullToAbsent || customRedactionTermsJson != null) {
+      map['custom_redaction_terms_json'] = Variable<String>(
+        customRedactionTermsJson,
+      );
+    }
+    map['updated_at_utc'] = Variable<int>(updatedAtUtc);
+    return map;
+  }
+
+  AiPrivacyRulesCompanion toCompanion(bool nullToAbsent) {
+    return AiPrivacyRulesCompanion(
+      id: Value(id),
+      scopeType: Value(scopeType),
+      scopeId: Value(scopeId),
+      aiPrivacyTier: Value(aiPrivacyTier),
+      customRedactionTermsJson: customRedactionTermsJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(customRedactionTermsJson),
+      updatedAtUtc: Value(updatedAtUtc),
+    );
+  }
+
+  factory AiPrivacyRuleRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiPrivacyRuleRow(
+      id: serializer.fromJson<String>(json['id']),
+      scopeType: serializer.fromJson<String>(json['scopeType']),
+      scopeId: serializer.fromJson<String>(json['scopeId']),
+      aiPrivacyTier: serializer.fromJson<String>(json['aiPrivacyTier']),
+      customRedactionTermsJson: serializer.fromJson<String?>(
+        json['customRedactionTermsJson'],
+      ),
+      updatedAtUtc: serializer.fromJson<int>(json['updatedAtUtc']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'scopeType': serializer.toJson<String>(scopeType),
+      'scopeId': serializer.toJson<String>(scopeId),
+      'aiPrivacyTier': serializer.toJson<String>(aiPrivacyTier),
+      'customRedactionTermsJson': serializer.toJson<String?>(
+        customRedactionTermsJson,
+      ),
+      'updatedAtUtc': serializer.toJson<int>(updatedAtUtc),
+    };
+  }
+
+  AiPrivacyRuleRow copyWith({
+    String? id,
+    String? scopeType,
+    String? scopeId,
+    String? aiPrivacyTier,
+    Value<String?> customRedactionTermsJson = const Value.absent(),
+    int? updatedAtUtc,
+  }) => AiPrivacyRuleRow(
+    id: id ?? this.id,
+    scopeType: scopeType ?? this.scopeType,
+    scopeId: scopeId ?? this.scopeId,
+    aiPrivacyTier: aiPrivacyTier ?? this.aiPrivacyTier,
+    customRedactionTermsJson: customRedactionTermsJson.present
+        ? customRedactionTermsJson.value
+        : this.customRedactionTermsJson,
+    updatedAtUtc: updatedAtUtc ?? this.updatedAtUtc,
+  );
+  AiPrivacyRuleRow copyWithCompanion(AiPrivacyRulesCompanion data) {
+    return AiPrivacyRuleRow(
+      id: data.id.present ? data.id.value : this.id,
+      scopeType: data.scopeType.present ? data.scopeType.value : this.scopeType,
+      scopeId: data.scopeId.present ? data.scopeId.value : this.scopeId,
+      aiPrivacyTier: data.aiPrivacyTier.present
+          ? data.aiPrivacyTier.value
+          : this.aiPrivacyTier,
+      customRedactionTermsJson: data.customRedactionTermsJson.present
+          ? data.customRedactionTermsJson.value
+          : this.customRedactionTermsJson,
+      updatedAtUtc: data.updatedAtUtc.present
+          ? data.updatedAtUtc.value
+          : this.updatedAtUtc,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiPrivacyRuleRow(')
+          ..write('id: $id, ')
+          ..write('scopeType: $scopeType, ')
+          ..write('scopeId: $scopeId, ')
+          ..write('aiPrivacyTier: $aiPrivacyTier, ')
+          ..write('customRedactionTermsJson: $customRedactionTermsJson, ')
+          ..write('updatedAtUtc: $updatedAtUtc')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    scopeType,
+    scopeId,
+    aiPrivacyTier,
+    customRedactionTermsJson,
+    updatedAtUtc,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiPrivacyRuleRow &&
+          other.id == this.id &&
+          other.scopeType == this.scopeType &&
+          other.scopeId == this.scopeId &&
+          other.aiPrivacyTier == this.aiPrivacyTier &&
+          other.customRedactionTermsJson == this.customRedactionTermsJson &&
+          other.updatedAtUtc == this.updatedAtUtc);
+}
+
+class AiPrivacyRulesCompanion extends UpdateCompanion<AiPrivacyRuleRow> {
+  final Value<String> id;
+  final Value<String> scopeType;
+  final Value<String> scopeId;
+  final Value<String> aiPrivacyTier;
+  final Value<String?> customRedactionTermsJson;
+  final Value<int> updatedAtUtc;
+  final Value<int> rowid;
+  const AiPrivacyRulesCompanion({
+    this.id = const Value.absent(),
+    this.scopeType = const Value.absent(),
+    this.scopeId = const Value.absent(),
+    this.aiPrivacyTier = const Value.absent(),
+    this.customRedactionTermsJson = const Value.absent(),
+    this.updatedAtUtc = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AiPrivacyRulesCompanion.insert({
+    required String id,
+    required String scopeType,
+    required String scopeId,
+    this.aiPrivacyTier = const Value.absent(),
+    this.customRedactionTermsJson = const Value.absent(),
+    required int updatedAtUtc,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       scopeType = Value(scopeType),
+       scopeId = Value(scopeId),
+       updatedAtUtc = Value(updatedAtUtc);
+  static Insertable<AiPrivacyRuleRow> custom({
+    Expression<String>? id,
+    Expression<String>? scopeType,
+    Expression<String>? scopeId,
+    Expression<String>? aiPrivacyTier,
+    Expression<String>? customRedactionTermsJson,
+    Expression<int>? updatedAtUtc,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (scopeType != null) 'scope_type': scopeType,
+      if (scopeId != null) 'scope_id': scopeId,
+      if (aiPrivacyTier != null) 'ai_privacy_tier': aiPrivacyTier,
+      if (customRedactionTermsJson != null)
+        'custom_redaction_terms_json': customRedactionTermsJson,
+      if (updatedAtUtc != null) 'updated_at_utc': updatedAtUtc,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AiPrivacyRulesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? scopeType,
+    Value<String>? scopeId,
+    Value<String>? aiPrivacyTier,
+    Value<String?>? customRedactionTermsJson,
+    Value<int>? updatedAtUtc,
+    Value<int>? rowid,
+  }) {
+    return AiPrivacyRulesCompanion(
+      id: id ?? this.id,
+      scopeType: scopeType ?? this.scopeType,
+      scopeId: scopeId ?? this.scopeId,
+      aiPrivacyTier: aiPrivacyTier ?? this.aiPrivacyTier,
+      customRedactionTermsJson:
+          customRedactionTermsJson ?? this.customRedactionTermsJson,
+      updatedAtUtc: updatedAtUtc ?? this.updatedAtUtc,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (scopeType.present) {
+      map['scope_type'] = Variable<String>(scopeType.value);
+    }
+    if (scopeId.present) {
+      map['scope_id'] = Variable<String>(scopeId.value);
+    }
+    if (aiPrivacyTier.present) {
+      map['ai_privacy_tier'] = Variable<String>(aiPrivacyTier.value);
+    }
+    if (customRedactionTermsJson.present) {
+      map['custom_redaction_terms_json'] = Variable<String>(
+        customRedactionTermsJson.value,
+      );
+    }
+    if (updatedAtUtc.present) {
+      map['updated_at_utc'] = Variable<int>(updatedAtUtc.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiPrivacyRulesCompanion(')
+          ..write('id: $id, ')
+          ..write('scopeType: $scopeType, ')
+          ..write('scopeId: $scopeId, ')
+          ..write('aiPrivacyTier: $aiPrivacyTier, ')
+          ..write('customRedactionTermsJson: $customRedactionTermsJson, ')
+          ..write('updatedAtUtc: $updatedAtUtc, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AiDocumentInsightsTable extends AiDocumentInsights
+    with TableInfo<$AiDocumentInsightsTable, AiDocumentInsightRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiDocumentInsightsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _documentIdMeta = const VerificationMeta(
+    'documentId',
+  );
+  @override
+  late final GeneratedColumn<String> documentId = GeneratedColumn<String>(
+    'document_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES documents (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _summaryRuMeta = const VerificationMeta(
+    'summaryRu',
+  );
+  @override
+  late final GeneratedColumn<String> summaryRu = GeneratedColumn<String>(
+    'summary_ru',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _extractedDeadlinesJsonMeta =
+      const VerificationMeta('extractedDeadlinesJson');
+  @override
+  late final GeneratedColumn<String> extractedDeadlinesJson =
+      GeneratedColumn<String>(
+        'extracted_deadlines_json',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      );
+  static const VerificationMeta _extractedRisksJsonMeta =
+      const VerificationMeta('extractedRisksJson');
+  @override
+  late final GeneratedColumn<String> extractedRisksJson =
+      GeneratedColumn<String>(
+        'extracted_risks_json',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      );
+  static const VerificationMeta _suggestedFolderIdMeta = const VerificationMeta(
+    'suggestedFolderId',
+  );
+  @override
+  late final GeneratedColumn<String> suggestedFolderId =
+      GeneratedColumn<String>(
+        'suggested_folder_id',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _providerIdMeta = const VerificationMeta(
+    'providerId',
+  );
+  @override
+  late final GeneratedColumn<String> providerId = GeneratedColumn<String>(
+    'provider_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES ai_providers (id) ON DELETE RESTRICT',
+    ),
+  );
+  static const VerificationMeta _createdAtUtcMeta = const VerificationMeta(
+    'createdAtUtc',
+  );
+  @override
+  late final GeneratedColumn<int> createdAtUtc = GeneratedColumn<int>(
+    'created_at_utc',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    documentId,
+    summaryRu,
+    extractedDeadlinesJson,
+    extractedRisksJson,
+    suggestedFolderId,
+    providerId,
+    createdAtUtc,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_document_insights';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AiDocumentInsightRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('document_id')) {
+      context.handle(
+        _documentIdMeta,
+        documentId.isAcceptableOrUnknown(data['document_id']!, _documentIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_documentIdMeta);
+    }
+    if (data.containsKey('summary_ru')) {
+      context.handle(
+        _summaryRuMeta,
+        summaryRu.isAcceptableOrUnknown(data['summary_ru']!, _summaryRuMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_summaryRuMeta);
+    }
+    if (data.containsKey('extracted_deadlines_json')) {
+      context.handle(
+        _extractedDeadlinesJsonMeta,
+        extractedDeadlinesJson.isAcceptableOrUnknown(
+          data['extracted_deadlines_json']!,
+          _extractedDeadlinesJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_extractedDeadlinesJsonMeta);
+    }
+    if (data.containsKey('extracted_risks_json')) {
+      context.handle(
+        _extractedRisksJsonMeta,
+        extractedRisksJson.isAcceptableOrUnknown(
+          data['extracted_risks_json']!,
+          _extractedRisksJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_extractedRisksJsonMeta);
+    }
+    if (data.containsKey('suggested_folder_id')) {
+      context.handle(
+        _suggestedFolderIdMeta,
+        suggestedFolderId.isAcceptableOrUnknown(
+          data['suggested_folder_id']!,
+          _suggestedFolderIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('provider_id')) {
+      context.handle(
+        _providerIdMeta,
+        providerId.isAcceptableOrUnknown(data['provider_id']!, _providerIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_providerIdMeta);
+    }
+    if (data.containsKey('created_at_utc')) {
+      context.handle(
+        _createdAtUtcMeta,
+        createdAtUtc.isAcceptableOrUnknown(
+          data['created_at_utc']!,
+          _createdAtUtcMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtUtcMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {documentId};
+  @override
+  AiDocumentInsightRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiDocumentInsightRow(
+      documentId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}document_id'],
+      )!,
+      summaryRu: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}summary_ru'],
+      )!,
+      extractedDeadlinesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}extracted_deadlines_json'],
+      )!,
+      extractedRisksJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}extracted_risks_json'],
+      )!,
+      suggestedFolderId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}suggested_folder_id'],
+      ),
+      providerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}provider_id'],
+      )!,
+      createdAtUtc: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at_utc'],
+      )!,
+    );
+  }
+
+  @override
+  $AiDocumentInsightsTable createAlias(String alias) {
+    return $AiDocumentInsightsTable(attachedDatabase, alias);
+  }
+}
+
+class AiDocumentInsightRow extends DataClass
+    implements Insertable<AiDocumentInsightRow> {
+  final String documentId;
+  final String summaryRu;
+  final String extractedDeadlinesJson;
+  final String extractedRisksJson;
+  final String? suggestedFolderId;
+  final String providerId;
+  final int createdAtUtc;
+  const AiDocumentInsightRow({
+    required this.documentId,
+    required this.summaryRu,
+    required this.extractedDeadlinesJson,
+    required this.extractedRisksJson,
+    this.suggestedFolderId,
+    required this.providerId,
+    required this.createdAtUtc,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['document_id'] = Variable<String>(documentId);
+    map['summary_ru'] = Variable<String>(summaryRu);
+    map['extracted_deadlines_json'] = Variable<String>(extractedDeadlinesJson);
+    map['extracted_risks_json'] = Variable<String>(extractedRisksJson);
+    if (!nullToAbsent || suggestedFolderId != null) {
+      map['suggested_folder_id'] = Variable<String>(suggestedFolderId);
+    }
+    map['provider_id'] = Variable<String>(providerId);
+    map['created_at_utc'] = Variable<int>(createdAtUtc);
+    return map;
+  }
+
+  AiDocumentInsightsCompanion toCompanion(bool nullToAbsent) {
+    return AiDocumentInsightsCompanion(
+      documentId: Value(documentId),
+      summaryRu: Value(summaryRu),
+      extractedDeadlinesJson: Value(extractedDeadlinesJson),
+      extractedRisksJson: Value(extractedRisksJson),
+      suggestedFolderId: suggestedFolderId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(suggestedFolderId),
+      providerId: Value(providerId),
+      createdAtUtc: Value(createdAtUtc),
+    );
+  }
+
+  factory AiDocumentInsightRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiDocumentInsightRow(
+      documentId: serializer.fromJson<String>(json['documentId']),
+      summaryRu: serializer.fromJson<String>(json['summaryRu']),
+      extractedDeadlinesJson: serializer.fromJson<String>(
+        json['extractedDeadlinesJson'],
+      ),
+      extractedRisksJson: serializer.fromJson<String>(
+        json['extractedRisksJson'],
+      ),
+      suggestedFolderId: serializer.fromJson<String?>(
+        json['suggestedFolderId'],
+      ),
+      providerId: serializer.fromJson<String>(json['providerId']),
+      createdAtUtc: serializer.fromJson<int>(json['createdAtUtc']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'documentId': serializer.toJson<String>(documentId),
+      'summaryRu': serializer.toJson<String>(summaryRu),
+      'extractedDeadlinesJson': serializer.toJson<String>(
+        extractedDeadlinesJson,
+      ),
+      'extractedRisksJson': serializer.toJson<String>(extractedRisksJson),
+      'suggestedFolderId': serializer.toJson<String?>(suggestedFolderId),
+      'providerId': serializer.toJson<String>(providerId),
+      'createdAtUtc': serializer.toJson<int>(createdAtUtc),
+    };
+  }
+
+  AiDocumentInsightRow copyWith({
+    String? documentId,
+    String? summaryRu,
+    String? extractedDeadlinesJson,
+    String? extractedRisksJson,
+    Value<String?> suggestedFolderId = const Value.absent(),
+    String? providerId,
+    int? createdAtUtc,
+  }) => AiDocumentInsightRow(
+    documentId: documentId ?? this.documentId,
+    summaryRu: summaryRu ?? this.summaryRu,
+    extractedDeadlinesJson:
+        extractedDeadlinesJson ?? this.extractedDeadlinesJson,
+    extractedRisksJson: extractedRisksJson ?? this.extractedRisksJson,
+    suggestedFolderId: suggestedFolderId.present
+        ? suggestedFolderId.value
+        : this.suggestedFolderId,
+    providerId: providerId ?? this.providerId,
+    createdAtUtc: createdAtUtc ?? this.createdAtUtc,
+  );
+  AiDocumentInsightRow copyWithCompanion(AiDocumentInsightsCompanion data) {
+    return AiDocumentInsightRow(
+      documentId: data.documentId.present
+          ? data.documentId.value
+          : this.documentId,
+      summaryRu: data.summaryRu.present ? data.summaryRu.value : this.summaryRu,
+      extractedDeadlinesJson: data.extractedDeadlinesJson.present
+          ? data.extractedDeadlinesJson.value
+          : this.extractedDeadlinesJson,
+      extractedRisksJson: data.extractedRisksJson.present
+          ? data.extractedRisksJson.value
+          : this.extractedRisksJson,
+      suggestedFolderId: data.suggestedFolderId.present
+          ? data.suggestedFolderId.value
+          : this.suggestedFolderId,
+      providerId: data.providerId.present
+          ? data.providerId.value
+          : this.providerId,
+      createdAtUtc: data.createdAtUtc.present
+          ? data.createdAtUtc.value
+          : this.createdAtUtc,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiDocumentInsightRow(')
+          ..write('documentId: $documentId, ')
+          ..write('summaryRu: $summaryRu, ')
+          ..write('extractedDeadlinesJson: $extractedDeadlinesJson, ')
+          ..write('extractedRisksJson: $extractedRisksJson, ')
+          ..write('suggestedFolderId: $suggestedFolderId, ')
+          ..write('providerId: $providerId, ')
+          ..write('createdAtUtc: $createdAtUtc')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    documentId,
+    summaryRu,
+    extractedDeadlinesJson,
+    extractedRisksJson,
+    suggestedFolderId,
+    providerId,
+    createdAtUtc,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiDocumentInsightRow &&
+          other.documentId == this.documentId &&
+          other.summaryRu == this.summaryRu &&
+          other.extractedDeadlinesJson == this.extractedDeadlinesJson &&
+          other.extractedRisksJson == this.extractedRisksJson &&
+          other.suggestedFolderId == this.suggestedFolderId &&
+          other.providerId == this.providerId &&
+          other.createdAtUtc == this.createdAtUtc);
+}
+
+class AiDocumentInsightsCompanion
+    extends UpdateCompanion<AiDocumentInsightRow> {
+  final Value<String> documentId;
+  final Value<String> summaryRu;
+  final Value<String> extractedDeadlinesJson;
+  final Value<String> extractedRisksJson;
+  final Value<String?> suggestedFolderId;
+  final Value<String> providerId;
+  final Value<int> createdAtUtc;
+  final Value<int> rowid;
+  const AiDocumentInsightsCompanion({
+    this.documentId = const Value.absent(),
+    this.summaryRu = const Value.absent(),
+    this.extractedDeadlinesJson = const Value.absent(),
+    this.extractedRisksJson = const Value.absent(),
+    this.suggestedFolderId = const Value.absent(),
+    this.providerId = const Value.absent(),
+    this.createdAtUtc = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AiDocumentInsightsCompanion.insert({
+    required String documentId,
+    required String summaryRu,
+    required String extractedDeadlinesJson,
+    required String extractedRisksJson,
+    this.suggestedFolderId = const Value.absent(),
+    required String providerId,
+    required int createdAtUtc,
+    this.rowid = const Value.absent(),
+  }) : documentId = Value(documentId),
+       summaryRu = Value(summaryRu),
+       extractedDeadlinesJson = Value(extractedDeadlinesJson),
+       extractedRisksJson = Value(extractedRisksJson),
+       providerId = Value(providerId),
+       createdAtUtc = Value(createdAtUtc);
+  static Insertable<AiDocumentInsightRow> custom({
+    Expression<String>? documentId,
+    Expression<String>? summaryRu,
+    Expression<String>? extractedDeadlinesJson,
+    Expression<String>? extractedRisksJson,
+    Expression<String>? suggestedFolderId,
+    Expression<String>? providerId,
+    Expression<int>? createdAtUtc,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (documentId != null) 'document_id': documentId,
+      if (summaryRu != null) 'summary_ru': summaryRu,
+      if (extractedDeadlinesJson != null)
+        'extracted_deadlines_json': extractedDeadlinesJson,
+      if (extractedRisksJson != null)
+        'extracted_risks_json': extractedRisksJson,
+      if (suggestedFolderId != null) 'suggested_folder_id': suggestedFolderId,
+      if (providerId != null) 'provider_id': providerId,
+      if (createdAtUtc != null) 'created_at_utc': createdAtUtc,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AiDocumentInsightsCompanion copyWith({
+    Value<String>? documentId,
+    Value<String>? summaryRu,
+    Value<String>? extractedDeadlinesJson,
+    Value<String>? extractedRisksJson,
+    Value<String?>? suggestedFolderId,
+    Value<String>? providerId,
+    Value<int>? createdAtUtc,
+    Value<int>? rowid,
+  }) {
+    return AiDocumentInsightsCompanion(
+      documentId: documentId ?? this.documentId,
+      summaryRu: summaryRu ?? this.summaryRu,
+      extractedDeadlinesJson:
+          extractedDeadlinesJson ?? this.extractedDeadlinesJson,
+      extractedRisksJson: extractedRisksJson ?? this.extractedRisksJson,
+      suggestedFolderId: suggestedFolderId ?? this.suggestedFolderId,
+      providerId: providerId ?? this.providerId,
+      createdAtUtc: createdAtUtc ?? this.createdAtUtc,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (documentId.present) {
+      map['document_id'] = Variable<String>(documentId.value);
+    }
+    if (summaryRu.present) {
+      map['summary_ru'] = Variable<String>(summaryRu.value);
+    }
+    if (extractedDeadlinesJson.present) {
+      map['extracted_deadlines_json'] = Variable<String>(
+        extractedDeadlinesJson.value,
+      );
+    }
+    if (extractedRisksJson.present) {
+      map['extracted_risks_json'] = Variable<String>(extractedRisksJson.value);
+    }
+    if (suggestedFolderId.present) {
+      map['suggested_folder_id'] = Variable<String>(suggestedFolderId.value);
+    }
+    if (providerId.present) {
+      map['provider_id'] = Variable<String>(providerId.value);
+    }
+    if (createdAtUtc.present) {
+      map['created_at_utc'] = Variable<int>(createdAtUtc.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiDocumentInsightsCompanion(')
+          ..write('documentId: $documentId, ')
+          ..write('summaryRu: $summaryRu, ')
+          ..write('extractedDeadlinesJson: $extractedDeadlinesJson, ')
+          ..write('extractedRisksJson: $extractedRisksJson, ')
+          ..write('suggestedFolderId: $suggestedFolderId, ')
+          ..write('providerId: $providerId, ')
+          ..write('createdAtUtc: $createdAtUtc, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AiRagSessionsTable extends AiRagSessions
+    with TableInfo<$AiRagSessionsTable, AiRagSessionRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiRagSessionsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtUtcMeta = const VerificationMeta(
+    'createdAtUtc',
+  );
+  @override
+  late final GeneratedColumn<int> createdAtUtc = GeneratedColumn<int>(
+    'created_at_utc',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtUtcMeta = const VerificationMeta(
+    'updatedAtUtc',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtUtc = GeneratedColumn<int>(
+    'updated_at_utc',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, title, createdAtUtc, updatedAtUtc];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_rag_sessions';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AiRagSessionRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('created_at_utc')) {
+      context.handle(
+        _createdAtUtcMeta,
+        createdAtUtc.isAcceptableOrUnknown(
+          data['created_at_utc']!,
+          _createdAtUtcMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtUtcMeta);
+    }
+    if (data.containsKey('updated_at_utc')) {
+      context.handle(
+        _updatedAtUtcMeta,
+        updatedAtUtc.isAcceptableOrUnknown(
+          data['updated_at_utc']!,
+          _updatedAtUtcMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtUtcMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  AiRagSessionRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiRagSessionRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      createdAtUtc: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at_utc'],
+      )!,
+      updatedAtUtc: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_utc'],
+      )!,
+    );
+  }
+
+  @override
+  $AiRagSessionsTable createAlias(String alias) {
+    return $AiRagSessionsTable(attachedDatabase, alias);
+  }
+}
+
+class AiRagSessionRow extends DataClass implements Insertable<AiRagSessionRow> {
+  final String id;
+  final String title;
+  final int createdAtUtc;
+  final int updatedAtUtc;
+  const AiRagSessionRow({
+    required this.id,
+    required this.title,
+    required this.createdAtUtc,
+    required this.updatedAtUtc,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['title'] = Variable<String>(title);
+    map['created_at_utc'] = Variable<int>(createdAtUtc);
+    map['updated_at_utc'] = Variable<int>(updatedAtUtc);
+    return map;
+  }
+
+  AiRagSessionsCompanion toCompanion(bool nullToAbsent) {
+    return AiRagSessionsCompanion(
+      id: Value(id),
+      title: Value(title),
+      createdAtUtc: Value(createdAtUtc),
+      updatedAtUtc: Value(updatedAtUtc),
+    );
+  }
+
+  factory AiRagSessionRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiRagSessionRow(
+      id: serializer.fromJson<String>(json['id']),
+      title: serializer.fromJson<String>(json['title']),
+      createdAtUtc: serializer.fromJson<int>(json['createdAtUtc']),
+      updatedAtUtc: serializer.fromJson<int>(json['updatedAtUtc']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'title': serializer.toJson<String>(title),
+      'createdAtUtc': serializer.toJson<int>(createdAtUtc),
+      'updatedAtUtc': serializer.toJson<int>(updatedAtUtc),
+    };
+  }
+
+  AiRagSessionRow copyWith({
+    String? id,
+    String? title,
+    int? createdAtUtc,
+    int? updatedAtUtc,
+  }) => AiRagSessionRow(
+    id: id ?? this.id,
+    title: title ?? this.title,
+    createdAtUtc: createdAtUtc ?? this.createdAtUtc,
+    updatedAtUtc: updatedAtUtc ?? this.updatedAtUtc,
+  );
+  AiRagSessionRow copyWithCompanion(AiRagSessionsCompanion data) {
+    return AiRagSessionRow(
+      id: data.id.present ? data.id.value : this.id,
+      title: data.title.present ? data.title.value : this.title,
+      createdAtUtc: data.createdAtUtc.present
+          ? data.createdAtUtc.value
+          : this.createdAtUtc,
+      updatedAtUtc: data.updatedAtUtc.present
+          ? data.updatedAtUtc.value
+          : this.updatedAtUtc,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiRagSessionRow(')
+          ..write('id: $id, ')
+          ..write('title: $title, ')
+          ..write('createdAtUtc: $createdAtUtc, ')
+          ..write('updatedAtUtc: $updatedAtUtc')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, title, createdAtUtc, updatedAtUtc);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiRagSessionRow &&
+          other.id == this.id &&
+          other.title == this.title &&
+          other.createdAtUtc == this.createdAtUtc &&
+          other.updatedAtUtc == this.updatedAtUtc);
+}
+
+class AiRagSessionsCompanion extends UpdateCompanion<AiRagSessionRow> {
+  final Value<String> id;
+  final Value<String> title;
+  final Value<int> createdAtUtc;
+  final Value<int> updatedAtUtc;
+  final Value<int> rowid;
+  const AiRagSessionsCompanion({
+    this.id = const Value.absent(),
+    this.title = const Value.absent(),
+    this.createdAtUtc = const Value.absent(),
+    this.updatedAtUtc = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AiRagSessionsCompanion.insert({
+    required String id,
+    required String title,
+    required int createdAtUtc,
+    required int updatedAtUtc,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       title = Value(title),
+       createdAtUtc = Value(createdAtUtc),
+       updatedAtUtc = Value(updatedAtUtc);
+  static Insertable<AiRagSessionRow> custom({
+    Expression<String>? id,
+    Expression<String>? title,
+    Expression<int>? createdAtUtc,
+    Expression<int>? updatedAtUtc,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (title != null) 'title': title,
+      if (createdAtUtc != null) 'created_at_utc': createdAtUtc,
+      if (updatedAtUtc != null) 'updated_at_utc': updatedAtUtc,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AiRagSessionsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? title,
+    Value<int>? createdAtUtc,
+    Value<int>? updatedAtUtc,
+    Value<int>? rowid,
+  }) {
+    return AiRagSessionsCompanion(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      createdAtUtc: createdAtUtc ?? this.createdAtUtc,
+      updatedAtUtc: updatedAtUtc ?? this.updatedAtUtc,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (createdAtUtc.present) {
+      map['created_at_utc'] = Variable<int>(createdAtUtc.value);
+    }
+    if (updatedAtUtc.present) {
+      map['updated_at_utc'] = Variable<int>(updatedAtUtc.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiRagSessionsCompanion(')
+          ..write('id: $id, ')
+          ..write('title: $title, ')
+          ..write('createdAtUtc: $createdAtUtc, ')
+          ..write('updatedAtUtc: $updatedAtUtc, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AiRagMessagesTable extends AiRagMessages
+    with TableInfo<$AiRagMessagesTable, AiRagMessageRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiRagMessagesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sessionIdMeta = const VerificationMeta(
+    'sessionId',
+  );
+  @override
+  late final GeneratedColumn<String> sessionId = GeneratedColumn<String>(
+    'session_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES ai_rag_sessions (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _senderRoleMeta = const VerificationMeta(
+    'senderRole',
+  );
+  @override
+  late final GeneratedColumn<String> senderRole = GeneratedColumn<String>(
+    'sender_role',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _contentTextMeta = const VerificationMeta(
+    'contentText',
+  );
+  @override
+  late final GeneratedColumn<String> contentText = GeneratedColumn<String>(
+    'content_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _citedDocPagesJsonMeta = const VerificationMeta(
+    'citedDocPagesJson',
+  );
+  @override
+  late final GeneratedColumn<String> citedDocPagesJson =
+      GeneratedColumn<String>(
+        'cited_doc_pages_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _tokensUsedMeta = const VerificationMeta(
+    'tokensUsed',
+  );
+  @override
+  late final GeneratedColumn<int> tokensUsed = GeneratedColumn<int>(
+    'tokens_used',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _createdAtUtcMeta = const VerificationMeta(
+    'createdAtUtc',
+  );
+  @override
+  late final GeneratedColumn<int> createdAtUtc = GeneratedColumn<int>(
+    'created_at_utc',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    sessionId,
+    senderRole,
+    contentText,
+    citedDocPagesJson,
+    tokensUsed,
+    createdAtUtc,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_rag_messages';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AiRagMessageRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('session_id')) {
+      context.handle(
+        _sessionIdMeta,
+        sessionId.isAcceptableOrUnknown(data['session_id']!, _sessionIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sessionIdMeta);
+    }
+    if (data.containsKey('sender_role')) {
+      context.handle(
+        _senderRoleMeta,
+        senderRole.isAcceptableOrUnknown(data['sender_role']!, _senderRoleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_senderRoleMeta);
+    }
+    if (data.containsKey('content_text')) {
+      context.handle(
+        _contentTextMeta,
+        contentText.isAcceptableOrUnknown(
+          data['content_text']!,
+          _contentTextMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_contentTextMeta);
+    }
+    if (data.containsKey('cited_doc_pages_json')) {
+      context.handle(
+        _citedDocPagesJsonMeta,
+        citedDocPagesJson.isAcceptableOrUnknown(
+          data['cited_doc_pages_json']!,
+          _citedDocPagesJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('tokens_used')) {
+      context.handle(
+        _tokensUsedMeta,
+        tokensUsed.isAcceptableOrUnknown(data['tokens_used']!, _tokensUsedMeta),
+      );
+    }
+    if (data.containsKey('created_at_utc')) {
+      context.handle(
+        _createdAtUtcMeta,
+        createdAtUtc.isAcceptableOrUnknown(
+          data['created_at_utc']!,
+          _createdAtUtcMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtUtcMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  AiRagMessageRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiRagMessageRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      sessionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}session_id'],
+      )!,
+      senderRole: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sender_role'],
+      )!,
+      contentText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content_text'],
+      )!,
+      citedDocPagesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cited_doc_pages_json'],
+      ),
+      tokensUsed: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}tokens_used'],
+      )!,
+      createdAtUtc: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at_utc'],
+      )!,
+    );
+  }
+
+  @override
+  $AiRagMessagesTable createAlias(String alias) {
+    return $AiRagMessagesTable(attachedDatabase, alias);
+  }
+}
+
+class AiRagMessageRow extends DataClass implements Insertable<AiRagMessageRow> {
+  final String id;
+  final String sessionId;
+  final String senderRole;
+  final String contentText;
+  final String? citedDocPagesJson;
+  final int tokensUsed;
+  final int createdAtUtc;
+  const AiRagMessageRow({
+    required this.id,
+    required this.sessionId,
+    required this.senderRole,
+    required this.contentText,
+    this.citedDocPagesJson,
+    required this.tokensUsed,
+    required this.createdAtUtc,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['session_id'] = Variable<String>(sessionId);
+    map['sender_role'] = Variable<String>(senderRole);
+    map['content_text'] = Variable<String>(contentText);
+    if (!nullToAbsent || citedDocPagesJson != null) {
+      map['cited_doc_pages_json'] = Variable<String>(citedDocPagesJson);
+    }
+    map['tokens_used'] = Variable<int>(tokensUsed);
+    map['created_at_utc'] = Variable<int>(createdAtUtc);
+    return map;
+  }
+
+  AiRagMessagesCompanion toCompanion(bool nullToAbsent) {
+    return AiRagMessagesCompanion(
+      id: Value(id),
+      sessionId: Value(sessionId),
+      senderRole: Value(senderRole),
+      contentText: Value(contentText),
+      citedDocPagesJson: citedDocPagesJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(citedDocPagesJson),
+      tokensUsed: Value(tokensUsed),
+      createdAtUtc: Value(createdAtUtc),
+    );
+  }
+
+  factory AiRagMessageRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiRagMessageRow(
+      id: serializer.fromJson<String>(json['id']),
+      sessionId: serializer.fromJson<String>(json['sessionId']),
+      senderRole: serializer.fromJson<String>(json['senderRole']),
+      contentText: serializer.fromJson<String>(json['contentText']),
+      citedDocPagesJson: serializer.fromJson<String?>(
+        json['citedDocPagesJson'],
+      ),
+      tokensUsed: serializer.fromJson<int>(json['tokensUsed']),
+      createdAtUtc: serializer.fromJson<int>(json['createdAtUtc']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'sessionId': serializer.toJson<String>(sessionId),
+      'senderRole': serializer.toJson<String>(senderRole),
+      'contentText': serializer.toJson<String>(contentText),
+      'citedDocPagesJson': serializer.toJson<String?>(citedDocPagesJson),
+      'tokensUsed': serializer.toJson<int>(tokensUsed),
+      'createdAtUtc': serializer.toJson<int>(createdAtUtc),
+    };
+  }
+
+  AiRagMessageRow copyWith({
+    String? id,
+    String? sessionId,
+    String? senderRole,
+    String? contentText,
+    Value<String?> citedDocPagesJson = const Value.absent(),
+    int? tokensUsed,
+    int? createdAtUtc,
+  }) => AiRagMessageRow(
+    id: id ?? this.id,
+    sessionId: sessionId ?? this.sessionId,
+    senderRole: senderRole ?? this.senderRole,
+    contentText: contentText ?? this.contentText,
+    citedDocPagesJson: citedDocPagesJson.present
+        ? citedDocPagesJson.value
+        : this.citedDocPagesJson,
+    tokensUsed: tokensUsed ?? this.tokensUsed,
+    createdAtUtc: createdAtUtc ?? this.createdAtUtc,
+  );
+  AiRagMessageRow copyWithCompanion(AiRagMessagesCompanion data) {
+    return AiRagMessageRow(
+      id: data.id.present ? data.id.value : this.id,
+      sessionId: data.sessionId.present ? data.sessionId.value : this.sessionId,
+      senderRole: data.senderRole.present
+          ? data.senderRole.value
+          : this.senderRole,
+      contentText: data.contentText.present
+          ? data.contentText.value
+          : this.contentText,
+      citedDocPagesJson: data.citedDocPagesJson.present
+          ? data.citedDocPagesJson.value
+          : this.citedDocPagesJson,
+      tokensUsed: data.tokensUsed.present
+          ? data.tokensUsed.value
+          : this.tokensUsed,
+      createdAtUtc: data.createdAtUtc.present
+          ? data.createdAtUtc.value
+          : this.createdAtUtc,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiRagMessageRow(')
+          ..write('id: $id, ')
+          ..write('sessionId: $sessionId, ')
+          ..write('senderRole: $senderRole, ')
+          ..write('contentText: $contentText, ')
+          ..write('citedDocPagesJson: $citedDocPagesJson, ')
+          ..write('tokensUsed: $tokensUsed, ')
+          ..write('createdAtUtc: $createdAtUtc')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    sessionId,
+    senderRole,
+    contentText,
+    citedDocPagesJson,
+    tokensUsed,
+    createdAtUtc,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiRagMessageRow &&
+          other.id == this.id &&
+          other.sessionId == this.sessionId &&
+          other.senderRole == this.senderRole &&
+          other.contentText == this.contentText &&
+          other.citedDocPagesJson == this.citedDocPagesJson &&
+          other.tokensUsed == this.tokensUsed &&
+          other.createdAtUtc == this.createdAtUtc);
+}
+
+class AiRagMessagesCompanion extends UpdateCompanion<AiRagMessageRow> {
+  final Value<String> id;
+  final Value<String> sessionId;
+  final Value<String> senderRole;
+  final Value<String> contentText;
+  final Value<String?> citedDocPagesJson;
+  final Value<int> tokensUsed;
+  final Value<int> createdAtUtc;
+  final Value<int> rowid;
+  const AiRagMessagesCompanion({
+    this.id = const Value.absent(),
+    this.sessionId = const Value.absent(),
+    this.senderRole = const Value.absent(),
+    this.contentText = const Value.absent(),
+    this.citedDocPagesJson = const Value.absent(),
+    this.tokensUsed = const Value.absent(),
+    this.createdAtUtc = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AiRagMessagesCompanion.insert({
+    required String id,
+    required String sessionId,
+    required String senderRole,
+    required String contentText,
+    this.citedDocPagesJson = const Value.absent(),
+    this.tokensUsed = const Value.absent(),
+    required int createdAtUtc,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       sessionId = Value(sessionId),
+       senderRole = Value(senderRole),
+       contentText = Value(contentText),
+       createdAtUtc = Value(createdAtUtc);
+  static Insertable<AiRagMessageRow> custom({
+    Expression<String>? id,
+    Expression<String>? sessionId,
+    Expression<String>? senderRole,
+    Expression<String>? contentText,
+    Expression<String>? citedDocPagesJson,
+    Expression<int>? tokensUsed,
+    Expression<int>? createdAtUtc,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (sessionId != null) 'session_id': sessionId,
+      if (senderRole != null) 'sender_role': senderRole,
+      if (contentText != null) 'content_text': contentText,
+      if (citedDocPagesJson != null) 'cited_doc_pages_json': citedDocPagesJson,
+      if (tokensUsed != null) 'tokens_used': tokensUsed,
+      if (createdAtUtc != null) 'created_at_utc': createdAtUtc,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AiRagMessagesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? sessionId,
+    Value<String>? senderRole,
+    Value<String>? contentText,
+    Value<String?>? citedDocPagesJson,
+    Value<int>? tokensUsed,
+    Value<int>? createdAtUtc,
+    Value<int>? rowid,
+  }) {
+    return AiRagMessagesCompanion(
+      id: id ?? this.id,
+      sessionId: sessionId ?? this.sessionId,
+      senderRole: senderRole ?? this.senderRole,
+      contentText: contentText ?? this.contentText,
+      citedDocPagesJson: citedDocPagesJson ?? this.citedDocPagesJson,
+      tokensUsed: tokensUsed ?? this.tokensUsed,
+      createdAtUtc: createdAtUtc ?? this.createdAtUtc,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (sessionId.present) {
+      map['session_id'] = Variable<String>(sessionId.value);
+    }
+    if (senderRole.present) {
+      map['sender_role'] = Variable<String>(senderRole.value);
+    }
+    if (contentText.present) {
+      map['content_text'] = Variable<String>(contentText.value);
+    }
+    if (citedDocPagesJson.present) {
+      map['cited_doc_pages_json'] = Variable<String>(citedDocPagesJson.value);
+    }
+    if (tokensUsed.present) {
+      map['tokens_used'] = Variable<int>(tokensUsed.value);
+    }
+    if (createdAtUtc.present) {
+      map['created_at_utc'] = Variable<int>(createdAtUtc.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiRagMessagesCompanion(')
+          ..write('id: $id, ')
+          ..write('sessionId: $sessionId, ')
+          ..write('senderRole: $senderRole, ')
+          ..write('contentText: $contentText, ')
+          ..write('citedDocPagesJson: $citedDocPagesJson, ')
+          ..write('tokensUsed: $tokensUsed, ')
+          ..write('createdAtUtc: $createdAtUtc, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -15963,6 +20043,17 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $FolderClassifierTermsTable(this);
   late final $RoutingBatchesTable routingBatches = $RoutingBatchesTable(this);
   late final $WebSessionsTable webSessions = $WebSessionsTable(this);
+  late final $PowerSchedulesTable powerSchedules = $PowerSchedulesTable(this);
+  late final $PowerEventsLogsTable powerEventsLogs = $PowerEventsLogsTable(
+    this,
+  );
+  late final $TgBridgeQueuesTable tgBridgeQueues = $TgBridgeQueuesTable(this);
+  late final $AiProvidersTable aiProviders = $AiProvidersTable(this);
+  late final $AiPrivacyRulesTable aiPrivacyRules = $AiPrivacyRulesTable(this);
+  late final $AiDocumentInsightsTable aiDocumentInsights =
+      $AiDocumentInsightsTable(this);
+  late final $AiRagSessionsTable aiRagSessions = $AiRagSessionsTable(this);
+  late final $AiRagMessagesTable aiRagMessages = $AiRagMessagesTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -15989,6 +20080,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     folderClassifierTerms,
     routingBatches,
     webSessions,
+    powerSchedules,
+    powerEventsLogs,
+    tgBridgeQueues,
+    aiProviders,
+    aiPrivacyRules,
+    aiDocumentInsights,
+    aiRagSessions,
+    aiRagMessages,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -16005,6 +20104,27 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('folder_classifier_terms', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'power_schedules',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('power_events_log', kind: UpdateKind.update)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'documents',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('ai_document_insights', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'ai_rag_sessions',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('ai_rag_messages', kind: UpdateKind.delete)],
     ),
   ]);
 }
@@ -17726,6 +21846,7 @@ typedef $$DocumentsTableCreateCompanionBuilder = DocumentsCompanion Function({
   Value<int?> archivedAt,
   Value<String> physicalStatus,
   Value<String?> inventoryCode,
+  Value<int?> asnNumber,
   Value<int?> retentionUntil,
   Value<int> isLocked,
   Value<int> isPinnedOffline,
@@ -17778,6 +21899,7 @@ typedef $$DocumentsTableUpdateCompanionBuilder = DocumentsCompanion Function({
   Value<int?> archivedAt,
   Value<String> physicalStatus,
   Value<String?> inventoryCode,
+  Value<int?> asnNumber,
   Value<int?> retentionUntil,
   Value<int> isLocked,
   Value<int> isPinnedOffline,
@@ -17927,6 +22049,30 @@ final class $$DocumentsTableReferences
     ).filter((f) => f.documentId.id.sqlEquals($_itemColumn<String>('id')!));
 
     final cache = $_typedResult.readTableOrNull(_auditEntriesRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<
+    $AiDocumentInsightsTable,
+    List<AiDocumentInsightRow>
+  >
+  _aiDocumentInsightsRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.aiDocumentInsights,
+        aliasName: 'documents__id__ai_document_insights__document_id',
+      );
+
+  $$AiDocumentInsightsTableProcessedTableManager get aiDocumentInsightsRefs {
+    final manager = $$AiDocumentInsightsTableTableManager(
+      $_db,
+      $_db.aiDocumentInsights,
+    ).filter((f) => f.documentId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _aiDocumentInsightsRefsTable($_db),
+    );
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: cache),
     );
@@ -18109,6 +22255,11 @@ class $$DocumentsTableFilterComposer
 
   ColumnFilters<String> get inventoryCode => $composableBuilder(
     column: $table.inventoryCode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get asnNumber => $composableBuilder(
+    column: $table.asnNumber,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -18347,6 +22498,31 @@ class $$DocumentsTableFilterComposer
     );
     return f(composer);
   }
+
+  Expression<bool> aiDocumentInsightsRefs(
+    Expression<bool> Function($$AiDocumentInsightsTableFilterComposer f) f,
+  ) {
+    final $$AiDocumentInsightsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.aiDocumentInsights,
+      getReferencedColumn: (t) => t.documentId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiDocumentInsightsTableFilterComposer(
+            $db: $db,
+            $table: $db.aiDocumentInsights,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$DocumentsTableOrderingComposer
@@ -18525,6 +22701,11 @@ class $$DocumentsTableOrderingComposer
 
   ColumnOrderings<String> get inventoryCode => $composableBuilder(
     column: $table.inventoryCode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get asnNumber => $composableBuilder(
+    column: $table.asnNumber,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -18795,6 +22976,9 @@ class $$DocumentsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get asnNumber =>
+      $composableBuilder(column: $table.asnNumber, builder: (column) => column);
+
   GeneratedColumn<int> get retentionUntil => $composableBuilder(
     column: $table.retentionUntil,
     builder: (column) => column,
@@ -19021,6 +23205,32 @@ class $$DocumentsTableAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> aiDocumentInsightsRefs<T extends Object>(
+    Expression<T> Function($$AiDocumentInsightsTableAnnotationComposer a) f,
+  ) {
+    final $$AiDocumentInsightsTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.aiDocumentInsights,
+          getReferencedColumn: (t) => t.documentId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$AiDocumentInsightsTableAnnotationComposer(
+                $db: $db,
+                $table: $db.aiDocumentInsights,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$DocumentsTableTableManager
@@ -19044,6 +23254,7 @@ class $$DocumentsTableTableManager
             bool documentTagsRefs,
             bool dossierRequirementsRefs,
             bool auditEntriesRefs,
+            bool aiDocumentInsightsRefs,
           })
         > {
   $$DocumentsTableTableManager(_$AppDatabase db, $DocumentsTable table)
@@ -19095,6 +23306,7 @@ class $$DocumentsTableTableManager
                 Value<int?> archivedAt = const Value.absent(),
                 Value<String> physicalStatus = const Value.absent(),
                 Value<String?> inventoryCode = const Value.absent(),
+                Value<int?> asnNumber = const Value.absent(),
                 Value<int?> retentionUntil = const Value.absent(),
                 Value<int> isLocked = const Value.absent(),
                 Value<int> isPinnedOffline = const Value.absent(),
@@ -19146,6 +23358,7 @@ class $$DocumentsTableTableManager
                 archivedAt: archivedAt,
                 physicalStatus: physicalStatus,
                 inventoryCode: inventoryCode,
+                asnNumber: asnNumber,
                 retentionUntil: retentionUntil,
                 isLocked: isLocked,
                 isPinnedOffline: isPinnedOffline,
@@ -19199,6 +23412,7 @@ class $$DocumentsTableTableManager
                 Value<int?> archivedAt = const Value.absent(),
                 Value<String> physicalStatus = const Value.absent(),
                 Value<String?> inventoryCode = const Value.absent(),
+                Value<int?> asnNumber = const Value.absent(),
                 Value<int?> retentionUntil = const Value.absent(),
                 Value<int> isLocked = const Value.absent(),
                 Value<int> isPinnedOffline = const Value.absent(),
@@ -19250,6 +23464,7 @@ class $$DocumentsTableTableManager
                 archivedAt: archivedAt,
                 physicalStatus: physicalStatus,
                 inventoryCode: inventoryCode,
+                asnNumber: asnNumber,
                 retentionUntil: retentionUntil,
                 isLocked: isLocked,
                 isPinnedOffline: isPinnedOffline,
@@ -19282,6 +23497,7 @@ class $$DocumentsTableTableManager
                 documentTagsRefs = false,
                 dossierRequirementsRefs = false,
                 auditEntriesRefs = false,
+                aiDocumentInsightsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -19291,6 +23507,7 @@ class $$DocumentsTableTableManager
                     if (documentTagsRefs) db.documentTags,
                     if (dossierRequirementsRefs) db.dossierRequirements,
                     if (auditEntriesRefs) db.auditEntries,
+                    if (aiDocumentInsightsRefs) db.aiDocumentInsights,
                   ],
                   addJoins:
                       <
@@ -19435,6 +23652,26 @@ class $$DocumentsTableTableManager
                           referencedColumn: 'document_id',
                           typedResults: items,
                         ),
+                      if (aiDocumentInsightsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Document,
+                          $DocumentsTable,
+                          AiDocumentInsightRow,
+                          $AiDocumentInsightsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$DocumentsTableReferences
+                              ._aiDocumentInsightsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$DocumentsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).aiDocumentInsightsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'document_id',
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -19463,6 +23700,7 @@ typedef $$DocumentsTableProcessedTableManager =
         bool documentTagsRefs,
         bool dossierRequirementsRefs,
         bool auditEntriesRefs,
+        bool aiDocumentInsightsRefs,
       })
     >;
 typedef $$ActionItemsTableCreateCompanionBuilder =
@@ -27177,6 +31415,2842 @@ typedef $$WebSessionsTableProcessedTableManager =
       WebSession,
       PrefetchHooks Function()
     >;
+typedef $$PowerSchedulesTableCreateCompanionBuilder =
+    PowerSchedulesCompanion Function({
+      required String id,
+      required String triggerMode,
+      required String cronOrTimeExpression,
+      Value<int> activeDurationMinutes,
+      Value<String> completionPolicy,
+      Value<String> targetPowerState,
+      Value<int> startWebTunnel,
+      Value<int> startTgBridge,
+      Value<int> isEnabled,
+      required int createdAtUtc,
+      Value<int> rowid,
+    });
+typedef $$PowerSchedulesTableUpdateCompanionBuilder =
+    PowerSchedulesCompanion Function({
+      Value<String> id,
+      Value<String> triggerMode,
+      Value<String> cronOrTimeExpression,
+      Value<int> activeDurationMinutes,
+      Value<String> completionPolicy,
+      Value<String> targetPowerState,
+      Value<int> startWebTunnel,
+      Value<int> startTgBridge,
+      Value<int> isEnabled,
+      Value<int> createdAtUtc,
+      Value<int> rowid,
+    });
+
+final class $$PowerSchedulesTableReferences
+    extends
+        BaseReferences<_$AppDatabase, $PowerSchedulesTable, PowerScheduleRow> {
+  $$PowerSchedulesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static MultiTypedResultKey<$PowerEventsLogsTable, List<PowerEventRow>>
+  _powerEventsLogsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.powerEventsLogs,
+    aliasName: 'power_schedules__id__power_events_log__schedule_id',
+  );
+
+  $$PowerEventsLogsTableProcessedTableManager get powerEventsLogsRefs {
+    final manager = $$PowerEventsLogsTableTableManager(
+      $_db,
+      $_db.powerEventsLogs,
+    ).filter((f) => f.scheduleId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _powerEventsLogsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$PowerSchedulesTableFilterComposer
+    extends Composer<_$AppDatabase, $PowerSchedulesTable> {
+  $$PowerSchedulesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get triggerMode => $composableBuilder(
+    column: $table.triggerMode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get cronOrTimeExpression => $composableBuilder(
+    column: $table.cronOrTimeExpression,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get activeDurationMinutes => $composableBuilder(
+    column: $table.activeDurationMinutes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get completionPolicy => $composableBuilder(
+    column: $table.completionPolicy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get targetPowerState => $composableBuilder(
+    column: $table.targetPowerState,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get startWebTunnel => $composableBuilder(
+    column: $table.startWebTunnel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get startTgBridge => $composableBuilder(
+    column: $table.startTgBridge,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get isEnabled => $composableBuilder(
+    column: $table.isEnabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  Expression<bool> powerEventsLogsRefs(
+    Expression<bool> Function($$PowerEventsLogsTableFilterComposer f) f,
+  ) {
+    final $$PowerEventsLogsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.powerEventsLogs,
+      getReferencedColumn: (t) => t.scheduleId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PowerEventsLogsTableFilterComposer(
+            $db: $db,
+            $table: $db.powerEventsLogs,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$PowerSchedulesTableOrderingComposer
+    extends Composer<_$AppDatabase, $PowerSchedulesTable> {
+  $$PowerSchedulesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get triggerMode => $composableBuilder(
+    column: $table.triggerMode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get cronOrTimeExpression => $composableBuilder(
+    column: $table.cronOrTimeExpression,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get activeDurationMinutes => $composableBuilder(
+    column: $table.activeDurationMinutes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get completionPolicy => $composableBuilder(
+    column: $table.completionPolicy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get targetPowerState => $composableBuilder(
+    column: $table.targetPowerState,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get startWebTunnel => $composableBuilder(
+    column: $table.startWebTunnel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get startTgBridge => $composableBuilder(
+    column: $table.startTgBridge,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get isEnabled => $composableBuilder(
+    column: $table.isEnabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PowerSchedulesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PowerSchedulesTable> {
+  $$PowerSchedulesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get triggerMode => $composableBuilder(
+    column: $table.triggerMode,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get cronOrTimeExpression => $composableBuilder(
+    column: $table.cronOrTimeExpression,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get activeDurationMinutes => $composableBuilder(
+    column: $table.activeDurationMinutes,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get completionPolicy => $composableBuilder(
+    column: $table.completionPolicy,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get targetPowerState => $composableBuilder(
+    column: $table.targetPowerState,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get startWebTunnel => $composableBuilder(
+    column: $table.startWebTunnel,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get startTgBridge => $composableBuilder(
+    column: $table.startTgBridge,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get isEnabled =>
+      $composableBuilder(column: $table.isEnabled, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => column,
+  );
+
+  Expression<T> powerEventsLogsRefs<T extends Object>(
+    Expression<T> Function($$PowerEventsLogsTableAnnotationComposer a) f,
+  ) {
+    final $$PowerEventsLogsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.powerEventsLogs,
+      getReferencedColumn: (t) => t.scheduleId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PowerEventsLogsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.powerEventsLogs,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$PowerSchedulesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $PowerSchedulesTable,
+          PowerScheduleRow,
+          $$PowerSchedulesTableFilterComposer,
+          $$PowerSchedulesTableOrderingComposer,
+          $$PowerSchedulesTableAnnotationComposer,
+          $$PowerSchedulesTableCreateCompanionBuilder,
+          $$PowerSchedulesTableUpdateCompanionBuilder,
+          (PowerScheduleRow, $$PowerSchedulesTableReferences),
+          PowerScheduleRow,
+          PrefetchHooks Function({bool powerEventsLogsRefs})
+        > {
+  $$PowerSchedulesTableTableManager(
+    _$AppDatabase db,
+    $PowerSchedulesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PowerSchedulesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PowerSchedulesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PowerSchedulesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> triggerMode = const Value.absent(),
+                Value<String> cronOrTimeExpression = const Value.absent(),
+                Value<int> activeDurationMinutes = const Value.absent(),
+                Value<String> completionPolicy = const Value.absent(),
+                Value<String> targetPowerState = const Value.absent(),
+                Value<int> startWebTunnel = const Value.absent(),
+                Value<int> startTgBridge = const Value.absent(),
+                Value<int> isEnabled = const Value.absent(),
+                Value<int> createdAtUtc = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PowerSchedulesCompanion(
+                id: id,
+                triggerMode: triggerMode,
+                cronOrTimeExpression: cronOrTimeExpression,
+                activeDurationMinutes: activeDurationMinutes,
+                completionPolicy: completionPolicy,
+                targetPowerState: targetPowerState,
+                startWebTunnel: startWebTunnel,
+                startTgBridge: startTgBridge,
+                isEnabled: isEnabled,
+                createdAtUtc: createdAtUtc,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String triggerMode,
+                required String cronOrTimeExpression,
+                Value<int> activeDurationMinutes = const Value.absent(),
+                Value<String> completionPolicy = const Value.absent(),
+                Value<String> targetPowerState = const Value.absent(),
+                Value<int> startWebTunnel = const Value.absent(),
+                Value<int> startTgBridge = const Value.absent(),
+                Value<int> isEnabled = const Value.absent(),
+                required int createdAtUtc,
+                Value<int> rowid = const Value.absent(),
+              }) => PowerSchedulesCompanion.insert(
+                id: id,
+                triggerMode: triggerMode,
+                cronOrTimeExpression: cronOrTimeExpression,
+                activeDurationMinutes: activeDurationMinutes,
+                completionPolicy: completionPolicy,
+                targetPowerState: targetPowerState,
+                startWebTunnel: startWebTunnel,
+                startTgBridge: startTgBridge,
+                isEnabled: isEnabled,
+                createdAtUtc: createdAtUtc,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PowerSchedulesTable, PowerScheduleRow>(table),
+                  $$PowerSchedulesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({powerEventsLogsRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [
+                if (powerEventsLogsRefs) db.powerEventsLogs,
+              ],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (powerEventsLogsRefs)
+                    await $_getPrefetchedDataByColumns<
+                      PowerScheduleRow,
+                      $PowerSchedulesTable,
+                      PowerEventRow,
+                      $PowerEventsLogsTable
+                    >(
+                      currentTable: table,
+                      referencedTable: $$PowerSchedulesTableReferences
+                          ._powerEventsLogsRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$PowerSchedulesTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).powerEventsLogsRefs,
+                      currentColumn: 'id',
+                      referencedColumn: 'schedule_id',
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$PowerSchedulesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $PowerSchedulesTable,
+      PowerScheduleRow,
+      $$PowerSchedulesTableFilterComposer,
+      $$PowerSchedulesTableOrderingComposer,
+      $$PowerSchedulesTableAnnotationComposer,
+      $$PowerSchedulesTableCreateCompanionBuilder,
+      $$PowerSchedulesTableUpdateCompanionBuilder,
+      (PowerScheduleRow, $$PowerSchedulesTableReferences),
+      PowerScheduleRow,
+      PrefetchHooks Function({bool powerEventsLogsRefs})
+    >;
+typedef $$PowerEventsLogsTableCreateCompanionBuilder =
+    PowerEventsLogsCompanion Function({
+      required String id,
+      Value<String?> scheduleId,
+      required String eventType,
+      Value<String?> detailsJson,
+      required int timestampUtc,
+      Value<int> rowid,
+    });
+typedef $$PowerEventsLogsTableUpdateCompanionBuilder =
+    PowerEventsLogsCompanion Function({
+      Value<String> id,
+      Value<String?> scheduleId,
+      Value<String> eventType,
+      Value<String?> detailsJson,
+      Value<int> timestampUtc,
+      Value<int> rowid,
+    });
+
+final class $$PowerEventsLogsTableReferences
+    extends
+        BaseReferences<_$AppDatabase, $PowerEventsLogsTable, PowerEventRow> {
+  $$PowerEventsLogsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $PowerSchedulesTable _scheduleIdTable(_$AppDatabase db) => db
+      .powerSchedules
+      .createAlias('power_events_log__schedule_id__power_schedules__id');
+
+  $$PowerSchedulesTableProcessedTableManager? get scheduleId {
+    final $_column = $_itemColumn<String>('schedule_id');
+    if ($_column == null) return null;
+    final manager = $$PowerSchedulesTableTableManager(
+      $_db,
+      $_db.powerSchedules,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_scheduleIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$PowerEventsLogsTableFilterComposer
+    extends Composer<_$AppDatabase, $PowerEventsLogsTable> {
+  $$PowerEventsLogsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get eventType => $composableBuilder(
+    column: $table.eventType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get detailsJson => $composableBuilder(
+    column: $table.detailsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get timestampUtc => $composableBuilder(
+    column: $table.timestampUtc,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$PowerSchedulesTableFilterComposer get scheduleId {
+    final $$PowerSchedulesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.scheduleId,
+      referencedTable: $db.powerSchedules,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PowerSchedulesTableFilterComposer(
+            $db: $db,
+            $table: $db.powerSchedules,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PowerEventsLogsTableOrderingComposer
+    extends Composer<_$AppDatabase, $PowerEventsLogsTable> {
+  $$PowerEventsLogsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get eventType => $composableBuilder(
+    column: $table.eventType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get detailsJson => $composableBuilder(
+    column: $table.detailsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get timestampUtc => $composableBuilder(
+    column: $table.timestampUtc,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$PowerSchedulesTableOrderingComposer get scheduleId {
+    final $$PowerSchedulesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.scheduleId,
+      referencedTable: $db.powerSchedules,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PowerSchedulesTableOrderingComposer(
+            $db: $db,
+            $table: $db.powerSchedules,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PowerEventsLogsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PowerEventsLogsTable> {
+  $$PowerEventsLogsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get eventType =>
+      $composableBuilder(column: $table.eventType, builder: (column) => column);
+
+  GeneratedColumn<String> get detailsJson => $composableBuilder(
+    column: $table.detailsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get timestampUtc => $composableBuilder(
+    column: $table.timestampUtc,
+    builder: (column) => column,
+  );
+
+  $$PowerSchedulesTableAnnotationComposer get scheduleId {
+    final $$PowerSchedulesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.scheduleId,
+      referencedTable: $db.powerSchedules,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PowerSchedulesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.powerSchedules,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PowerEventsLogsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $PowerEventsLogsTable,
+          PowerEventRow,
+          $$PowerEventsLogsTableFilterComposer,
+          $$PowerEventsLogsTableOrderingComposer,
+          $$PowerEventsLogsTableAnnotationComposer,
+          $$PowerEventsLogsTableCreateCompanionBuilder,
+          $$PowerEventsLogsTableUpdateCompanionBuilder,
+          (PowerEventRow, $$PowerEventsLogsTableReferences),
+          PowerEventRow,
+          PrefetchHooks Function({bool scheduleId})
+        > {
+  $$PowerEventsLogsTableTableManager(
+    _$AppDatabase db,
+    $PowerEventsLogsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PowerEventsLogsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PowerEventsLogsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PowerEventsLogsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String?> scheduleId = const Value.absent(),
+                Value<String> eventType = const Value.absent(),
+                Value<String?> detailsJson = const Value.absent(),
+                Value<int> timestampUtc = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PowerEventsLogsCompanion(
+                id: id,
+                scheduleId: scheduleId,
+                eventType: eventType,
+                detailsJson: detailsJson,
+                timestampUtc: timestampUtc,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                Value<String?> scheduleId = const Value.absent(),
+                required String eventType,
+                Value<String?> detailsJson = const Value.absent(),
+                required int timestampUtc,
+                Value<int> rowid = const Value.absent(),
+              }) => PowerEventsLogsCompanion.insert(
+                id: id,
+                scheduleId: scheduleId,
+                eventType: eventType,
+                detailsJson: detailsJson,
+                timestampUtc: timestampUtc,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PowerEventsLogsTable, PowerEventRow>(table),
+                  $$PowerEventsLogsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({scheduleId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (scheduleId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.scheduleId,
+                        referencedTable: $$PowerEventsLogsTableReferences
+                            ._scheduleIdTable(db),
+                        referencedColumn: $$PowerEventsLogsTableReferences
+                            ._scheduleIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$PowerEventsLogsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $PowerEventsLogsTable,
+      PowerEventRow,
+      $$PowerEventsLogsTableFilterComposer,
+      $$PowerEventsLogsTableOrderingComposer,
+      $$PowerEventsLogsTableAnnotationComposer,
+      $$PowerEventsLogsTableCreateCompanionBuilder,
+      $$PowerEventsLogsTableUpdateCompanionBuilder,
+      (PowerEventRow, $$PowerEventsLogsTableReferences),
+      PowerEventRow,
+      PrefetchHooks Function({bool scheduleId})
+    >;
+typedef $$TgBridgeQueuesTableCreateCompanionBuilder =
+    TgBridgeQueuesCompanion Function({
+      required String id,
+      required String topicType,
+      required Uint8List payloadCipherBlob,
+      required String payloadBlake3Hash,
+      Value<int> retryCount,
+      Value<String> status,
+      required int createdAtUtc,
+      required int updatedAtUtc,
+      Value<int> rowid,
+    });
+typedef $$TgBridgeQueuesTableUpdateCompanionBuilder =
+    TgBridgeQueuesCompanion Function({
+      Value<String> id,
+      Value<String> topicType,
+      Value<Uint8List> payloadCipherBlob,
+      Value<String> payloadBlake3Hash,
+      Value<int> retryCount,
+      Value<String> status,
+      Value<int> createdAtUtc,
+      Value<int> updatedAtUtc,
+      Value<int> rowid,
+    });
+
+class $$TgBridgeQueuesTableFilterComposer
+    extends Composer<_$AppDatabase, $TgBridgeQueuesTable> {
+  $$TgBridgeQueuesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get topicType => $composableBuilder(
+    column: $table.topicType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get payloadCipherBlob => $composableBuilder(
+    column: $table.payloadCipherBlob,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payloadBlake3Hash => $composableBuilder(
+    column: $table.payloadBlake3Hash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get retryCount => $composableBuilder(
+    column: $table.retryCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtUtc => $composableBuilder(
+    column: $table.updatedAtUtc,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$TgBridgeQueuesTableOrderingComposer
+    extends Composer<_$AppDatabase, $TgBridgeQueuesTable> {
+  $$TgBridgeQueuesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get topicType => $composableBuilder(
+    column: $table.topicType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get payloadCipherBlob => $composableBuilder(
+    column: $table.payloadCipherBlob,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payloadBlake3Hash => $composableBuilder(
+    column: $table.payloadBlake3Hash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get retryCount => $composableBuilder(
+    column: $table.retryCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAtUtc => $composableBuilder(
+    column: $table.updatedAtUtc,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$TgBridgeQueuesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $TgBridgeQueuesTable> {
+  $$TgBridgeQueuesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get topicType =>
+      $composableBuilder(column: $table.topicType, builder: (column) => column);
+
+  GeneratedColumn<Uint8List> get payloadCipherBlob => $composableBuilder(
+    column: $table.payloadCipherBlob,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get payloadBlake3Hash => $composableBuilder(
+    column: $table.payloadBlake3Hash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get retryCount => $composableBuilder(
+    column: $table.retryCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAtUtc => $composableBuilder(
+    column: $table.updatedAtUtc,
+    builder: (column) => column,
+  );
+}
+
+class $$TgBridgeQueuesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $TgBridgeQueuesTable,
+          TgBridgeQueueRow,
+          $$TgBridgeQueuesTableFilterComposer,
+          $$TgBridgeQueuesTableOrderingComposer,
+          $$TgBridgeQueuesTableAnnotationComposer,
+          $$TgBridgeQueuesTableCreateCompanionBuilder,
+          $$TgBridgeQueuesTableUpdateCompanionBuilder,
+          (
+            TgBridgeQueueRow,
+            BaseReferences<
+              _$AppDatabase,
+              $TgBridgeQueuesTable,
+              TgBridgeQueueRow
+            >,
+          ),
+          TgBridgeQueueRow,
+          PrefetchHooks Function()
+        > {
+  $$TgBridgeQueuesTableTableManager(
+    _$AppDatabase db,
+    $TgBridgeQueuesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$TgBridgeQueuesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$TgBridgeQueuesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$TgBridgeQueuesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> topicType = const Value.absent(),
+                Value<Uint8List> payloadCipherBlob = const Value.absent(),
+                Value<String> payloadBlake3Hash = const Value.absent(),
+                Value<int> retryCount = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<int> createdAtUtc = const Value.absent(),
+                Value<int> updatedAtUtc = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => TgBridgeQueuesCompanion(
+                id: id,
+                topicType: topicType,
+                payloadCipherBlob: payloadCipherBlob,
+                payloadBlake3Hash: payloadBlake3Hash,
+                retryCount: retryCount,
+                status: status,
+                createdAtUtc: createdAtUtc,
+                updatedAtUtc: updatedAtUtc,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String topicType,
+                required Uint8List payloadCipherBlob,
+                required String payloadBlake3Hash,
+                Value<int> retryCount = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                required int createdAtUtc,
+                required int updatedAtUtc,
+                Value<int> rowid = const Value.absent(),
+              }) => TgBridgeQueuesCompanion.insert(
+                id: id,
+                topicType: topicType,
+                payloadCipherBlob: payloadCipherBlob,
+                payloadBlake3Hash: payloadBlake3Hash,
+                retryCount: retryCount,
+                status: status,
+                createdAtUtc: createdAtUtc,
+                updatedAtUtc: updatedAtUtc,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$TgBridgeQueuesTable, TgBridgeQueueRow>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $TgBridgeQueuesTable,
+                    TgBridgeQueueRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$TgBridgeQueuesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $TgBridgeQueuesTable,
+      TgBridgeQueueRow,
+      $$TgBridgeQueuesTableFilterComposer,
+      $$TgBridgeQueuesTableOrderingComposer,
+      $$TgBridgeQueuesTableAnnotationComposer,
+      $$TgBridgeQueuesTableCreateCompanionBuilder,
+      $$TgBridgeQueuesTableUpdateCompanionBuilder,
+      (
+        TgBridgeQueueRow,
+        BaseReferences<_$AppDatabase, $TgBridgeQueuesTable, TgBridgeQueueRow>,
+      ),
+      TgBridgeQueueRow,
+      PrefetchHooks Function()
+    >;
+typedef $$AiProvidersTableCreateCompanionBuilder =
+    AiProvidersCompanion Function({
+      required String id,
+      required String name,
+      required String providerType,
+      required String endpointOrBotUsername,
+      required String modelId,
+      Value<Uint8List?> encryptedApiKeyBlob,
+      Value<int> supportsVision,
+      Value<int> allowRedactedCloud,
+      Value<int> priorityOrder,
+      Value<int> isEnabled,
+      required int createdAtUtc,
+      Value<int> rowid,
+    });
+typedef $$AiProvidersTableUpdateCompanionBuilder =
+    AiProvidersCompanion Function({
+      Value<String> id,
+      Value<String> name,
+      Value<String> providerType,
+      Value<String> endpointOrBotUsername,
+      Value<String> modelId,
+      Value<Uint8List?> encryptedApiKeyBlob,
+      Value<int> supportsVision,
+      Value<int> allowRedactedCloud,
+      Value<int> priorityOrder,
+      Value<int> isEnabled,
+      Value<int> createdAtUtc,
+      Value<int> rowid,
+    });
+
+final class $$AiProvidersTableReferences
+    extends BaseReferences<_$AppDatabase, $AiProvidersTable, AiProviderRow> {
+  $$AiProvidersTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static MultiTypedResultKey<
+    $AiDocumentInsightsTable,
+    List<AiDocumentInsightRow>
+  >
+  _aiDocumentInsightsRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.aiDocumentInsights,
+        aliasName: 'ai_providers__id__ai_document_insights__provider_id',
+      );
+
+  $$AiDocumentInsightsTableProcessedTableManager get aiDocumentInsightsRefs {
+    final manager = $$AiDocumentInsightsTableTableManager(
+      $_db,
+      $_db.aiDocumentInsights,
+    ).filter((f) => f.providerId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _aiDocumentInsightsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$AiProvidersTableFilterComposer
+    extends Composer<_$AppDatabase, $AiProvidersTable> {
+  $$AiProvidersTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get providerType => $composableBuilder(
+    column: $table.providerType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get endpointOrBotUsername => $composableBuilder(
+    column: $table.endpointOrBotUsername,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get modelId => $composableBuilder(
+    column: $table.modelId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get encryptedApiKeyBlob => $composableBuilder(
+    column: $table.encryptedApiKeyBlob,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get supportsVision => $composableBuilder(
+    column: $table.supportsVision,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get allowRedactedCloud => $composableBuilder(
+    column: $table.allowRedactedCloud,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get priorityOrder => $composableBuilder(
+    column: $table.priorityOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get isEnabled => $composableBuilder(
+    column: $table.isEnabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  Expression<bool> aiDocumentInsightsRefs(
+    Expression<bool> Function($$AiDocumentInsightsTableFilterComposer f) f,
+  ) {
+    final $$AiDocumentInsightsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.aiDocumentInsights,
+      getReferencedColumn: (t) => t.providerId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiDocumentInsightsTableFilterComposer(
+            $db: $db,
+            $table: $db.aiDocumentInsights,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$AiProvidersTableOrderingComposer
+    extends Composer<_$AppDatabase, $AiProvidersTable> {
+  $$AiProvidersTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get providerType => $composableBuilder(
+    column: $table.providerType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get endpointOrBotUsername => $composableBuilder(
+    column: $table.endpointOrBotUsername,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get modelId => $composableBuilder(
+    column: $table.modelId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get encryptedApiKeyBlob => $composableBuilder(
+    column: $table.encryptedApiKeyBlob,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get supportsVision => $composableBuilder(
+    column: $table.supportsVision,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get allowRedactedCloud => $composableBuilder(
+    column: $table.allowRedactedCloud,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get priorityOrder => $composableBuilder(
+    column: $table.priorityOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get isEnabled => $composableBuilder(
+    column: $table.isEnabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AiProvidersTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AiProvidersTable> {
+  $$AiProvidersTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get providerType => $composableBuilder(
+    column: $table.providerType,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get endpointOrBotUsername => $composableBuilder(
+    column: $table.endpointOrBotUsername,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get modelId =>
+      $composableBuilder(column: $table.modelId, builder: (column) => column);
+
+  GeneratedColumn<Uint8List> get encryptedApiKeyBlob => $composableBuilder(
+    column: $table.encryptedApiKeyBlob,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get supportsVision => $composableBuilder(
+    column: $table.supportsVision,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get allowRedactedCloud => $composableBuilder(
+    column: $table.allowRedactedCloud,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get priorityOrder => $composableBuilder(
+    column: $table.priorityOrder,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get isEnabled =>
+      $composableBuilder(column: $table.isEnabled, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => column,
+  );
+
+  Expression<T> aiDocumentInsightsRefs<T extends Object>(
+    Expression<T> Function($$AiDocumentInsightsTableAnnotationComposer a) f,
+  ) {
+    final $$AiDocumentInsightsTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.aiDocumentInsights,
+          getReferencedColumn: (t) => t.providerId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$AiDocumentInsightsTableAnnotationComposer(
+                $db: $db,
+                $table: $db.aiDocumentInsights,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$AiProvidersTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $AiProvidersTable,
+          AiProviderRow,
+          $$AiProvidersTableFilterComposer,
+          $$AiProvidersTableOrderingComposer,
+          $$AiProvidersTableAnnotationComposer,
+          $$AiProvidersTableCreateCompanionBuilder,
+          $$AiProvidersTableUpdateCompanionBuilder,
+          (AiProviderRow, $$AiProvidersTableReferences),
+          AiProviderRow,
+          PrefetchHooks Function({bool aiDocumentInsightsRefs})
+        > {
+  $$AiProvidersTableTableManager(_$AppDatabase db, $AiProvidersTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiProvidersTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiProvidersTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AiProvidersTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<String> providerType = const Value.absent(),
+                Value<String> endpointOrBotUsername = const Value.absent(),
+                Value<String> modelId = const Value.absent(),
+                Value<Uint8List?> encryptedApiKeyBlob = const Value.absent(),
+                Value<int> supportsVision = const Value.absent(),
+                Value<int> allowRedactedCloud = const Value.absent(),
+                Value<int> priorityOrder = const Value.absent(),
+                Value<int> isEnabled = const Value.absent(),
+                Value<int> createdAtUtc = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiProvidersCompanion(
+                id: id,
+                name: name,
+                providerType: providerType,
+                endpointOrBotUsername: endpointOrBotUsername,
+                modelId: modelId,
+                encryptedApiKeyBlob: encryptedApiKeyBlob,
+                supportsVision: supportsVision,
+                allowRedactedCloud: allowRedactedCloud,
+                priorityOrder: priorityOrder,
+                isEnabled: isEnabled,
+                createdAtUtc: createdAtUtc,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String name,
+                required String providerType,
+                required String endpointOrBotUsername,
+                required String modelId,
+                Value<Uint8List?> encryptedApiKeyBlob = const Value.absent(),
+                Value<int> supportsVision = const Value.absent(),
+                Value<int> allowRedactedCloud = const Value.absent(),
+                Value<int> priorityOrder = const Value.absent(),
+                Value<int> isEnabled = const Value.absent(),
+                required int createdAtUtc,
+                Value<int> rowid = const Value.absent(),
+              }) => AiProvidersCompanion.insert(
+                id: id,
+                name: name,
+                providerType: providerType,
+                endpointOrBotUsername: endpointOrBotUsername,
+                modelId: modelId,
+                encryptedApiKeyBlob: encryptedApiKeyBlob,
+                supportsVision: supportsVision,
+                allowRedactedCloud: allowRedactedCloud,
+                priorityOrder: priorityOrder,
+                isEnabled: isEnabled,
+                createdAtUtc: createdAtUtc,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AiProvidersTable, AiProviderRow>(table),
+                  $$AiProvidersTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({aiDocumentInsightsRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [
+                if (aiDocumentInsightsRefs) db.aiDocumentInsights,
+              ],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (aiDocumentInsightsRefs)
+                    await $_getPrefetchedDataByColumns<
+                      AiProviderRow,
+                      $AiProvidersTable,
+                      AiDocumentInsightRow,
+                      $AiDocumentInsightsTable
+                    >(
+                      currentTable: table,
+                      referencedTable: $$AiProvidersTableReferences
+                          ._aiDocumentInsightsRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$AiProvidersTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).aiDocumentInsightsRefs,
+                      currentColumn: 'id',
+                      referencedColumn: 'provider_id',
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$AiProvidersTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $AiProvidersTable,
+      AiProviderRow,
+      $$AiProvidersTableFilterComposer,
+      $$AiProvidersTableOrderingComposer,
+      $$AiProvidersTableAnnotationComposer,
+      $$AiProvidersTableCreateCompanionBuilder,
+      $$AiProvidersTableUpdateCompanionBuilder,
+      (AiProviderRow, $$AiProvidersTableReferences),
+      AiProviderRow,
+      PrefetchHooks Function({bool aiDocumentInsightsRefs})
+    >;
+typedef $$AiPrivacyRulesTableCreateCompanionBuilder =
+    AiPrivacyRulesCompanion Function({
+      required String id,
+      required String scopeType,
+      required String scopeId,
+      Value<String> aiPrivacyTier,
+      Value<String?> customRedactionTermsJson,
+      required int updatedAtUtc,
+      Value<int> rowid,
+    });
+typedef $$AiPrivacyRulesTableUpdateCompanionBuilder =
+    AiPrivacyRulesCompanion Function({
+      Value<String> id,
+      Value<String> scopeType,
+      Value<String> scopeId,
+      Value<String> aiPrivacyTier,
+      Value<String?> customRedactionTermsJson,
+      Value<int> updatedAtUtc,
+      Value<int> rowid,
+    });
+
+class $$AiPrivacyRulesTableFilterComposer
+    extends Composer<_$AppDatabase, $AiPrivacyRulesTable> {
+  $$AiPrivacyRulesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get scopeType => $composableBuilder(
+    column: $table.scopeType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get scopeId => $composableBuilder(
+    column: $table.scopeId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get aiPrivacyTier => $composableBuilder(
+    column: $table.aiPrivacyTier,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get customRedactionTermsJson => $composableBuilder(
+    column: $table.customRedactionTermsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtUtc => $composableBuilder(
+    column: $table.updatedAtUtc,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AiPrivacyRulesTableOrderingComposer
+    extends Composer<_$AppDatabase, $AiPrivacyRulesTable> {
+  $$AiPrivacyRulesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get scopeType => $composableBuilder(
+    column: $table.scopeType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get scopeId => $composableBuilder(
+    column: $table.scopeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get aiPrivacyTier => $composableBuilder(
+    column: $table.aiPrivacyTier,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get customRedactionTermsJson => $composableBuilder(
+    column: $table.customRedactionTermsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAtUtc => $composableBuilder(
+    column: $table.updatedAtUtc,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AiPrivacyRulesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AiPrivacyRulesTable> {
+  $$AiPrivacyRulesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get scopeType =>
+      $composableBuilder(column: $table.scopeType, builder: (column) => column);
+
+  GeneratedColumn<String> get scopeId =>
+      $composableBuilder(column: $table.scopeId, builder: (column) => column);
+
+  GeneratedColumn<String> get aiPrivacyTier => $composableBuilder(
+    column: $table.aiPrivacyTier,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get customRedactionTermsJson => $composableBuilder(
+    column: $table.customRedactionTermsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAtUtc => $composableBuilder(
+    column: $table.updatedAtUtc,
+    builder: (column) => column,
+  );
+}
+
+class $$AiPrivacyRulesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $AiPrivacyRulesTable,
+          AiPrivacyRuleRow,
+          $$AiPrivacyRulesTableFilterComposer,
+          $$AiPrivacyRulesTableOrderingComposer,
+          $$AiPrivacyRulesTableAnnotationComposer,
+          $$AiPrivacyRulesTableCreateCompanionBuilder,
+          $$AiPrivacyRulesTableUpdateCompanionBuilder,
+          (
+            AiPrivacyRuleRow,
+            BaseReferences<
+              _$AppDatabase,
+              $AiPrivacyRulesTable,
+              AiPrivacyRuleRow
+            >,
+          ),
+          AiPrivacyRuleRow,
+          PrefetchHooks Function()
+        > {
+  $$AiPrivacyRulesTableTableManager(
+    _$AppDatabase db,
+    $AiPrivacyRulesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiPrivacyRulesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiPrivacyRulesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AiPrivacyRulesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> scopeType = const Value.absent(),
+                Value<String> scopeId = const Value.absent(),
+                Value<String> aiPrivacyTier = const Value.absent(),
+                Value<String?> customRedactionTermsJson = const Value.absent(),
+                Value<int> updatedAtUtc = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiPrivacyRulesCompanion(
+                id: id,
+                scopeType: scopeType,
+                scopeId: scopeId,
+                aiPrivacyTier: aiPrivacyTier,
+                customRedactionTermsJson: customRedactionTermsJson,
+                updatedAtUtc: updatedAtUtc,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String scopeType,
+                required String scopeId,
+                Value<String> aiPrivacyTier = const Value.absent(),
+                Value<String?> customRedactionTermsJson = const Value.absent(),
+                required int updatedAtUtc,
+                Value<int> rowid = const Value.absent(),
+              }) => AiPrivacyRulesCompanion.insert(
+                id: id,
+                scopeType: scopeType,
+                scopeId: scopeId,
+                aiPrivacyTier: aiPrivacyTier,
+                customRedactionTermsJson: customRedactionTermsJson,
+                updatedAtUtc: updatedAtUtc,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AiPrivacyRulesTable, AiPrivacyRuleRow>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $AiPrivacyRulesTable,
+                    AiPrivacyRuleRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AiPrivacyRulesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $AiPrivacyRulesTable,
+      AiPrivacyRuleRow,
+      $$AiPrivacyRulesTableFilterComposer,
+      $$AiPrivacyRulesTableOrderingComposer,
+      $$AiPrivacyRulesTableAnnotationComposer,
+      $$AiPrivacyRulesTableCreateCompanionBuilder,
+      $$AiPrivacyRulesTableUpdateCompanionBuilder,
+      (
+        AiPrivacyRuleRow,
+        BaseReferences<_$AppDatabase, $AiPrivacyRulesTable, AiPrivacyRuleRow>,
+      ),
+      AiPrivacyRuleRow,
+      PrefetchHooks Function()
+    >;
+typedef $$AiDocumentInsightsTableCreateCompanionBuilder =
+    AiDocumentInsightsCompanion Function({
+      required String documentId,
+      required String summaryRu,
+      required String extractedDeadlinesJson,
+      required String extractedRisksJson,
+      Value<String?> suggestedFolderId,
+      required String providerId,
+      required int createdAtUtc,
+      Value<int> rowid,
+    });
+typedef $$AiDocumentInsightsTableUpdateCompanionBuilder =
+    AiDocumentInsightsCompanion Function({
+      Value<String> documentId,
+      Value<String> summaryRu,
+      Value<String> extractedDeadlinesJson,
+      Value<String> extractedRisksJson,
+      Value<String?> suggestedFolderId,
+      Value<String> providerId,
+      Value<int> createdAtUtc,
+      Value<int> rowid,
+    });
+
+final class $$AiDocumentInsightsTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $AiDocumentInsightsTable,
+          AiDocumentInsightRow
+        > {
+  $$AiDocumentInsightsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $DocumentsTable _documentIdTable(_$AppDatabase db) => db.documents
+      .createAlias('ai_document_insights__document_id__documents__id');
+
+  $$DocumentsTableProcessedTableManager get documentId {
+    final $_column = $_itemColumn<String>('document_id')!;
+
+    final manager = $$DocumentsTableTableManager(
+      $_db,
+      $_db.documents,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_documentIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $AiProvidersTable _providerIdTable(_$AppDatabase db) => db.aiProviders
+      .createAlias('ai_document_insights__provider_id__ai_providers__id');
+
+  $$AiProvidersTableProcessedTableManager get providerId {
+    final $_column = $_itemColumn<String>('provider_id')!;
+
+    final manager = $$AiProvidersTableTableManager(
+      $_db,
+      $_db.aiProviders,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_providerIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$AiDocumentInsightsTableFilterComposer
+    extends Composer<_$AppDatabase, $AiDocumentInsightsTable> {
+  $$AiDocumentInsightsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get summaryRu => $composableBuilder(
+    column: $table.summaryRu,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get extractedDeadlinesJson => $composableBuilder(
+    column: $table.extractedDeadlinesJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get extractedRisksJson => $composableBuilder(
+    column: $table.extractedRisksJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get suggestedFolderId => $composableBuilder(
+    column: $table.suggestedFolderId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$DocumentsTableFilterComposer get documentId {
+    final $$DocumentsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.documentId,
+      referencedTable: $db.documents,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$DocumentsTableFilterComposer(
+            $db: $db,
+            $table: $db.documents,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$AiProvidersTableFilterComposer get providerId {
+    final $$AiProvidersTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.providerId,
+      referencedTable: $db.aiProviders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiProvidersTableFilterComposer(
+            $db: $db,
+            $table: $db.aiProviders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AiDocumentInsightsTableOrderingComposer
+    extends Composer<_$AppDatabase, $AiDocumentInsightsTable> {
+  $$AiDocumentInsightsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get summaryRu => $composableBuilder(
+    column: $table.summaryRu,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get extractedDeadlinesJson => $composableBuilder(
+    column: $table.extractedDeadlinesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get extractedRisksJson => $composableBuilder(
+    column: $table.extractedRisksJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get suggestedFolderId => $composableBuilder(
+    column: $table.suggestedFolderId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$DocumentsTableOrderingComposer get documentId {
+    final $$DocumentsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.documentId,
+      referencedTable: $db.documents,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$DocumentsTableOrderingComposer(
+            $db: $db,
+            $table: $db.documents,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$AiProvidersTableOrderingComposer get providerId {
+    final $$AiProvidersTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.providerId,
+      referencedTable: $db.aiProviders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiProvidersTableOrderingComposer(
+            $db: $db,
+            $table: $db.aiProviders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AiDocumentInsightsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AiDocumentInsightsTable> {
+  $$AiDocumentInsightsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get summaryRu =>
+      $composableBuilder(column: $table.summaryRu, builder: (column) => column);
+
+  GeneratedColumn<String> get extractedDeadlinesJson => $composableBuilder(
+    column: $table.extractedDeadlinesJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get extractedRisksJson => $composableBuilder(
+    column: $table.extractedRisksJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get suggestedFolderId => $composableBuilder(
+    column: $table.suggestedFolderId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => column,
+  );
+
+  $$DocumentsTableAnnotationComposer get documentId {
+    final $$DocumentsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.documentId,
+      referencedTable: $db.documents,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$DocumentsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.documents,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$AiProvidersTableAnnotationComposer get providerId {
+    final $$AiProvidersTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.providerId,
+      referencedTable: $db.aiProviders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiProvidersTableAnnotationComposer(
+            $db: $db,
+            $table: $db.aiProviders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AiDocumentInsightsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $AiDocumentInsightsTable,
+          AiDocumentInsightRow,
+          $$AiDocumentInsightsTableFilterComposer,
+          $$AiDocumentInsightsTableOrderingComposer,
+          $$AiDocumentInsightsTableAnnotationComposer,
+          $$AiDocumentInsightsTableCreateCompanionBuilder,
+          $$AiDocumentInsightsTableUpdateCompanionBuilder,
+          (AiDocumentInsightRow, $$AiDocumentInsightsTableReferences),
+          AiDocumentInsightRow,
+          PrefetchHooks Function({bool documentId, bool providerId})
+        > {
+  $$AiDocumentInsightsTableTableManager(
+    _$AppDatabase db,
+    $AiDocumentInsightsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiDocumentInsightsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiDocumentInsightsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AiDocumentInsightsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> documentId = const Value.absent(),
+                Value<String> summaryRu = const Value.absent(),
+                Value<String> extractedDeadlinesJson = const Value.absent(),
+                Value<String> extractedRisksJson = const Value.absent(),
+                Value<String?> suggestedFolderId = const Value.absent(),
+                Value<String> providerId = const Value.absent(),
+                Value<int> createdAtUtc = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiDocumentInsightsCompanion(
+                documentId: documentId,
+                summaryRu: summaryRu,
+                extractedDeadlinesJson: extractedDeadlinesJson,
+                extractedRisksJson: extractedRisksJson,
+                suggestedFolderId: suggestedFolderId,
+                providerId: providerId,
+                createdAtUtc: createdAtUtc,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String documentId,
+                required String summaryRu,
+                required String extractedDeadlinesJson,
+                required String extractedRisksJson,
+                Value<String?> suggestedFolderId = const Value.absent(),
+                required String providerId,
+                required int createdAtUtc,
+                Value<int> rowid = const Value.absent(),
+              }) => AiDocumentInsightsCompanion.insert(
+                documentId: documentId,
+                summaryRu: summaryRu,
+                extractedDeadlinesJson: extractedDeadlinesJson,
+                extractedRisksJson: extractedRisksJson,
+                suggestedFolderId: suggestedFolderId,
+                providerId: providerId,
+                createdAtUtc: createdAtUtc,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AiDocumentInsightsTable, AiDocumentInsightRow>(
+                    table,
+                  ),
+                  $$AiDocumentInsightsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({documentId = false, providerId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (documentId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.documentId,
+                        referencedTable: $$AiDocumentInsightsTableReferences
+                            ._documentIdTable(db),
+                        referencedColumn: $$AiDocumentInsightsTableReferences
+                            ._documentIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+                    if (providerId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.providerId,
+                        referencedTable: $$AiDocumentInsightsTableReferences
+                            ._providerIdTable(db),
+                        referencedColumn: $$AiDocumentInsightsTableReferences
+                            ._providerIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$AiDocumentInsightsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $AiDocumentInsightsTable,
+      AiDocumentInsightRow,
+      $$AiDocumentInsightsTableFilterComposer,
+      $$AiDocumentInsightsTableOrderingComposer,
+      $$AiDocumentInsightsTableAnnotationComposer,
+      $$AiDocumentInsightsTableCreateCompanionBuilder,
+      $$AiDocumentInsightsTableUpdateCompanionBuilder,
+      (AiDocumentInsightRow, $$AiDocumentInsightsTableReferences),
+      AiDocumentInsightRow,
+      PrefetchHooks Function({bool documentId, bool providerId})
+    >;
+typedef $$AiRagSessionsTableCreateCompanionBuilder =
+    AiRagSessionsCompanion Function({
+      required String id,
+      required String title,
+      required int createdAtUtc,
+      required int updatedAtUtc,
+      Value<int> rowid,
+    });
+typedef $$AiRagSessionsTableUpdateCompanionBuilder =
+    AiRagSessionsCompanion Function({
+      Value<String> id,
+      Value<String> title,
+      Value<int> createdAtUtc,
+      Value<int> updatedAtUtc,
+      Value<int> rowid,
+    });
+
+final class $$AiRagSessionsTableReferences
+    extends
+        BaseReferences<_$AppDatabase, $AiRagSessionsTable, AiRagSessionRow> {
+  $$AiRagSessionsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static MultiTypedResultKey<$AiRagMessagesTable, List<AiRagMessageRow>>
+  _aiRagMessagesRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.aiRagMessages,
+    aliasName: 'ai_rag_sessions__id__ai_rag_messages__session_id',
+  );
+
+  $$AiRagMessagesTableProcessedTableManager get aiRagMessagesRefs {
+    final manager = $$AiRagMessagesTableTableManager(
+      $_db,
+      $_db.aiRagMessages,
+    ).filter((f) => f.sessionId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_aiRagMessagesRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$AiRagSessionsTableFilterComposer
+    extends Composer<_$AppDatabase, $AiRagSessionsTable> {
+  $$AiRagSessionsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtUtc => $composableBuilder(
+    column: $table.updatedAtUtc,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  Expression<bool> aiRagMessagesRefs(
+    Expression<bool> Function($$AiRagMessagesTableFilterComposer f) f,
+  ) {
+    final $$AiRagMessagesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.aiRagMessages,
+      getReferencedColumn: (t) => t.sessionId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiRagMessagesTableFilterComposer(
+            $db: $db,
+            $table: $db.aiRagMessages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$AiRagSessionsTableOrderingComposer
+    extends Composer<_$AppDatabase, $AiRagSessionsTable> {
+  $$AiRagSessionsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAtUtc => $composableBuilder(
+    column: $table.updatedAtUtc,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AiRagSessionsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AiRagSessionsTable> {
+  $$AiRagSessionsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAtUtc => $composableBuilder(
+    column: $table.updatedAtUtc,
+    builder: (column) => column,
+  );
+
+  Expression<T> aiRagMessagesRefs<T extends Object>(
+    Expression<T> Function($$AiRagMessagesTableAnnotationComposer a) f,
+  ) {
+    final $$AiRagMessagesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.aiRagMessages,
+      getReferencedColumn: (t) => t.sessionId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiRagMessagesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.aiRagMessages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$AiRagSessionsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $AiRagSessionsTable,
+          AiRagSessionRow,
+          $$AiRagSessionsTableFilterComposer,
+          $$AiRagSessionsTableOrderingComposer,
+          $$AiRagSessionsTableAnnotationComposer,
+          $$AiRagSessionsTableCreateCompanionBuilder,
+          $$AiRagSessionsTableUpdateCompanionBuilder,
+          (AiRagSessionRow, $$AiRagSessionsTableReferences),
+          AiRagSessionRow,
+          PrefetchHooks Function({bool aiRagMessagesRefs})
+        > {
+  $$AiRagSessionsTableTableManager(_$AppDatabase db, $AiRagSessionsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiRagSessionsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiRagSessionsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AiRagSessionsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<int> createdAtUtc = const Value.absent(),
+                Value<int> updatedAtUtc = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiRagSessionsCompanion(
+                id: id,
+                title: title,
+                createdAtUtc: createdAtUtc,
+                updatedAtUtc: updatedAtUtc,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String title,
+                required int createdAtUtc,
+                required int updatedAtUtc,
+                Value<int> rowid = const Value.absent(),
+              }) => AiRagSessionsCompanion.insert(
+                id: id,
+                title: title,
+                createdAtUtc: createdAtUtc,
+                updatedAtUtc: updatedAtUtc,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AiRagSessionsTable, AiRagSessionRow>(table),
+                  $$AiRagSessionsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({aiRagMessagesRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [
+                if (aiRagMessagesRefs) db.aiRagMessages,
+              ],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (aiRagMessagesRefs)
+                    await $_getPrefetchedDataByColumns<
+                      AiRagSessionRow,
+                      $AiRagSessionsTable,
+                      AiRagMessageRow,
+                      $AiRagMessagesTable
+                    >(
+                      currentTable: table,
+                      referencedTable: $$AiRagSessionsTableReferences
+                          ._aiRagMessagesRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$AiRagSessionsTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).aiRagMessagesRefs,
+                      currentColumn: 'id',
+                      referencedColumn: 'session_id',
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$AiRagSessionsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $AiRagSessionsTable,
+      AiRagSessionRow,
+      $$AiRagSessionsTableFilterComposer,
+      $$AiRagSessionsTableOrderingComposer,
+      $$AiRagSessionsTableAnnotationComposer,
+      $$AiRagSessionsTableCreateCompanionBuilder,
+      $$AiRagSessionsTableUpdateCompanionBuilder,
+      (AiRagSessionRow, $$AiRagSessionsTableReferences),
+      AiRagSessionRow,
+      PrefetchHooks Function({bool aiRagMessagesRefs})
+    >;
+typedef $$AiRagMessagesTableCreateCompanionBuilder =
+    AiRagMessagesCompanion Function({
+      required String id,
+      required String sessionId,
+      required String senderRole,
+      required String contentText,
+      Value<String?> citedDocPagesJson,
+      Value<int> tokensUsed,
+      required int createdAtUtc,
+      Value<int> rowid,
+    });
+typedef $$AiRagMessagesTableUpdateCompanionBuilder =
+    AiRagMessagesCompanion Function({
+      Value<String> id,
+      Value<String> sessionId,
+      Value<String> senderRole,
+      Value<String> contentText,
+      Value<String?> citedDocPagesJson,
+      Value<int> tokensUsed,
+      Value<int> createdAtUtc,
+      Value<int> rowid,
+    });
+
+final class $$AiRagMessagesTableReferences
+    extends
+        BaseReferences<_$AppDatabase, $AiRagMessagesTable, AiRagMessageRow> {
+  $$AiRagMessagesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $AiRagSessionsTable _sessionIdTable(_$AppDatabase db) => db
+      .aiRagSessions
+      .createAlias('ai_rag_messages__session_id__ai_rag_sessions__id');
+
+  $$AiRagSessionsTableProcessedTableManager get sessionId {
+    final $_column = $_itemColumn<String>('session_id')!;
+
+    final manager = $$AiRagSessionsTableTableManager(
+      $_db,
+      $_db.aiRagSessions,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_sessionIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$AiRagMessagesTableFilterComposer
+    extends Composer<_$AppDatabase, $AiRagMessagesTable> {
+  $$AiRagMessagesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get senderRole => $composableBuilder(
+    column: $table.senderRole,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get contentText => $composableBuilder(
+    column: $table.contentText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get citedDocPagesJson => $composableBuilder(
+    column: $table.citedDocPagesJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get tokensUsed => $composableBuilder(
+    column: $table.tokensUsed,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$AiRagSessionsTableFilterComposer get sessionId {
+    final $$AiRagSessionsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sessionId,
+      referencedTable: $db.aiRagSessions,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiRagSessionsTableFilterComposer(
+            $db: $db,
+            $table: $db.aiRagSessions,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AiRagMessagesTableOrderingComposer
+    extends Composer<_$AppDatabase, $AiRagMessagesTable> {
+  $$AiRagMessagesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get senderRole => $composableBuilder(
+    column: $table.senderRole,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get contentText => $composableBuilder(
+    column: $table.contentText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get citedDocPagesJson => $composableBuilder(
+    column: $table.citedDocPagesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get tokensUsed => $composableBuilder(
+    column: $table.tokensUsed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$AiRagSessionsTableOrderingComposer get sessionId {
+    final $$AiRagSessionsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sessionId,
+      referencedTable: $db.aiRagSessions,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiRagSessionsTableOrderingComposer(
+            $db: $db,
+            $table: $db.aiRagSessions,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AiRagMessagesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AiRagMessagesTable> {
+  $$AiRagMessagesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get senderRole => $composableBuilder(
+    column: $table.senderRole,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get contentText => $composableBuilder(
+    column: $table.contentText,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get citedDocPagesJson => $composableBuilder(
+    column: $table.citedDocPagesJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get tokensUsed => $composableBuilder(
+    column: $table.tokensUsed,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get createdAtUtc => $composableBuilder(
+    column: $table.createdAtUtc,
+    builder: (column) => column,
+  );
+
+  $$AiRagSessionsTableAnnotationComposer get sessionId {
+    final $$AiRagSessionsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sessionId,
+      referencedTable: $db.aiRagSessions,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AiRagSessionsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.aiRagSessions,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AiRagMessagesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $AiRagMessagesTable,
+          AiRagMessageRow,
+          $$AiRagMessagesTableFilterComposer,
+          $$AiRagMessagesTableOrderingComposer,
+          $$AiRagMessagesTableAnnotationComposer,
+          $$AiRagMessagesTableCreateCompanionBuilder,
+          $$AiRagMessagesTableUpdateCompanionBuilder,
+          (AiRagMessageRow, $$AiRagMessagesTableReferences),
+          AiRagMessageRow,
+          PrefetchHooks Function({bool sessionId})
+        > {
+  $$AiRagMessagesTableTableManager(_$AppDatabase db, $AiRagMessagesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiRagMessagesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiRagMessagesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AiRagMessagesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> sessionId = const Value.absent(),
+                Value<String> senderRole = const Value.absent(),
+                Value<String> contentText = const Value.absent(),
+                Value<String?> citedDocPagesJson = const Value.absent(),
+                Value<int> tokensUsed = const Value.absent(),
+                Value<int> createdAtUtc = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiRagMessagesCompanion(
+                id: id,
+                sessionId: sessionId,
+                senderRole: senderRole,
+                contentText: contentText,
+                citedDocPagesJson: citedDocPagesJson,
+                tokensUsed: tokensUsed,
+                createdAtUtc: createdAtUtc,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String sessionId,
+                required String senderRole,
+                required String contentText,
+                Value<String?> citedDocPagesJson = const Value.absent(),
+                Value<int> tokensUsed = const Value.absent(),
+                required int createdAtUtc,
+                Value<int> rowid = const Value.absent(),
+              }) => AiRagMessagesCompanion.insert(
+                id: id,
+                sessionId: sessionId,
+                senderRole: senderRole,
+                contentText: contentText,
+                citedDocPagesJson: citedDocPagesJson,
+                tokensUsed: tokensUsed,
+                createdAtUtc: createdAtUtc,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AiRagMessagesTable, AiRagMessageRow>(table),
+                  $$AiRagMessagesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({sessionId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (sessionId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.sessionId,
+                        referencedTable: $$AiRagMessagesTableReferences
+                            ._sessionIdTable(db),
+                        referencedColumn: $$AiRagMessagesTableReferences
+                            ._sessionIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$AiRagMessagesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $AiRagMessagesTable,
+      AiRagMessageRow,
+      $$AiRagMessagesTableFilterComposer,
+      $$AiRagMessagesTableOrderingComposer,
+      $$AiRagMessagesTableAnnotationComposer,
+      $$AiRagMessagesTableCreateCompanionBuilder,
+      $$AiRagMessagesTableUpdateCompanionBuilder,
+      (AiRagMessageRow, $$AiRagMessagesTableReferences),
+      AiRagMessageRow,
+      PrefetchHooks Function({bool sessionId})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -27222,4 +34296,20 @@ class $AppDatabaseManager {
       $$RoutingBatchesTableTableManager(_db, _db.routingBatches);
   $$WebSessionsTableTableManager get webSessions =>
       $$WebSessionsTableTableManager(_db, _db.webSessions);
+  $$PowerSchedulesTableTableManager get powerSchedules =>
+      $$PowerSchedulesTableTableManager(_db, _db.powerSchedules);
+  $$PowerEventsLogsTableTableManager get powerEventsLogs =>
+      $$PowerEventsLogsTableTableManager(_db, _db.powerEventsLogs);
+  $$TgBridgeQueuesTableTableManager get tgBridgeQueues =>
+      $$TgBridgeQueuesTableTableManager(_db, _db.tgBridgeQueues);
+  $$AiProvidersTableTableManager get aiProviders =>
+      $$AiProvidersTableTableManager(_db, _db.aiProviders);
+  $$AiPrivacyRulesTableTableManager get aiPrivacyRules =>
+      $$AiPrivacyRulesTableTableManager(_db, _db.aiPrivacyRules);
+  $$AiDocumentInsightsTableTableManager get aiDocumentInsights =>
+      $$AiDocumentInsightsTableTableManager(_db, _db.aiDocumentInsights);
+  $$AiRagSessionsTableTableManager get aiRagSessions =>
+      $$AiRagSessionsTableTableManager(_db, _db.aiRagSessions);
+  $$AiRagMessagesTableTableManager get aiRagMessages =>
+      $$AiRagMessagesTableTableManager(_db, _db.aiRagMessages);
 }

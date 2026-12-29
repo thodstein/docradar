@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../../../app/app_controller.dart';
 import '../../../app/scope.dart';
+import '../../../core/ai/ai_orchestrator.dart';
 import '../../../core/archive/auto_router/ai_document_router.dart';
+import '../../../core/database/app_database.dart';
 import '../../../ui/widgets/common.dart';
 import '../domain/routing_decision.dart';
 import 'dry_run_sort_dialog.dart';
@@ -300,6 +302,8 @@ class RoutingRulesScreen extends StatelessWidget {
                 ),
               ),
             ),
+        const SizedBox(height: 10),
+        const _AiOrchestratorCard(),
         const SizedBox(height: 10),
         Text(
           'Пороги: ≥ ${(controller.settings.routingHighThreshold * 100).round()}% — автоперенос в папку (с меткой «Авто» и возможностью отката пачки); ${(controller.settings.routingMediumThreshold * 100).round()}%–${(controller.settings.routingHighThreshold * 100).round() - 1}% — предложение принять в один клик; ниже — документ остаётся в Inbox.',
@@ -1356,6 +1360,191 @@ class _AiRoutingCardState extends State<_AiRoutingCard> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Hybrid AI Orchestrator & Iron Curtain Privacy Gate management card
+/// (TZ v2.0 §5.1): Gemini Free Tier default + failover cascade + local models.
+class _AiOrchestratorCard extends StatefulWidget {
+  const _AiOrchestratorCard();
+
+  @override
+  State<_AiOrchestratorCard> createState() => _AiOrchestratorCardState();
+}
+
+class _AiOrchestratorCardState extends State<_AiOrchestratorCard> {
+  List<AiProviderRow> _providers = const [];
+  bool _loaded = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_loaded) {
+      _loaded = true;
+      _reload();
+    }
+  }
+
+  Future<void> _reload() async {
+    final c = AppScope.read(context);
+    if (!c.isUnlocked) return;
+    final list = await c.listAiProviders();
+    if (!mounted) return;
+    setState(() => _providers = list);
+  }
+
+  Future<void> _addFromPreset(AiProviderPreset preset) async {
+    final c = AppScope.read(context);
+    final isLocal = AiOrchestrator.isLocalProviderType(preset.providerType);
+    final keyCtrl = TextEditingController();
+    final endpointCtrl = TextEditingController(text: preset.endpoint);
+    final modelCtrl = TextEditingController(text: preset.modelId);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Подключить ${preset.name}'),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: endpointCtrl,
+                decoration: const InputDecoration(labelText: 'Endpoint URL'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: modelCtrl,
+                decoration: const InputDecoration(labelText: 'Модель'),
+              ),
+              if (!isLocal) ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: keyCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'API Key (шифруется K_AI_SECRETS)',
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Добавить'),
+          ),
+        ],
+      ),
+    );
+    final ep = endpointCtrl.text.trim();
+    final model = modelCtrl.text.trim();
+    final key = keyCtrl.text.trim();
+    endpointCtrl.dispose();
+    modelCtrl.dispose();
+    keyCtrl.dispose();
+    if (ok != true || ep.isEmpty || model.isEmpty) return;
+
+    await c.saveAiProvider(
+      name: preset.name,
+      providerType: preset.providerType,
+      endpointOrBotUsername: ep,
+      modelId: model,
+      apiKeyPlaintext: key.isEmpty ? null : key,
+      supportsVision: preset.supportsVision,
+      allowRedactedCloud: preset.allowRedactedCloud,
+      priorityOrder: preset.priorityOrder,
+    );
+    await _reload();
+    if (mounted) showSnack(context, 'Провайдер «${preset.name}» добавлен.');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppScope.of(context);
+    final theme = Theme.of(context);
+    return SectionCard(
+      key: const Key('ai-orchestrator-card'),
+      title: 'Гибридный AI-оркестратор и Privacy Gate',
+      subtitle:
+          'По умолчанию все документы изолированы (AIRGAPPED_LOCAL_ONLY). Внешние API (Gemini Free → Groq → Cerebras → OpenRouter) вызываются только после обратимого обезличивания ПДн.',
+      icon: Icons.security_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final preset in AiProviderPreset.catalog)
+                ActionChip(
+                  avatar: Icon(
+                    AiOrchestrator.isLocalProviderType(preset.providerType)
+                        ? Icons.computer_rounded
+                        : Icons.cloud_outlined,
+                    size: 15,
+                  ),
+                  label: Text(
+                    preset.name,
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _addFromPreset(preset),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_providers.isEmpty)
+            Text(
+              'Провайдеры оркестратора пока не добавлены. Выберите пресет выше (ключи шифруются K_AI_SECRETS в SQLCipher).',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            )
+          else
+            for (final p in _providers)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  AiOrchestrator.isLocalProviderType(p.providerType)
+                      ? Icons.shield_outlined
+                      : Icons.public_outlined,
+                  size: 18,
+                ),
+                title: Text('${p.name} (${p.modelId})'),
+                subtitle: Text(
+                  'Приоритет ${p.priorityOrder} · ${p.endpointOrBotUsername}',
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Switch(
+                      value: p.isEnabled == 1,
+                      onChanged: (v) async {
+                        await c.setAiProviderEnabled(p.id, v);
+                        await _reload();
+                      },
+                    ),
+                    IconButton(
+                      tooltip: 'Удалить',
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                      onPressed: () async {
+                        await c.deleteAiProvider(p.id);
+                        await _reload();
+                      },
+                    ),
+                  ],
+                ),
+              ),
         ],
       ),
     );

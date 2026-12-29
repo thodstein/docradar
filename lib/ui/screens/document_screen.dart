@@ -8,6 +8,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/scope.dart';
 import '../../app/theme.dart';
+import '../../core/ai/ai_privacy_gate.dart';
+import '../../core/archive/asn_service.dart';
 import '../../core/calendar/recurrence_rule.dart';
 import '../../core/calendar/traffic_light_evaluator.dart';
 import '../../core/database/app_database.dart';
@@ -80,6 +82,133 @@ class _DocumentScreenState extends State<DocumentScreen> {
       _loadedRedactionsFor = view.id;
       _redactions = _parseRedactions(view.doc.customFieldsJson);
       _reloadAudit();
+    }
+  }
+
+  Future<void> _showSmartInspectorDialog(AiDocumentInsightRow insight) async {
+    List<dynamic> deadlines = const [];
+    List<dynamic> risks = const [];
+    try {
+      deadlines = jsonDecode(insight.extractedDeadlinesJson) as List;
+    } catch (_) {}
+    try {
+      risks = jsonDecode(insight.extractedRisksJson) as List;
+    } catch (_) {}
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Результат «Умного инспектора»'),
+        content: SizedBox(
+          width: 580,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(insight.summaryRu),
+                if (deadlines.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Выявленные сроки:',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  for (final item in deadlines)
+                    if (item is Map)
+                      Text(
+                        '• ${item['label'] ?? ''} (${item['kind'] ?? 'control'})'
+                        '${item['date_iso'] != null && item['date_iso'].toString() != 'null' ? ' — до ${item['date_iso']}' : ''}',
+                      ),
+                ],
+                if (risks.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Риски и нарушения:',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  for (final item in risks)
+                    if (item is Map)
+                      Text(
+                        '• [${item['severity'] ?? 'medium'}] ${item['clause'] ?? ''}: ${item['description'] ?? ''}',
+                      ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Закрыть'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showPrivacyTierDialog(DocumentView view) async {
+    final c = AppScope.read(context);
+    var current = await c.resolveDocumentPrivacyTier(view);
+    if (!mounted) return;
+    final termsCtrl = TextEditingController();
+    final chosen = await showDialog<AiPrivacyTier>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Политика приватности для ИИ'),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final t in AiPrivacyTier.values)
+                  RadioListTile<AiPrivacyTier>(
+                    value: t,
+                    groupValue: current,
+                    title: Text(t.labelRu),
+                    subtitle: Text(t.dbValue),
+                    onChanged: (v) {
+                      if (v != null) setLocal(() => current = v);
+                    },
+                  ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: termsCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Доп. стоп-слова через запятую (необязательно)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, current),
+              child: const Text('Сохранить'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final terms = termsCtrl.text
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    termsCtrl.dispose();
+    if (chosen == null || !mounted) return;
+    await c.setPrivacyRule(
+      scopeType: 'DOCUMENT',
+      scopeId: view.id,
+      tier: chosen,
+      customRedactionTerms: terms,
+    );
+    if (mounted) {
+      showSnack(context, 'Политика ИИ обновлена: ${chosen.labelRu}');
     }
   }
 
@@ -967,6 +1096,147 @@ class _DocumentScreenState extends State<DocumentScreen> {
                                     ],
                                   );
                                 }
+                              case 'smart_inspector':
+                                if (mounted) {
+                                  setState(() => _busy = true);
+                                  try {
+                                    final insight = await controller
+                                        .runSmartInspector(view);
+                                    if (!mounted) return;
+                                    await _showSmartInspectorDialog(insight);
+                                  } catch (e) {
+                                    if (mounted) {
+                                      showSnack(context, '$e', error: true);
+                                    }
+                                  } finally {
+                                    if (mounted) setState(() => _busy = false);
+                                  }
+                                }
+                              case 'ai_draft_reply':
+                                if (mounted) {
+                                  setState(() => _busy = true);
+                                  try {
+                                    final draft = await controller
+                                        .draftAiMotivatedResponse(view);
+                                    if (!mounted) return;
+                                    await showDialog<void>(
+                                      context: context,
+                                      builder: (ctx) => AlertDialog(
+                                        title: const Text(
+                                          'Проект мотивированного ответа (ИИ)',
+                                        ),
+                                        content: SizedBox(
+                                          width: 600,
+                                          child: SingleChildScrollView(
+                                            child: SelectableText(draft),
+                                          ),
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () {
+                                              ClipboardGuard.copy(draft);
+                                              showSnack(
+                                                context,
+                                                'Ответ скопирован в буфер.',
+                                              );
+                                            },
+                                            child: const Text('Копировать'),
+                                          ),
+                                          FilledButton(
+                                            onPressed: () => Navigator.pop(ctx),
+                                            child: const Text('Закрыть'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  } catch (e) {
+                                    if (mounted) {
+                                      showSnack(context, '$e', error: true);
+                                    }
+                                  } finally {
+                                    if (mounted) setState(() => _busy = false);
+                                  }
+                                }
+                              case 'ai_version_audit':
+                                if (mounted) {
+                                  setState(() => _busy = true);
+                                  try {
+                                    final risks = await controller
+                                        .auditDocumentVersionRisks(view);
+                                    if (!mounted) return;
+                                    await showDialog<void>(
+                                      context: context,
+                                      builder: (ctx) => AlertDialog(
+                                        title: const Text(
+                                          'Семантический аудит рисков версий (ИИ)',
+                                        ),
+                                        content: SizedBox(
+                                          width: 560,
+                                          child: risks.isEmpty
+                                              ? const Text(
+                                                  'Критических изменений рисков не выявлено.',
+                                                )
+                                              : SingleChildScrollView(
+                                                  child: Column(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      for (final r in risks)
+                                                        ListTile(
+                                                          contentPadding:
+                                                              EdgeInsets.zero,
+                                                          leading: Icon(
+                                                            Icons
+                                                                .warning_amber_rounded,
+                                                            color: r.severity ==
+                                                                    'high'
+                                                                ? DocRadarColors
+                                                                    .trafficOverdue
+                                                                : DocRadarColors
+                                                                    .trafficWarning,
+                                                          ),
+                                                          title: Text(
+                                                            '${r.category} (${r.severity})',
+                                                          ),
+                                                          subtitle: Text(
+                                                            r.description,
+                                                          ),
+                                                        ),
+                                                    ],
+                                                  ),
+                                                ),
+                                        ),
+                                        actions: [
+                                          FilledButton(
+                                            onPressed: () => Navigator.pop(ctx),
+                                            child: const Text('Закрыть'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  } catch (e) {
+                                    if (mounted) {
+                                      showSnack(context, '$e', error: true);
+                                    }
+                                  } finally {
+                                    if (mounted) setState(() => _busy = false);
+                                  }
+                                }
+                              case 'assign_asn':
+                                if (mounted) {
+                                  final asn = await controller.assignDocumentAsn(
+                                    view.id,
+                                  );
+                                  if (mounted) {
+                                    showSnack(
+                                      context,
+                                      'Присвоен номер ${AsnService.formatAsn(asn)}.',
+                                    );
+                                  }
+                                }
+                              case 'privacy_tier':
+                                if (mounted) {
+                                  await _showPrivacyTierDialog(view);
+                                }
                               case 'pin':
                                 try {
                                   final pinned = await controller
@@ -1158,6 +1428,74 @@ class _DocumentScreenState extends State<DocumentScreen> {
                                   title: Text('Структурированный ZIP-пакет…'),
                                 ),
                               ),
+                            const PopupMenuItem(
+                              key: Key('doc-smart-inspector-btn'),
+                              value: 'smart_inspector',
+                              child: ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(
+                                  Icons.fact_check_outlined,
+                                  size: 18,
+                                ),
+                                title: Text('Умный инспектор (ИИ)'),
+                              ),
+                            ),
+                            const PopupMenuItem(
+                              value: 'ai_draft_reply',
+                              child: ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(
+                                  Icons.edit_document,
+                                  size: 18,
+                                ),
+                                title: Text('ИИ-возражение / ответ'),
+                              ),
+                            ),
+                            if (view.doc.parentVersionId != null)
+                              const PopupMenuItem(
+                                value: 'ai_version_audit',
+                                child: ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: Icon(
+                                    Icons.compare_arrows_rounded,
+                                    size: 18,
+                                  ),
+                                  title: Text('Аудит рисков версий (ИИ)'),
+                                ),
+                              ),
+                            PopupMenuItem(
+                              value: 'assign_asn',
+                              child: ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(
+                                  Icons.qr_code_2_rounded,
+                                  size: 18,
+                                ),
+                                title: Text(
+                                  view.doc.asnNumber == null
+                                      ? 'Присвоить номер ASN'
+                                      : AsnService.formatAsn(
+                                          view.doc.asnNumber!,
+                                        ),
+                                ),
+                              ),
+                            ),
+                            const PopupMenuItem(
+                              value: 'privacy_tier',
+                              child: ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(
+                                  Icons.security_rounded,
+                                  size: 18,
+                                ),
+                                title: Text('Уровень приватности для ИИ…'),
+                              ),
+                            ),
                             const PopupMenuDivider(),
                             const PopupMenuItem(
                               value: 'delete',
