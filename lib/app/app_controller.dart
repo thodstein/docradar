@@ -296,6 +296,9 @@ class AppController extends ChangeNotifier {
   final OmniCoreClient omniCore = OmniCoreClient();
   PowerSchedulerService? _powerService;
   Timer? _powerTickTimer;
+  Timer? _powerScheduleTimer;
+  DateTime? _powerLastCheckUtc;
+  final Map<String, DateTime> _powerLastStartUtc = {};
   PowerTickDecision? lastPowerDecision;
   TgBridgeService? _tgBridge;
   AiPrivacyGate? _aiPrivacyGate;
@@ -1198,6 +1201,7 @@ class AppController extends ChangeNotifier {
     }
     _inspectionMode = false;
     _inspectionDocIds = const {};
+    _armPowerScheduleTimer();
     _inspectionTitle = '';
     NotificationService.instance.attachStateDir(appDir);
     await refreshNotifications();
@@ -1876,6 +1880,8 @@ class AppController extends ChangeNotifier {
     _blobCacheManager = null;
     _powerTickTimer?.cancel();
     _powerTickTimer = null;
+    _powerScheduleTimer?.cancel();
+    _powerScheduleTimer = null;
     lastPowerDecision = null;
     _powerService = null;
     _tgBridge = null;
@@ -7285,6 +7291,46 @@ class AppController extends ChangeNotifier {
     return st;
   }
 
+  /// Fires enabled power schedules automatically while the vault is unlocked.
+  void _armPowerScheduleTimer() {
+    _powerScheduleTimer?.cancel();
+    final now = DateTime.now().toUtc();
+    _powerLastCheckUtc = now;
+    _powerLastStartUtc.clear();
+    _powerScheduleTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => unawaited(_checkPowerSchedules()),
+    );
+  }
+
+  Future<void> _checkPowerSchedules() async {
+    final s = _powerService;
+    if (s == null || !isUnlocked) {
+      _powerScheduleTimer?.cancel();
+      _powerScheduleTimer = null;
+      return;
+    }
+    final now = DateTime.now().toUtc();
+    final last = _powerLastCheckUtc ?? now;
+    _powerLastCheckUtc = now;
+    if (s.window.active) return;
+    try {
+      for (final row in await s.listSchedules()) {
+        final seeded = _powerLastStartUtc.putIfAbsent(row.id, () => last);
+        if (PowerSchedulerService.isDue(
+          row,
+          lastCheckUtc: last,
+          nowUtc: now,
+          lastStartUtc: seeded,
+        )) {
+          _powerLastStartUtc[row.id] = now;
+          await startPowerWindowNow(row);
+          break;
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<void> startPowerWindowNow(PowerScheduleRow schedule) async {
     final s = _powerService;
     if (s == null) return;
@@ -7304,6 +7350,17 @@ class AppController extends ChangeNotifier {
       _powerTickTimer?.cancel();
       _powerTickTimer = null;
       return;
+    }
+    // Keep the encrypted Telegram bridge queue moving during an active window.
+    if (s.window.active && settings.tgBridgeChatId.trim().isNotEmpty) {
+      try {
+        final sched = (await s.listSchedules())
+            .where((r) => r.id == s.window.scheduleId)
+            .firstOrNull;
+        if (sched != null && sched.startTgBridge == 1) {
+          await flushTgBridgeQueue();
+        }
+      } catch (_) {}
     }
     final decision = await s.evaluateTick(
       hasBackgroundTasks:
@@ -8565,6 +8622,8 @@ class AppController extends ChangeNotifier {
     _updateKickTimer = null;
     _powerTickTimer?.cancel();
     _powerTickTimer = null;
+    _powerScheduleTimer?.cancel();
+    _powerScheduleTimer = null;
     unawaited(_syncDiscovery.dispose());
     _webAccessDesired = false;
     _stopWebSupervisor();

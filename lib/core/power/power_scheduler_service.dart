@@ -181,6 +181,29 @@ class PowerSchedulerService {
     }
   }
 
+  /// Whether [schedule] should fire between [lastCheckUtc] and [nowUtc].
+  ///
+  /// Time-of-day modes fire when their next occurrence after [lastCheckUtc]
+  /// has passed. `interval` fires once [lastStartUtc] + N hours has elapsed
+  /// (callers seed [lastStartUtc] with the unlock time so it never fires
+  /// immediately).
+  static bool isDue(
+    PowerScheduleRow schedule, {
+    required DateTime lastCheckUtc,
+    required DateTime nowUtc,
+    DateTime? lastStartUtc,
+  }) {
+    if (schedule.isEnabled == 0) return false;
+    if (PowerTriggerMode.fromDb(schedule.triggerMode) ==
+        PowerTriggerMode.interval) {
+      final hours = int.tryParse(schedule.cronOrTimeExpression.trim());
+      if (hours == null || hours <= 0 || lastStartUtc == null) return false;
+      return !nowUtc.isBefore(lastStartUtc.add(Duration(hours: hours)));
+    }
+    final next = computeNextWakeUtc(schedule, lastCheckUtc);
+    return next != null && !next.isAfter(nowUtc);
+  }
+
   Future<void> startWindow(
     PowerScheduleRow schedule, {
     DateTime? nowUtc,

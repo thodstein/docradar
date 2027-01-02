@@ -242,6 +242,69 @@ void main() {
     });
   });
 
+  group('P1 Autonomous Power Scheduler auto-trigger', () {
+    test('isDue fires for time-of-day, one-shot and interval schedules', () async {
+      final db = AppDatabase.memory();
+      addTearDown(db.close);
+      final svc = PowerSchedulerService(db: db);
+      final oneShot = await svc.saveSchedule(
+        triggerMode: PowerTriggerMode.oneShot,
+        cronOrTimeExpression: '2030-01-01T10:00:00Z',
+      );
+      final before = DateTime.utc(2030, 1, 1, 9, 59, 30);
+      final after = DateTime.utc(2030, 1, 1, 10, 0, 10);
+      expect(
+        PowerSchedulerService.isDue(
+          oneShot,
+          lastCheckUtc: before.subtract(const Duration(seconds: 30)),
+          nowUtc: before,
+        ),
+        isFalse,
+      );
+      expect(
+        PowerSchedulerService.isDue(oneShot, lastCheckUtc: before, nowUtc: after),
+        isTrue,
+      );
+
+      final interval = await svc.saveSchedule(
+        triggerMode: PowerTriggerMode.interval,
+        cronOrTimeExpression: '2',
+      );
+      final start = DateTime.utc(2030, 1, 1, 8);
+      expect(
+        PowerSchedulerService.isDue(
+          interval,
+          lastCheckUtc: start,
+          nowUtc: start.add(const Duration(hours: 1, minutes: 59)),
+          lastStartUtc: start,
+        ),
+        isFalse,
+      );
+      expect(
+        PowerSchedulerService.isDue(
+          interval,
+          lastCheckUtc: start,
+          nowUtc: start.add(const Duration(hours: 2)),
+          lastStartUtc: start,
+        ),
+        isTrue,
+      );
+      final disabled = await svc.saveSchedule(
+        triggerMode: PowerTriggerMode.oneShot,
+        cronOrTimeExpression: '2030-01-01T10:00:00Z',
+        isEnabled: false,
+      );
+      expect(
+        PowerSchedulerService.isDue(
+          disabled,
+          lastCheckUtc: before,
+          nowUtc: after,
+        ),
+        isFalse,
+      );
+    });
+  });
+
   group('P2 Hardened E2EE v2', () {
     test('XChaCha20-Poly1305 pads to 64 KiB, round-trips and rejects tamper', () async {
       final key = Uint8List.fromList(List<int>.generate(32, (i) => i + 11));
